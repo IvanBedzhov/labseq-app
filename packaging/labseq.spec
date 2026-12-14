@@ -1,0 +1,60 @@
+# PyInstaller spec for the portable LabSeq app.  Build with:
+#   pyinstaller packaging/labseq.spec --noconfirm
+# Output: dist/LabSeq/ (folder app; on macOS also dist/LabSeq.app)
+import sys
+from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
+
+datas, binaries, hiddenimports = [], [], []
+
+for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata"):
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    hiddenimports += h
+
+# Streamlit executes labseq/gui/streamlit_app.py from disk, and the example data is read from disk.
+datas += collect_data_files("labseq", include_py_files=True)
+
+for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "numpy", "scipy",
+             "scikit-learn", "matplotlib", "openpyxl", "labseq", "formulaic", "pyarrow"):
+    try:
+        datas += copy_metadata(dist)
+    except Exception:
+        pass
+
+hiddenimports += [
+    "labseq.modules.data_import", "labseq.modules.rnaseq_qc", "labseq.modules.rnaseq_de",
+    "labseq.modules.enrich_ora", "labseq.modules.enrich_gsea", "labseq.modules.report_export",
+    "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy",
+]
+
+a = Analysis(
+    ["launcher.py"],
+    pathex=[],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "jupyter", "notebook", "pytest"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+icon = None
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="LabSeq",
+    console=True,  # the window shows the address and closing it quits the app
+    icon=icon,
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="LabSeq")
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="LabSeq.app",
+        bundle_identifier="org.labseq.app",
+        info_plist={"NSHighResolutionCapable": True, "LSBackgroundOnly": False},
+    )

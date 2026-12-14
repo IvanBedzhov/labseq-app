@@ -1,0 +1,81 @@
+name: Portable app
+
+# Builds the double-click app for Windows, macOS and Linux.
+# - every push to main and manual runs: downloadable from the run's "Artifacts"
+# - tags like v0.1.0: also published on the Releases page
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/build.yml", "pyproject.toml", "uv.lock"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-14
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-intel
+          - os: ubuntu-22.04
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --extra build
+      - name: Build
+        working-directory: packaging
+        run: uv run pyinstaller labseq.spec --noconfirm --distpath ../dist --workpath ../build
+      - name: Smoke test (start the app and check it answers)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
+          else BIN=dist/LabSeq/LabSeq; fi
+          "$BIN" --version
+          "$BIN" --no-browser --port 8599 > app.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8599/_stcore/health; then echo " up after ${i}s"; break; fi
+            sleep 2
+          done
+          cat app.log
+          curl -sf http://127.0.0.1:8599/_stcore/health
+      - name: Package
+        run: |
+          VERSION=$(uv run python -c "import labseq; print(labseq.__version__)")
+          OUT="LabSeq-${VERSION}-${{ matrix.name }}"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            (cd dist && ditto -c -k --keepParent LabSeq.app "../$OUT.zip")
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            (cd dist && 7z a -tzip "../$OUT.zip" LabSeq > /dev/null)
+          else
+            tar -C dist -czf "$OUT.tar.gz" LabSeq
+          fi
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          ls -la "$OUT".*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}.*
+          retention-days: 30
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.OUT }}.*
+          generate_release_notes: true
