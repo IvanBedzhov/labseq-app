@@ -8,7 +8,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-    paths: ["packaging/**", ".github/workflows/build.yml", "pyproject.toml", "uv.lock"]
+    paths: ["packaging/**", ".github/workflows/build.yml", "pyproject.toml", "uv.lock", "labseq/cli.py",
+            "labseq/static_plots.py"]
   workflow_dispatch:
 
 permissions:
@@ -55,6 +56,12 @@ jobs:
           done
           cat app.log
           curl -sf http://127.0.0.1:8599/_stcore/health
+      - name: Figure export test (SVG, PDF, PNG from the built app)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
+          else BIN=dist/LabSeq/LabSeq; fi
+          "$BIN" --check-export export-check
       - name: Mac checks (signature, start through Finder's launcher)
         if: runner.os == 'macOS'
         run: |
