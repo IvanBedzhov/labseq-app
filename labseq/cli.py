@@ -1,0 +1,191 @@
+"""Command-line launcher: ``labseq`` starts the app and opens it in the browser."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import socket
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+import webbrowser
+
+from labseq import __version__
+from labseq.paths import package_dir
+
+
+def _free_port(preferred: int) -> int:
+    for port in [preferred, *range(preferred + 1, preferred + 50)]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    return preferred
+
+
+class _Tee:
+    """Copy console output to ~/.labseq/labseq.log (a double-clicked app may have no visible console)."""
+
+    def __init__(self, stream, log):
+        self.stream, self.log = stream, log
+
+    def write(self, data):
+        for target in (self.stream, self.log):
+            try:
+                if target is not None:
+                    target.write(data)
+                    target.flush()
+            except Exception:  # noqa: BLE001
+                pass
+        return len(data)
+
+    def flush(self):
+        for target in (self.stream, self.log):
+            try:
+                if target is not None:
+                    target.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def isatty(self):
+        return False
+
+    def fileno(self):
+        if self.stream is None:
+            raise OSError("no console")
+        return self.stream.fileno()
+
+
+def _setup_log():
+    from labseq.paths import user_dir
+
+    path = user_dir() / "labseq.log"
+    log = open(path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - kept open for the app's lifetime
+    sys.stdout = _Tee(sys.stdout, log)
+    sys.stderr = _Tee(sys.stderr, log)
+    return path
+
+
+def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
+    """Open the browser once the server answers (first start of a frozen app can take a while)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+                if r.status == 200:
+                    print(f"LabSeq is ready: {url}")
+                    webbrowser.open(url)
+                    return
+        except Exception:  # noqa: BLE001
+            time.sleep(0.5)
+    print(f"LabSeq did not start within {timeout:.0f} s. See the log above.")
+
+
+def check_export(folder: str) -> int:
+    """Draw a few figures and save them as SVG, PDF and PNG (what the download buttons do).
+
+    Returns 0 when every file was written and looks like its format, 1 otherwise. Used by CI on
+    the portable builds, where a missing matplotlib backend would otherwise only show in the app.
+    """
+    from pathlib import Path
+
+    import numpy as np
+    import pandas as pd
+
+    from labseq import static_plots as S
+
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(0)
+    n = 300
+    t = pd.DataFrame({"gene_name": [f"Gene{i}" for i in range(n)], "baseMean": rng.lognormal(5, 1, n),
+                      "log2FoldChange": rng.normal(0, 1.5, n), "pvalue": rng.uniform(0, 1, n) ** 3},
+                     index=[f"g{i}" for i in range(n)])
+    t["padj"] = (t["pvalue"] * 10).clip(upper=1)
+    figures = {"volcano": lambda: S.volcano(t, n_labels=5), "ma_plot": lambda: S.ma_plot(t)}
+    magic = {"svg": b"<svg", "pdf": b"%PDF", "png": b"\x89PNG"}
+    failed = 0
+    for name, make in figures.items():
+        for fmt, head in magic.items():
+            path = out / f"{name}.{fmt}"
+            try:
+                data = S.to_bytes(make(), fmt)
+                ok = data.startswith(head) if isinstance(head, bytes) else data[:2] in head
+                if fmt == "svg":
+                    ok = ok or b"<svg" in data[:500]
+                path.write_bytes(data)
+                print(f"{'ok  ' if ok else 'BAD '} {path} ({len(data):,} bytes)")
+                failed += not ok
+            except Exception as e:  # noqa: BLE001
+                print(f"FAIL {path}: {type(e).__name__}: {e}")
+                failed += 1
+    print("All export formats work." if not failed else f"{failed} export(s) failed.")
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> None:
+    frozen = getattr(sys, "frozen", False)
+    log_path = None
+    if frozen:
+        try:
+            log_path = _setup_log()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        _main(argv)
+    except SystemExit:
+        raise
+    except BaseException:
+        traceback.print_exc()
+        if frozen:
+            print(f"\nLabSeq could not start. Details were saved to {log_path}")
+            if sys.platform == "win32" and sys.stdin is not None:
+                try:
+                    input("Press Enter to close this window.")
+                except Exception:  # noqa: BLE001
+                    pass
+        sys.exit(1)
+
+
+def _main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="labseq", description="LabSeq: analysis of processed sequencing data.")
+    p.add_argument("--port", type=int, default=8501, help="port to serve on (default 8501, or the next free one)")
+    p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    p.add_argument("--version", action="version", version=f"labseq {__version__}")
+    p.add_argument("--check-export", metavar="FOLDER",
+                   help="write test figures in every export format to FOLDER and exit (checks an installation)")
+    # parse_known_args: macOS can pass extra arguments (e.g. -psn_0_12345) to apps opened from Finder.
+    args, _unknown = p.parse_known_args(argv)
+    if args.check_export:
+        sys.exit(check_export(args.check_export))
+
+    port = _free_port(args.port)
+    url = f"http://localhost:{port}"
+    app = str(package_dir() / "gui" / "streamlit_app.py")
+    os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
+    print(f"LabSeq {__version__} is starting at {url}  (close this window to quit)")
+    print("The first start can take up to a minute. Your browser will open when it is ready.")
+    if not args.no_browser:
+        threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+
+    from streamlit.web import cli as stcli
+
+    sys.argv = [
+        "streamlit", "run", app,
+        "--global.developmentMode=false",
+        f"--server.port={port}",
+        "--server.address=127.0.0.1",
+        "--server.headless=true",  # we open the browser ourselves once the server answers
+        "--server.showEmailPrompt=false",  # the first-run email prompt would block a double-clicked app
+        "--server.maxUploadSize=4000",
+        "--browser.gatherUsageStats=false",
+        "--theme.base=light",
+        "--theme.primaryColor=#2f6fb0",
+        "--client.toolbarMode=minimal",
+    ]
+    sys.exit(stcli.main())
+
+
+if __name__ == "__main__":
+    main()
