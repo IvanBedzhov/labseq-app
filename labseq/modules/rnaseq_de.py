@@ -94,80 +94,268 @@ class RnaseqDE(Module):
                 st.write("- " + line)
 
         tab_v, tab_ma, tab_hm, tab_tbl, tab_gene = st.tabs(
-            ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene lookup"])
+            ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene plots"])
         with tab_v:
-            c = st.columns([1, 3])
-            n_lab = c[0].number_input("Label top genes", 0, 100, 10, key=f"de_nlab_{key}")
-            hl = c[1].text_input("Also label (comma-separated symbols)", key=f"de_hl_{key}")
-            highlight = [g.strip() for g in hl.split(",") if g.strip()]
-            title = f"{s.target} vs {s.reference}"
-            ui.figure(ws, f"de_volcano_{key}",
-                      P.volcano(res.table, s.alpha, s.lfc_threshold, title, int(n_lab), highlight),
-                      lambda: S.volcano(res.table, s.alpha, s.lfc_threshold, title, int(n_lab), highlight),
-                      section=SECTION, title=f"Volcano: {title}")
+            self._scatter(ws, res, "volcano", key)
         with tab_ma:
-            ui.figure(ws, f"de_ma_{key}", P.ma_plot(res.table, s.alpha, s.lfc_threshold, res.name),
-                      lambda: S.ma_plot(res.table, s.alpha, s.lfc_threshold, res.name),
-                      section=SECTION, title=f"MA plot: {res.name}")
+            self._scatter(ws, res, "ma", key)
         with tab_hm:
-            c = st.columns(3)
-            n = c[0].number_input("Top genes", 5, 500, 50, key=f"de_hm_n_{key}")
-            group_by = c[1].selectbox("Group samples by", factors, index=factors.index(s.factor), key=f"de_hm_g_{key}")
-            only = c[2].toggle("Only the two compared groups", True, key=f"de_hm_only_{key}")
-            sig = res.significant().sort_values("pvalue").head(int(n))
-            if sig.empty:
-                st.info("No significant genes at these cut-offs.")
-            else:
-                cols = res.normalized.columns
-                if only:
-                    g = res.samples[s.factor].astype(str)
-                    cols = [c_ for c_ in cols if g.get(c_) in (s.reference, s.target)]
-                values = np.log2(res.normalized.loc[sig.index, cols] + 1)
-                names = res.table["gene_name"]
-                ui.figure(ws, f"de_hm_{key}", P.expression_heatmap(values, names, res.samples, group_by, res.name),
-                          lambda: S.expression_heatmap(values, names, res.samples, group_by, res.name),
-                          section=SECTION, title=f"Top {len(sig)} genes: {res.name}",
-                          caption="Row z-scores of log2 normalised counts.")
+            self._heatmap(ws, res, factors, key)
         with tab_tbl:
-            c = st.columns([2, 1])
-            q = c[0].text_input("Search gene", key=f"de_q_{key}")
-            only_sig = c[1].toggle("Significant only", True, key=f"de_sig_{key}")
-            t = res.significant() if only_sig else res.table
-            if q:
-                t = t[t["gene_name"].str.contains(q, case=False, regex=False) | t.index.str.contains(q, case=False, regex=False)]
-            st.dataframe(t, width="stretch", height=420, column_config={
-                "pvalue": st.column_config.NumberColumn(format="%.2e"),
-                "padj": st.column_config.NumberColumn(format="%.2e"),
-                "baseMean": st.column_config.NumberColumn(format="%.1f"),
-                "log2FoldChange": st.column_config.NumberColumn(format="%.2f"),
-                "log2FoldChange_shrunk": st.column_config.NumberColumn(format="%.2f"),
-                "lfcSE": st.column_config.NumberColumn(format="%.3f"),
-                "stat": st.column_config.NumberColumn(format="%.2f"),
-            })
-            st.caption(f"{len(t):,} genes shown. Downloads contain all tested genes.")
-            ui.table_download(res.table, f"DE {res.name}", f"de_tbl_{key}")
+            self._table(ws, res, key)
         with tab_gene:
-            names = res.table["gene_name"]
+            self._genes(ws, res, factors, key)
+
+    # ------------------------------------------------------- volcano / MA
+    def _scatter(self, ws: Workspace, res: DEResult, kind: str, key: str) -> None:
+        s = res.settings
+        k = f"de_{kind}_{key}"
+        names = res.table["gene_name"]
+        with st.container(border=True):
+            c = st.columns([1, 3, 1])
+            n_lab = c[0].number_input("Label top genes", 0, 200, 10 if kind == "volcano" else 0, key=f"{k}_nlab",
+                                      help="The most significant genes (by p-value).")
+            lab_key = f"{k}_labels"
+            c[1].text_input("Also label (symbols, comma-separated)", key=lab_key,
+                            help="Or pick points in the plot and press 'Label these'.")
+            shrunk = "log2FoldChange_shrunk" in res.table
+            col = c[2].selectbox("Fold change", ["log2FoldChange", "log2FoldChange_shrunk"] if shrunk
+                                 else ["log2FoldChange"], key=f"{k}_col",
+                                 format_func=lambda x: "Shrunk" if x.endswith("shrunk") else "Raw (MLE)")
+            highlight = ui.gene_list_input(ws, f"{k}_hl", names, "Highlight")
+            c = st.columns(3)
+            lab_hl = c[0].toggle("Label highlighted genes", True, key=f"{k}_labhl",
+                                 help="Up to 200 genes are labelled.")
+            dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim")
+        labels = ui.parse_list(st.session_state.get(lab_key, ""))
+        title = f"{s.target} vs {s.reference}"
+        args = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title if kind == "volcano" else f"MA plot: {title}",
+                    n_labels=int(n_lab), labels=labels, highlight=highlight or None, label_highlight=lab_hl,
+                    dim_others=dim, column=col)
+        fn_i, fn_s = (P.volcano, S.volcano) if kind == "volcano" else (P.ma_plot, S.ma_plot)
+        event = ui.figure(ws, k, fn_i(res.table, **args), lambda: fn_s(res.table, **args), section=SECTION,
+                          title=f"{'Volcano' if kind == 'volcano' else 'MA plot'}: {title}", select=True)
+        ui.selection_actions(ws, P.selected_gene_ids(event), k, names, lab_key)
+
+    # ------------------------------------------------------------ heatmap
+    def _heatmap(self, ws: Workspace, res: DEResult, factors: list[str], key: str) -> None:
+        from labseq.analysis import heatmap as H
+        from labseq.analysis.qc import normalized_counts
+
+        s = res.settings
+        k = f"de_hm_{key}"
+        names = res.table["gene_name"]
+        with st.container(border=True):
+            src = st.radio("Genes", ["Top DE genes", "My gene list / pathway"], horizontal=True, key=f"{k}_src")
+            ids: list[str] = []
+            if src == "Top DE genes":
+                c = st.columns(3)
+                n = c[0].number_input("Number of genes", 5, 2000, 50, key=f"{k}_n")
+                direction = c[1].selectbox("Direction", ["Up and down", "Up only", "Down only"], key=f"{k}_dir")
+                rank = c[2].selectbox("Rank by", ["p-value", "|log2 fold change|"], key=f"{k}_rank")
+                sig = res.significant()
+                if direction == "Up only":
+                    sig = sig[sig["log2FoldChange"] > 0]
+                elif direction == "Down only":
+                    sig = sig[sig["log2FoldChange"] < 0]
+                sig = sig.sort_values("pvalue") if rank == "p-value" else \
+                    sig.reindex(sig["log2FoldChange"].abs().sort_values(ascending=False).index)
+                ids = list(sig.head(int(n)).index)
+            else:
+                lists = ui.gene_list_input(ws, f"{k}_gl", names, "Genes")
+                ids = list(dict.fromkeys(g for v in lists.values() for g in v))
+            c = st.columns(4)
+            scale = c[0].selectbox("Values", list(H.SCALES), format_func=H.SCALES.get, key=f"{k}_scale",
+                                   help="Normalised counts are DESeq2 median-of-ratios normalised.")
+            which = c[1].selectbox("Samples", ["The two compared groups", "All samples in this comparison",
+                                               "All samples"], key=f"{k}_samples")
+            annotate = c[2].multiselect("Annotation bars", factors, default=[s.factor], key=f"{k}_ann")
+            order_by = c[3].multiselect("Order samples by", factors, default=[s.factor], key=f"{k}_order",
+                                        help="Used when samples are not clustered.")
+            c = st.columns(5)
+            crow = c[0].toggle("Cluster genes", True, key=f"{k}_crow")
+            ccol = c[1].toggle("Cluster samples", False, key=f"{k}_ccol")
+            method = c[2].selectbox("Linkage", H.LINKAGES, key=f"{k}_method", disabled=not (crow or ccol),
+                                    help="Ward makes compact, similar-sized clusters; average is the default "
+                                         "in most heatmap tools.")
+            metric = c[3].selectbox("Distance", list(H.METRICS), format_func=H.METRICS.get, key=f"{k}_metric",
+                                    disabled=not (crow or ccol),
+                                    help="Correlation groups genes with the same pattern regardless of level.")
+            kcut = c[4].number_input("Gene clusters", 0, 20, 0, key=f"{k}_k", disabled=not crow,
+                                     help="Cut the gene tree into this many clusters (0 = no cut).")
+            c = st.columns(3)
+            clip = c[0].slider("Colour limit (z)", 1.0, 4.0, 2.5, 0.5, key=f"{k}_clip",
+                               disabled=scale != "zscore")
+            names_opt = c[1].selectbox("Gene names", ["Auto (≤ 100 genes)", "Show", "Hide"], key=f"{k}_names")
+            dend = c[2].toggle("Dendrograms in export", True, key=f"{k}_dend")
+        if not ids:
+            st.info("No genes to show: pick a gene list, paste genes or lower the cut-offs.")
+            return
+        if which == "All samples":
+            ck = "norm_all"
+            if ck not in ws.cache:
+                ws.cache[ck] = normalized_counts(ws.counts.counts)
+            normalized = ws.cache[ck]
+            samples = ws.samples
+        else:
+            normalized = res.normalized
+            samples = res.samples
+            if which.startswith("The two"):
+                g = res.samples[s.factor].astype(str)
+                normalized = normalized[[c_ for c_ in normalized.columns if g.get(c_) in (s.reference, s.target)]]
+        show_names = None if names_opt.startswith("Auto") else names_opt == "Show"
+        try:
+            hm = H.prepare(normalized, ids, names, samples=samples, scale=scale, cluster_rows=crow,
+                           cluster_cols=ccol, method=method, metric=metric, k=int(kcut) if crow else 0,
+                           order_by=order_by)
+        except ValueError as e:
+            st.warning(str(e))
+            return
+        title = f"{res.name}: {len(hm.values)} genes" if src == "Top DE genes" else f"{len(hm.values)} genes"
+        ui.figure(ws, f"{k}_fig", P.heatmap(hm, samples, annotate, title, clip, show_names),
+                  lambda: S.heatmap(hm, samples, annotate, title, clip, show_names, dend), section=SECTION,
+                  title=f"Heatmap: {title}", caption=H.SCALES[scale] + ".")
+        if hm.clusters is not None:
+            tbl = H.cluster_table(hm)
+            with st.container(border=True):
+                st.write("**Gene clusters**: " + ", ".join(f"{c_}: {n_} genes" for c_, n_ in
+                                                           tbl["cluster"].value_counts().sort_index().items()))
+                c = st.columns([2, 1])
+                prefix = c[0].text_input("Save clusters as gene lists named", f"{res.name} cluster", key=f"{k}_clname")
+                if c[1].button("Save clusters", key=f"{k}_clsave", icon=":material/bookmark_add:", width="stretch",
+                               help="Then test them for GO terms on the GO & pathway page (Saved gene lists)."):
+                    for cl, sub in tbl.groupby("cluster"):
+                        ui.save_gene_list(ws, f"{prefix} {cl}", list(sub["gene_id"]), "heatmap cluster")
+                    st.toast(f"Saved {tbl['cluster'].nunique()} cluster lists. Test them on the GO & pathway page.")
+                ui.table_download(tbl, f"heatmap clusters {res.name}", f"{k}_cltbl", index=False)
+
+    # -------------------------------------------------------------- table
+    def _table(self, ws: Workspace, res: DEResult, key: str) -> None:
+        s = res.settings
+        c = st.columns([2, 1])
+        q = c[0].text_input("Search gene", key=f"de_q_{key}")
+        only_sig = c[1].toggle("Significant only", True, key=f"de_sig_{key}")
+        t = res.significant() if only_sig else res.table
+        if q:
+            t = t[t["gene_name"].str.contains(q, case=False, regex=False) | t.index.str.contains(q, case=False, regex=False)]
+        st.dataframe(t, width="stretch", height=420, column_config={
+            "pvalue": st.column_config.NumberColumn(format="%.2e"),
+            "padj": st.column_config.NumberColumn(format="%.2e"),
+            "baseMean": st.column_config.NumberColumn(format="%.1f"),
+            "log2FoldChange": st.column_config.NumberColumn(format="%.2f"),
+            "log2FoldChange_shrunk": st.column_config.NumberColumn(format="%.2f"),
+            "lfcSE": st.column_config.NumberColumn(format="%.3f"),
+            "stat": st.column_config.NumberColumn(format="%.2f"),
+        })
+        st.caption(f"{len(t):,} genes shown. Downloads contain all tested genes.")
+        c = st.columns([1, 1, 1, 2])
+        c[0].download_button("CSV", data=lambda: res.table.to_csv().encode(), file_name=f"{ui.slug('DE ' + res.name)}.csv",
+                             mime="text/csv", key=f"csv_de_tbl_{key}", icon=":material/download:", width="stretch")
+
+        def _xlsx() -> bytes:
+            import io
+
+            buf = io.BytesIO()
+            res.table.to_excel(buf, sheet_name="DE")
+            return buf.getvalue()
+
+        c[1].download_button("Excel", data=_xlsx, file_name=f"{ui.slug('DE ' + res.name)}.xlsx",
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             key=f"xlsx_de_tbl_{key}", icon=":material/download:", width="stretch")
+        if c[2].button("Save up/down as gene lists", key=f"de_savelists_{key}", icon=":material/bookmark_add:"):
+            sig = res.significant()
+            ui.save_gene_list(ws, f"Up in {s.target} ({res.name})", list(sig[sig.log2FoldChange > 0].index), "DE")
+            ui.save_gene_list(ws, f"Down in {s.target} ({res.name})", list(sig[sig.log2FoldChange < 0].index), "DE")
+            st.toast("Saved the up and down genes as gene lists.")
+        if len(t) < len(res.table) and (q or only_sig) and c[3].button(
+                f"Save these {len(t):,} genes as a list", key=f"de_saveshown_{key}", icon=":material/bookmark_add:"):
+            used = ui.save_gene_list(ws, f"{res.name} {q or 'significant'}", list(t.index), "DE table")
+            st.toast(f"Saved '{used}'")
+
+    # -------------------------------------------------------------- genes
+    def _genes(self, ws: Workspace, res: DEResult, factors: list[str], key: str) -> None:
+        s = res.settings
+        names = res.table["gene_name"]
+        mode = st.radio("Show", ["One gene (gene card)", "Several genes (panel)"], horizontal=True,
+                        key=f"de_gmode_{key}")
+        c = st.columns(4)
+        g_by = c[0].selectbox("Group by", factors, index=factors.index(s.factor), key=f"de_gene_by_{key}")
+        kind = c[1].selectbox("Plot", P.GENE_PLOT_KINDS, key=f"de_gkind_{key}")
+        log = c[2].toggle("Log scale", True, key=f"de_glog_{key}")
+        stats = c[3].toggle("Show DE p-value", True, key=f"de_gstat_{key}",
+                            help=f"Adjusted p-value of {s.target} vs {s.reference} from DESeq2.")
+        levels = [lv for lv in dict.fromkeys(res.samples[g_by].astype(str)) if lv not in ("", "nan")]
+        order = st.multiselect("Groups and order", levels, default=levels, key=f"de_gorder_{key}_{g_by}")
+        pair = (s.reference, s.target) if (stats and g_by == s.factor) else None
+        padj_map = res.table["padj"].to_dict() if pair else None
+        if mode.startswith("One"):
             options = list(res.table.index)
             gid = st.selectbox("Gene", options, format_func=lambda i: f"{names[i]} ({i})" if names[i] != i else i,
                                key=f"de_gene_{key}")
-            if gid:
-                g_by = st.selectbox("Group by", factors, index=factors.index(s.factor), key=f"de_gene_by_{key}")
-                r = res.table.loc[gid]
-                st.write(f"log2FC **{r['log2FoldChange']:.2f}**, padj **{r['padj']:.2e}**"
-                         if np.isfinite(r["padj"]) else f"log2FC **{r['log2FoldChange']:.2f}**, padj not computed "
-                         "(filtered as low count or outlier)")
-                ui.figure(ws, f"de_gene_{key}_{gid}",
-                          P.gene_expression(res.normalized, gid, names[gid], res.samples, g_by),
-                          lambda: S.gene_expression(res.normalized, gid, names[gid], res.samples, g_by),
-                          section=SECTION, title=f"{names[gid]} expression")
+            if not gid:
+                return
+            self._gene_card(ws, res, gid)
+            ui.figure(ws, f"de_gene_{key}_{gid}",
+                      P.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
+                                        padj_map.get(gid) if padj_map else None, pair),
+                      lambda: S.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
+                                                padj_map.get(gid) if padj_map else None, pair),
+                      section=SECTION, title=f"{names[gid]} expression")
+            return
+        lists = ui.gene_list_input(ws, f"de_gpanel_{key}", names, "Genes", allow_sets=False)
+        ids = list(dict.fromkeys(g for v in lists.values() for g in v))[:48]
+        ncols = st.slider("Plots per row", 1, 8, 4, key=f"de_gcols_{key}")
+        if not ids:
+            st.info("Paste genes or pick a saved list (up to 48 genes).")
+            return
+        ui.figure(ws, f"de_gpanel_{key}_{ui.slug('_'.join(ids))[:40]}",
+                  P.gene_panel(res.normalized, ids, names, res.samples, g_by, kind, log, padj_map, pair, ncols, order),
+                  lambda: S.gene_panel(res.normalized, ids, names, res.samples, g_by, kind, log, padj_map, pair,
+                                       ncols, order),
+                  section=SECTION, title=f"Gene panel: {', '.join(names[i] for i in ids[:6])}"
+                                         + ("…" if len(ids) > 6 else ""))
+
+    def _gene_card(self, ws: Workspace, res: DEResult, gid: str) -> None:
+        r = res.table.loc[gid]
+        sym = r["gene_name"]
+        with st.container(border=True):
+            c = st.columns([2, 3])
+            c[0].markdown(f"### *{sym}*")
+            c[0].caption(gid if gid != sym else "")
+            links = [f"[NCBI Gene](https://www.ncbi.nlm.nih.gov/gene/?term={sym})",
+                     f"[GeneCards](https://www.genecards.org/cgi-bin/carddisp.pl?gene={sym})",
+                     f"[UniProt](https://www.uniprot.org/uniprotkb?query=gene:{sym})"]
+            if str(gid).upper().startswith("ENS"):
+                links.insert(1, f"[Ensembl](https://www.ensembl.org/id/{str(gid).split('.')[0]})")
+            else:
+                links.insert(1, f"[Ensembl](https://www.ensembl.org/Multi/Search/Results?q={sym})")
+            c[0].markdown(" · ".join(links))
+            rows = []
+            for name, other in ws.store("de").items():
+                if gid not in other.table.index:
+                    continue
+                o = other.table.loc[gid]
+                rows.append({"Comparison": name, "log2FC": o["log2FoldChange"], "padj": o["padj"],
+                             "Mean count": o["baseMean"],
+                             "Call": "Up" if gid in other.significant().index and o["log2FoldChange"] > 0
+                             else "Down" if gid in other.significant().index else "n.s."})
+            if rows:
+                import pandas as pd
+
+                c[1].dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+                    "log2FC": st.column_config.NumberColumn(format="%.2f"),
+                    "padj": st.column_config.NumberColumn(format="%.2e"),
+                    "Mean count": st.column_config.NumberColumn(format="%.0f")})
+            if not np.isfinite(r["padj"]):
+                st.caption("padj not computed in this comparison (filtered as low count or outlier).")
 
 
 MODULE = RnaseqDE(
     id="rnaseq_de",
     name="Differential expression",
     category="Bulk RNA-seq",
-    description="DESeq2 (PyDESeq2) with covariates, volcano, MA plot, heatmap, gene table and gene lookup.",
+    description="DESeq2 (PyDESeq2) with covariates; volcano and MA plots with labels and highlighting, clustered "
+                "heatmaps, gene table, gene cards and multi-gene panels.",
     icon=":material/compare_arrows:",
     requires=("counts", "samples"),
     provides=("de",),

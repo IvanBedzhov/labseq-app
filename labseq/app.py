@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import streamlit as st
 
-from labseq import __version__
+from labseq import __version__, views
+from labseq import style as figure_style
 from labseq.core.registry import CATEGORIES, Module, discover_modules
 from labseq.core.workspace import Workspace
 
@@ -37,13 +38,16 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
                 c2.write(":green[Ready]" if not missing else ":gray[Needs " + ", ".join(missing) + "]")
     with st.container(border=True):
         st.markdown("**Need something else?** Coming next: ChIP / CUT&RUN and ATAC peaks, single cell, "
-                    "TF and pathway activity (decoupler), GREAT, UpSet plots across comparisons.")
+                    "TF and pathway activity (decoupler), GREAT.")
 
 
 def main() -> None:
     st.set_page_config(page_title="LabSeq", page_icon=":material/biotech:", layout="wide")
     ws = workspace()
     mods = modules()
+    figure_style.use(ws.style)
+    if ws.samples is not None:
+        ws.style.assign_levels(ws.factor_levels())  # same colour per group in every plot
 
     def page_for(m: Module):
         return st.Page(lambda m=m: m.render(ws), title=m.name, icon=m.icon, url_path=m.id,
@@ -63,6 +67,7 @@ def main() -> None:
             n_de = len(ws.store("de"))
             if n_de:
                 st.caption(f"**Comparisons:** {n_de}")
+        views.sidebar(ws)
         st.caption(f"LabSeq {__version__}")
     nav.run()
 

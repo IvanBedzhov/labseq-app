@@ -25,7 +25,10 @@ for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "
 hiddenimports += [
     "labseq.modules.data_import", "labseq.modules.rnaseq_qc", "labseq.modules.rnaseq_de",
     "labseq.modules.enrich_ora", "labseq.modules.enrich_gsea", "labseq.modules.report_export",
-    "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy",
+    "labseq.modules.compare_de", "labseq.modules.gene_lists", "labseq.modules.figure_style",
+    "labseq.modules.figure_builder", "labseq.views", "labseq.style", "labseq.labels",
+    "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy", "scipy.spatial.distance",
+    "scipy.stats", "PIL.TiffImagePlugin",
 ]
 
 a = Analysis(

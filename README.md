@@ -48,10 +48,17 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | --- | --- |
 | **Import data** | nf-core/rnaseq results folder, featureCounts, Salmon (`quant.sf`), or any CSV/TSV/Excel count table. Sample sheet from a file or typed into the app. Gene symbols added from a GTF if the table only has IDs. A bundled public example (mouse, 24 samples) to try everything. |
 | **Quality control** | Reads per sample, PCA (VST, colour/shape by any column), sample correlation heatmap. |
-| **Differential expression** | DESeq2 via [PyDESeq2](https://github.com/owkin/PyDESeq2), with covariates (e.g. batch). Volcano, MA plot, heatmap of top genes, searchable gene table, per-gene plots. |
-| **GO & pathway enrichment** | Over-representation of GO, KEGG, Reactome, Hallmark (any Enrichr library) or your own GMT, for up and down genes separately. |
-| **GSEA** | Preranked GSEA ([gseapy](https://github.com/zqfang/GSEApy)) with bar chart and enrichment plots. |
-| **Report & export** | Every figure as SVG / PDF / PNG, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a methods paragraph. |
+| **Differential expression** | DESeq2 via [PyDESeq2](https://github.com/owkin/PyDESeq2), with covariates (e.g. batch). Volcano and MA plots with non-overlapping gene labels, highlighting of pasted gene lists, saved lists or whole pathways, and click / box / lasso selection that labels genes or saves them as a list. Searchable gene table. |
+| **Heatmaps** | Genes from top DE, a pasted or saved list, or a pathway. Row z-score, log2 or plain normalised counts; hierarchical clustering of genes and/or samples (linkage and distance of your choice), cut into clusters that can be saved and tested for GO; annotation bars for any sample-sheet column. |
+| **Gene plots** | A gene card (fold change and padj in every comparison, links to NCBI, Ensembl, GeneCards, UniProt) and multi-gene panels as box, violin, mean ± SE or bar plots with the DE p-value. |
+| **Compare comparisons** | UpSet and Venn plots of DE genes across comparisons (save any intersection as a list) and fold change vs fold change scatter. |
+| **Gene lists** | Paste, save, combine (union / intersection / difference) and download gene lists; every plot page can use them. |
+| **GO & pathway enrichment** | Over-representation of GO, KEGG, Reactome, Hallmark (any Enrichr library) or your own GMT, for up and down genes or any saved gene list. Dot, bar, side-by-side, enrichment-map (network) and gene-by-term plots; merge redundant terms. |
+| **GSEA** | Preranked GSEA ([gseapy](https://github.com/zqfang/GSEApy)): NES bar and dot plots, enrichment plots (several gene sets overlaid, with the ranked metric), ridge plots, enrichment map, leading-edge heatmap. |
+| **Figure style** | Colour-blind safe palettes, up/down and heatmap colours, font and text size, journal widths (Nature, Cell, Science…), export resolution, and one fixed colour per group across all plots. |
+| **Figure builder** | Arrange figures into panels A, B, C… of one figure at journal width; editable SVG / PDF, or PNG / TIFF. |
+| **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
+| **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a methods paragraph. |
 
 Gene-set libraries are downloaded from Enrichr the first time they are used and
 then kept in `~/.labseq/cache`, so later runs work offline. Mouse genes are
