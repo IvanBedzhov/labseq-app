@@ -82,6 +82,49 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
     print(f"LabSeq did not start within {timeout:.0f} s. See the log above.")
 
 
+def check_export(folder: str) -> int:
+    """Draw a few figures and save them as SVG, PDF, PNG and TIFF (what the download buttons do).
+
+    Returns 0 when every file was written and looks like its format, 1 otherwise. Used by CI on
+    the portable builds, where a missing matplotlib backend would otherwise only show in the app.
+    """
+    from pathlib import Path
+
+    import numpy as np
+    import pandas as pd
+
+    from labseq import static_plots as S
+
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(0)
+    n = 300
+    t = pd.DataFrame({"gene_name": [f"Gene{i}" for i in range(n)], "baseMean": rng.lognormal(5, 1, n),
+                      "log2FoldChange": rng.normal(0, 1.5, n), "pvalue": rng.uniform(0, 1, n) ** 3},
+                     index=[f"g{i}" for i in range(n)])
+    t["padj"] = (t["pvalue"] * 10).clip(upper=1)
+    figures = {"volcano": lambda: S.volcano(t, n_labels=5),
+               "panels": lambda: S.compose([lambda: S.volcano(t), lambda: S.ma_plot(t)], ncols=2)}
+    magic = {"svg": b"<svg", "pdf": b"%PDF", "png": b"\x89PNG", "tiff": (b"II", b"MM")}
+    failed = 0
+    for name, make in figures.items():
+        for fmt, head in magic.items():
+            path = out / f"{name}.{fmt}"
+            try:
+                data = S.to_bytes(make(), fmt)
+                ok = data.startswith(head) if isinstance(head, bytes) else data[:2] in head
+                if fmt == "svg":
+                    ok = ok or b"<svg" in data[:500]
+                path.write_bytes(data)
+                print(f"{'ok  ' if ok else 'BAD '} {path} ({len(data):,} bytes)")
+                failed += not ok
+            except Exception as e:  # noqa: BLE001
+                print(f"FAIL {path}: {type(e).__name__}: {e}")
+                failed += 1
+    print("All export formats work." if not failed else f"{failed} export(s) failed.")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> None:
     frozen = getattr(sys, "frozen", False)
     log_path = None
@@ -111,8 +154,12 @@ def _main(argv: list[str] | None = None) -> None:
     p.add_argument("--port", type=int, default=8501, help="port to serve on (default 8501, or the next free one)")
     p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     p.add_argument("--version", action="version", version=f"labseq {__version__}")
+    p.add_argument("--check-export", metavar="FOLDER",
+                   help="write test figures in every export format to FOLDER and exit (checks an installation)")
     # parse_known_args: macOS can pass extra arguments (e.g. -psn_0_12345) to apps opened from Finder.
     args, _unknown = p.parse_known_args(argv)
+    if args.check_export:
+        sys.exit(check_export(args.check_export))
 
     port = _free_port(args.port)
     url = f"http://localhost:{port}"
