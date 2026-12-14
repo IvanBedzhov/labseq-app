@@ -498,7 +498,8 @@ def upset(inter: pd.DataFrame, set_sizes: Mapping[str, int], title: str = "") ->
     fig.update_yaxes(showticklabels=False, row=2, col=2)
     fig.update_xaxes(showticklabels=False, row=2, col=2)
     fig.update_xaxes(showticklabels=False, row=1, col=2)
-    fig.update_yaxes(title="Genes in intersection", range=[0, float(inter["size"].max()) * 1.18], row=1, col=2)
+    fig.update_yaxes(title="Genes in intersection", showticklabels=True, row=1, col=2)
+    fig.update_yaxes(range=[0, float(inter["size"].max()) * 1.18], row=1)  # room for the bar labels
     fig.update_xaxes(visible=False, row=1, col=1)
     fig.update_yaxes(visible=False, row=1, col=1)
     return _layout(fig, title or "Overlap between comparisons (UpSet)", height=max(460, 320 + 28 * len(names)))
