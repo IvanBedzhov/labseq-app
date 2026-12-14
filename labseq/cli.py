@@ -131,6 +131,7 @@ def _main(argv: list[str] | None = None) -> None:
         f"--server.port={port}",
         "--server.address=127.0.0.1",
         "--server.headless=true",  # we open the browser ourselves once the server answers
+        "--server.showEmailPrompt=false",  # the first-run email prompt would block a double-clicked app
         "--server.maxUploadSize=4000",
         "--browser.gatherUsageStats=false",
         "--theme.base=light",
