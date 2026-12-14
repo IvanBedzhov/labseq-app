@@ -18,11 +18,15 @@ downloads from Enrichr, see below).
 3. Double-click **LabSeq** (`LabSeq.exe` on Windows, `LabSeq.app` on Mac).
    A small terminal window opens and your browser shows the app. Close that window to quit.
 
-First start takes 10–30 seconds. Builds between releases are under
+First start takes 10–60 seconds. If nothing happens, the log is in `~/.labseq/labseq.log`
+(Windows: `C:\Users\<you>\.labseq\labseq.log`). Builds between releases are under
 *Actions → Portable app → (latest run) → Artifacts*.
 
-> **Mac:** the app is not signed by Apple yet. The first time, right-click `LabSeq.app` → **Open** → **Open**.
-> If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /path/to/LabSeq.app` once in Terminal.
+> **Mac:** the app is not signed by Apple yet, so macOS blocks it the first time. Either
+> double-click it once, close the warning, then go to **System Settings → Privacy & Security** and click
+> **Open Anyway**; or run once in Terminal:
+> `xattr -dr com.apple.quarantine ~/Downloads/LabSeq.app` (adjust the path).
+> The app has no window of its own: your browser opens when it is ready (up to a minute the first time).
 >
 > **Windows:** if SmartScreen warns, click **More info → Run anyway**.
 

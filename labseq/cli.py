@@ -6,6 +6,11 @@ import argparse
 import os
 import socket
 import sys
+import threading
+import time
+import traceback
+import urllib.request
+import webbrowser
 
 from labseq import __version__
 from labseq.paths import package_dir
@@ -19,17 +24,104 @@ def _free_port(preferred: int) -> int:
     return preferred
 
 
+class _Tee:
+    """Copy console output to ~/.labseq/labseq.log (a double-clicked app may have no visible console)."""
+
+    def __init__(self, stream, log):
+        self.stream, self.log = stream, log
+
+    def write(self, data):
+        for target in (self.stream, self.log):
+            try:
+                if target is not None:
+                    target.write(data)
+                    target.flush()
+            except Exception:  # noqa: BLE001
+                pass
+        return len(data)
+
+    def flush(self):
+        for target in (self.stream, self.log):
+            try:
+                if target is not None:
+                    target.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def isatty(self):
+        return False
+
+    def fileno(self):
+        if self.stream is None:
+            raise OSError("no console")
+        return self.stream.fileno()
+
+
+def _setup_log():
+    from labseq.paths import user_dir
+
+    path = user_dir() / "labseq.log"
+    log = open(path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - kept open for the app's lifetime
+    sys.stdout = _Tee(sys.stdout, log)
+    sys.stderr = _Tee(sys.stderr, log)
+    return path
+
+
+def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
+    """Open the browser once the server answers (first start of a frozen app can take a while)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+                if r.status == 200:
+                    print(f"LabSeq is ready: {url}")
+                    webbrowser.open(url)
+                    return
+        except Exception:  # noqa: BLE001
+            time.sleep(0.5)
+    print(f"LabSeq did not start within {timeout:.0f} s. See the log above.")
+
+
 def main(argv: list[str] | None = None) -> None:
+    frozen = getattr(sys, "frozen", False)
+    log_path = None
+    if frozen:
+        try:
+            log_path = _setup_log()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        _main(argv)
+    except SystemExit:
+        raise
+    except BaseException:
+        traceback.print_exc()
+        if frozen:
+            print(f"\nLabSeq could not start. Details were saved to {log_path}")
+            if sys.platform == "win32" and sys.stdin is not None:
+                try:
+                    input("Press Enter to close this window.")
+                except Exception:  # noqa: BLE001
+                    pass
+        sys.exit(1)
+
+
+def _main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="labseq", description="LabSeq: analysis of processed sequencing data.")
     p.add_argument("--port", type=int, default=8501, help="port to serve on (default 8501, or the next free one)")
     p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     p.add_argument("--version", action="version", version=f"labseq {__version__}")
-    args = p.parse_args(argv)
+    # parse_known_args: macOS can pass extra arguments (e.g. -psn_0_12345) to apps opened from Finder.
+    args, _unknown = p.parse_known_args(argv)
 
     port = _free_port(args.port)
+    url = f"http://localhost:{port}"
     app = str(package_dir() / "gui" / "streamlit_app.py")
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
-    print(f"LabSeq {__version__} is starting at http://localhost:{port}  (close this window to quit)")
+    print(f"LabSeq {__version__} is starting at {url}  (close this window to quit)")
+    print("The first start can take up to a minute. Your browser will open when it is ready.")
+    if not args.no_browser:
+        threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
 
     from streamlit.web import cli as stcli
 
@@ -38,7 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         "--global.developmentMode=false",
         f"--server.port={port}",
         "--server.address=127.0.0.1",
-        f"--server.headless={'true' if args.no_browser else 'false'}",
+        "--server.headless=true",  # we open the browser ourselves once the server answers
         "--server.maxUploadSize=4000",
         "--browser.gatherUsageStats=false",
         "--theme.base=light",
