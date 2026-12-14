@@ -26,6 +26,7 @@ DATA_KINDS = {
     "counts": "a count matrix (Import data)",
     "samples": "a sample sheet with groups (Import data)",
     "de": "a differential expression result (Differential expression)",
+    "genelists": "a saved gene list (Gene lists, or save one from any plot)",
 }
 
 

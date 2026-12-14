@@ -25,7 +25,13 @@ for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "
 hiddenimports += [
     "labseq.modules.data_import", "labseq.modules.rnaseq_qc", "labseq.modules.rnaseq_de",
     "labseq.modules.enrich_ora", "labseq.modules.enrich_gsea", "labseq.modules.report_export",
-    "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy",
+    "labseq.modules.compare_de", "labseq.modules.gene_lists", "labseq.modules.figure_style",
+    "labseq.modules.figure_builder", "labseq.views", "labseq.style", "labseq.labels",
+    "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy", "scipy.spatial.distance",
+    "scipy.stats", "PIL.TiffImagePlugin",
+    # PyInstaller only bundles the matplotlib backends named in matplotlib.use() ("Agg"), but SVG and
+    # PDF export load these at save time; without them every SVG/PDF download fails in the portable app.
+    "matplotlib.backends.backend_svg", "matplotlib.backends.backend_pdf", "matplotlib.backends.backend_ps",
 ]
 
 a = Analysis(

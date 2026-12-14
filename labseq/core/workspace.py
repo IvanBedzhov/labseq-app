@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from labseq.core.io import CountData
+from labseq.style import FigureStyle
 
 
 @dataclass
@@ -38,6 +39,7 @@ class Workspace:
     report: dict[str, ReportItem] = field(default_factory=dict)
     cache: dict[str, Any] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
+    style: FigureStyle = field(default_factory=FigureStyle)
 
     # ------------------------------------------------------------- data kinds
     def has(self, kind: str) -> bool:
@@ -61,7 +63,10 @@ class Workspace:
         """New input data invalidates every downstream result."""
         self.counts = counts
         self.samples = samples
+        saved_lists = self.results.get("genelists", {})
         self.results.clear()
+        if saved_lists:  # typed / pasted gene lists are still useful with new data
+            self.results["genelists"] = saved_lists
         self.cache.clear()
         self.report.clear()
         if counts is not None:
@@ -74,6 +79,13 @@ class Workspace:
 
     def add_to_report(self, key: str, item: ReportItem) -> None:
         self.report[key] = item
+
+    def factor_levels(self) -> list[str]:
+        """All group levels in the sample sheet, column by column (used to fix colours per group)."""
+        out: list[str] = []
+        for c in self.factor_columns():
+            out += sorted(v for v in self.samples[c].astype(str).unique() if v not in ("", "nan"))
+        return out
 
     def factor_columns(self) -> list[str]:
         """Sample-sheet columns with 2+ distinct non-empty values."""
