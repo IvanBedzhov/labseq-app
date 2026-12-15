@@ -460,3 +460,66 @@ def differential_activity(res: ActivityResult, groups: pd.Series, ref: str, targ
                        "peaks_with_motif": res.n_peaks.to_numpy()}, index=res.z.index)
     df["padj"] = bh(np.nan_to_num(df["pvalue"].to_numpy(), nan=1.0))
     return df.sort_values("pvalue")
+
+
+# --------------------------------------------------------------------------- motif similarity / families
+
+
+def _col_profile(m: Motif) -> np.ndarray:
+    p = (m.counts + 0.01) / (m.counts + 0.01).sum(axis=0, keepdims=True)
+    return p.T  # L x 4
+
+
+def motif_similarity(a: Motif, b: Motif, min_overlap: int = 5) -> float:
+    """Best average column Pearson correlation of two motifs over all offsets and both strands (0-1)."""
+    pa = _col_profile(a)
+    best = 0.0
+    for pb in (_col_profile(b), _col_profile(b)[::-1, ::-1]):  # forward and reverse complement
+        la, lb = len(pa), len(pb)
+        for off in range(-(lb - min_overlap), la - min_overlap + 1):
+            i0, j0 = max(off, 0), max(-off, 0)
+            n = min(la - i0, lb - j0)
+            if n < min_overlap:
+                continue
+            x, y = pa[i0:i0 + n] - 0.25, pb[j0:j0 + n] - 0.25
+            num = (x * y).sum(axis=1)
+            den = np.sqrt((x * x).sum(axis=1) * (y * y).sum(axis=1)) + 1e-9
+            # averaged over the shorter motif: a core motif inside a longer variant counts as the same family
+            best = max(best, float((num / den).sum() / min(la, lb)))
+    return max(best, 0.0)
+
+
+def similarity_matrix(motifs: list[Motif]) -> pd.DataFrame:
+    n = len(motifs)
+    s = np.eye(n)
+    for i in range(n):
+        for j in range(i + 1, n):
+            s[i, j] = s[j, i] = motif_similarity(motifs[i], motifs[j])
+    labels = [m.label for m in motifs]
+    return pd.DataFrame(s, index=labels, columns=labels)
+
+
+def motif_clusters(sim: pd.DataFrame, threshold: float = 0.6) -> pd.Series:
+    """Group similar motifs (average linkage on 1 - similarity): label -> cluster number (1, 2, ...)."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+
+    if len(sim) < 2:
+        return pd.Series(1, index=sim.index)
+    d = squareform(np.clip(1 - sim.to_numpy(), 0, None), checks=False)
+    z = linkage(d, "average")
+    return pd.Series(fcluster(z, 1 - threshold, "distance"), index=sim.index)
+
+
+def collapse_families(table: pd.DataFrame, clusters: pd.Series) -> pd.DataFrame:
+    """One row per group of similar motifs: the best motif, its p-value and the other members."""
+    t = table.loc[table.index.intersection(clusters.index)].copy()
+    t["cluster"] = clusters.reindex(t.index)
+    rows = []
+    for _c, g in t.sort_values("pvalue").groupby("cluster", sort=False):
+        best = g.iloc[0]
+        fams = [f for f in g["family"].dropna().unique() if f]
+        rows.append({"best_motif": best["motif"], "family": "; ".join(fams[:3]), "n_motifs": len(g),
+                     "members": ", ".join(g["motif"].astype(str).tolist()[:12]), "fold": best["fold"],
+                     "padj": best["padj"], "pct_target": best["pct_target"]})
+    return pd.DataFrame(rows).sort_values("padj").reset_index(drop=True)

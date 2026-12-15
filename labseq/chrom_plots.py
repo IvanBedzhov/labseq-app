@@ -704,3 +704,312 @@ def quadrant_scatter(m: pd.DataFrame, rna_name: str, chrom_name: str, n_labels: 
 def s_quadrant_scatter(m, rna_name, chrom_name, n_labels=12, labels=None, title=""):
     return S.fc_scatter(m, f"RNA: {rna_name}", f"chromatin: {chrom_name}", n_labels, labels,
                         title or "RNA vs chromatin change")
+
+
+# --------------------------------------------------------------------------- more motif / TF activity plots
+
+LOGO_COLORS = {"A": "#109648", "C": "#255C99", "G": "#F7B32B", "T": "#D62839"}
+
+
+def draw_logo(ax, counts: np.ndarray, colors: Mapping[str, str] | None = None) -> None:
+    """Draw a sequence logo (letters stacked by information content) into a matplotlib axis."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.patches import PathPatch
+    from matplotlib.textpath import TextPath
+    from matplotlib.transforms import Affine2D
+
+    colors = colors or LOGO_COLORS
+    h = logo_matrix(np.asarray(counts, float))
+    fp = FontProperties(family="DejaVu Sans", weight="bold")
+    for j in range(h.shape[1]):
+        y = 0.0
+        for i in np.argsort(h[:, j]):
+            v = float(h[i, j])
+            if v <= 0.01:
+                continue
+            b = "ACGT"[i]
+            tp = TextPath((0, 0), b, size=1, prop=fp)
+            ext = tp.get_extents()
+            t = (Affine2D().translate(-ext.x0, -ext.y0).scale(0.9 / max(ext.width, 1e-6), v / max(ext.height, 1e-6))
+                 .translate(j + 0.05, y))
+            ax.add_patch(PathPatch(t.transform_path(tp), color=colors[b], lw=0))
+            y += v
+    ax.set_xlim(0, h.shape[1])
+    ax.set_ylim(0, 2)
+    ax.set_axis_off()
+
+
+def logo_png(counts: np.ndarray, height_px: int = 40) -> str:
+    """A small transparent PNG logo as a data URI (for logos beside interactive bars)."""
+    import base64
+    import io
+
+    import matplotlib.pyplot as plt
+
+    w = max(1.0, 0.12 * np.asarray(counts).shape[1])
+    fig = plt.figure(figsize=(w, height_px / 100), dpi=100)
+    ax = fig.add_axes((0, 0, 1, 1))
+    draw_logo(ax, counts)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", transparent=True, dpi=200)
+    plt.close(fig)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _ranked(table: pd.DataFrame, top: int) -> pd.DataFrame:
+    d = table[table["fold"] > 1].head(top).copy()
+    d["neg_log10_padj"] = -np.log10(d["padj"].clip(lower=1e-300))
+    return d
+
+
+@ST.styled("chromatin", after=P._tag)
+def motif_ranked(table: pd.DataFrame, logos: Mapping[str, np.ndarray], top: int = 15, title: str = "") -> go.Figure:
+    """Top enriched motifs as ranked bars (-log10 adjusted p) with each motif's logo beside its bar."""
+    d = _ranked(table, top)
+    labels = list(d.index)
+    s = ST.get()
+    fig = go.Figure(go.Bar(x=d["neg_log10_padj"], y=list(range(len(d))), orientation="h", marker_color=s.colors[0],
+                           customdata=np.stack([labels, d["fold"], d["pct_target"], d["consensus"]], axis=-1),
+                           hovertemplate="%{customdata[0]}<br>-log10 padj %{x:.1f}<br>fold %{customdata[1]:.2f}"
+                                         "<br>%{customdata[2]:.1f}% of targets<br>%{customdata[3]}<extra></extra>"))
+    for i, lab in enumerate(labels):
+        if lab in logos:
+            fig.add_layout_image(source=logo_png(logos[lab]), xref="paper", yref="y", x=1.01, y=i, sizex=0.25,
+                                 sizey=0.9, xanchor="left", yanchor="middle", sizing="contain")
+    fig.update_yaxes(tickvals=list(range(len(d))), ticktext=labels, autorange="reversed")
+    fig.update_xaxes(title="-log10 adjusted p")
+    fig = P._layout(fig, title or "Top enriched motifs", height=max(320, 34 * len(d) + 120))
+    fig.update_layout(margin=dict(r=190))
+    return fig
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_motif_ranked(table, logos, top=15, title=""):
+    d = _ranked(table, top)
+    n = len(d)
+    fig = S._figure((5.5, max(2.0, 0.32 * n + 0.8)))
+    gs = fig.add_gridspec(max(n, 1), 2, width_ratios=[3, 1.4], wspace=0.05, hspace=0.15)
+    ax = fig.add_subplot(gs[:, 0])
+    ax.barh(range(n), d["neg_log10_padj"], color=ST.get().colors[0])
+    ax.set_yticks(range(n), list(d.index))
+    ax.set_ylim(n - 0.5, -0.5)
+    ax.set_xlabel("-log10 adjusted p")
+    longest = max([np.asarray(logos[x]).shape[1] for x in d.index if x in logos] or [10])
+    for i, lab in enumerate(d.index):
+        lax = fig.add_subplot(gs[i, 1])
+        if lab in logos:
+            draw_logo(lax, logos[lab])
+            lax.set_xlim(0, longest)  # one scale for all logos: longer motifs look longer
+        else:
+            lax.set_axis_off()
+    fig.subplots_adjust(left=min(0.6, 0.06 + 0.0125 * max((len(str(x)) for x in d.index), default=10)), right=0.98)
+    S._title(ax, title or "Top enriched motifs")
+    return fig
+
+
+def _volcano_data(table: pd.DataFrame, alpha: float):
+    d = table.copy()
+    d["neg_log10_p"] = -np.log10(d["pvalue"].clip(lower=1e-300))
+    d["sig"] = (d["padj"] < alpha) & (d["fold"] > 1)
+    d["dep"] = (d["padj"] < alpha) & (d["fold"] < 1)
+    return d
+
+
+@ST.styled("chromatin", after=P._tag)
+def motif_volcano(table: pd.DataFrame, n_labels: int = 10, alpha: float = 0.05, title: str = "") -> go.Figure:
+    """Every motif: enrichment (x) against significance (y); enriched and depleted motifs coloured."""
+    d = _volcano_data(table, alpha)
+    s = ST.get()
+    fig = go.Figure()
+    for mask, name, col in ((~(d["sig"] | d["dep"]), "not significant", ST.faint()), (d["sig"], "enriched", s.up),
+                            (d["dep"], "depleted", s.down)):
+        x = d[mask]
+        fig.add_trace(go.Scatter(x=x["log2_fold"], y=x["neg_log10_p"], mode="markers", name=name,
+                                 marker=dict(color=col, size=6 * s.point_size), text=list(x.index),
+                                 hovertemplate="%{text}<br>log2 fold %{x:.2f}<br>-log10 p %{y:.1f}<extra></extra>"))
+    lab = d[d["sig"] | d["dep"]].sort_values("pvalue").head(n_labels)
+    for _, r in lab.iterrows():
+        fig.add_annotation(x=r["log2_fold"], y=r["neg_log10_p"], text=str(r["motif"]), showarrow=True, arrowhead=0,
+                           ax=20, ay=-15, font=dict(size=10))
+    fig.update_xaxes(title="log2 enrichment over background")
+    fig.update_yaxes(title="-log10 p")
+    return P._layout(fig, title or "Motif volcano", height=460)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_motif_volcano(table, n_labels=10, alpha=0.05, title=""):
+    d = _volcano_data(table, alpha)
+    s = ST.get()
+    fig, ax = S._subplots((4.2, 3.4))
+    for mask, name, col in ((~(d["sig"] | d["dep"]), "not significant", "#bbbbbb"), (d["sig"], "enriched", s.up),
+                            (d["dep"], "depleted", s.down)):
+        x = d[mask]
+        ax.scatter(x["log2_fold"], x["neg_log10_p"], s=S._ps(8), color=col, label=name, lw=0)
+    for _, r in d[d["sig"] | d["dep"]].sort_values("pvalue").head(n_labels).iterrows():
+        ax.annotate(str(r["motif"]), (r["log2_fold"], r["neg_log10_p"]), fontsize="x-small", xytext=(3, 3),
+                    textcoords="offset points")
+    ax.set_xlabel("log2 enrichment over background")
+    ax.set_ylabel("-log10 p")
+    ax.legend(frameon=False, fontsize="small")
+    S._title(ax, title or "Motif volcano")
+    return fig
+
+
+def _position_hist(offsets: Mapping[str, np.ndarray], width: int, bin_size: int):
+    edges = np.arange(-width // 2, width // 2 + bin_size, bin_size)
+    mids = (edges[:-1] + edges[1:]) / 2
+    out = {}
+    for n, o in offsets.items():
+        h, _ = np.histogram(np.asarray(o), bins=edges)
+        out[n] = h / max(len(o), 1) * 100
+    return mids, out
+
+
+@ST.styled("chromatin", after=P._tag)
+def motif_position(offsets: Mapping[str, np.ndarray], width: int = 400, bin_size: int = 10,
+                   title: str = "") -> go.Figure:
+    """Where motif matches sit relative to peak summits/centres (one line per motif or peak set)."""
+    mids, h = _position_hist(offsets, width, bin_size)
+    cols = _colors(list(h))
+    fig = go.Figure()
+    for n, y in h.items():
+        fig.add_trace(go.Scatter(x=mids, y=y, mode="lines", name=n, line=dict(color=cols[n], width=1.6, shape="spline"),
+                                 hovertemplate=f"{n}<br>%{{x:.0f}} bp: %{{y:.1f}}% of sites<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), dash="dot"))
+    fig.update_xaxes(title="Distance of the motif from the summit / centre (bp)")
+    fig.update_yaxes(title="% of matches")
+    return P._layout(fig, title or "Motif position around summits", height=380)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_motif_position(offsets, width=400, bin_size=10, title=""):
+    mids, h = _position_hist(offsets, width, bin_size)
+    cols = _colors(list(h))
+    fig, ax = S._subplots((4.2, 2.8))
+    for n, y in h.items():
+        ax.plot(mids, y, color=cols[n], lw=1.2, label=n)
+    ax.axvline(0, color="#999999", ls=":", lw=0.8)
+    ax.set_xlabel("Distance from summit / centre (bp)")
+    ax.set_ylabel("% of matches")
+    ax.legend(frameon=False, fontsize="small")
+    S._title(ax, title or "Motif position around summits")
+    return fig
+
+
+@ST.styled("activity", after=P._tag)
+def variability(var: pd.Series, n_labels: int = 10, title: str = "") -> go.Figure:
+    """chromVAR variability: motifs ranked by how much their activity differs between samples."""
+    v = var.sort_values(ascending=False)
+    names = [str(i).rsplit(" (", 1)[0] for i in v.index]
+    s = ST.get()
+    fig = go.Figure(go.Scatter(x=np.arange(1, len(v) + 1), y=v.to_numpy(), mode="markers", text=list(v.index),
+                               marker=dict(color=[s.colors[0]] * n_labels + [ST.faint()] * max(0, len(v) - n_labels),
+                                           size=6 * s.point_size),
+                               hovertemplate="%{text}<br>rank %{x}<br>variability %{y:.2f}<extra></extra>"))
+    for i in range(min(n_labels, len(v))):
+        fig.add_annotation(x=i + 1, y=float(v.iloc[i]), text=names[i], showarrow=False, xanchor="left", xshift=6,
+                           font=dict(size=10))
+    fig.update_xaxes(title="Rank")
+    fig.update_yaxes(title="Variability (SD of z-scores across samples)")
+    return P._layout(fig, title or "Most variable TF motifs", height=400)
+
+
+@ST.styled("activity", after=S._finish)
+def s_variability(var, n_labels=10, title=""):
+    v = var.sort_values(ascending=False)
+    fig, ax = S._subplots((4, 3))
+    col = [ST.get().colors[0]] * n_labels + ["#bbbbbb"] * max(0, len(v) - n_labels)
+    ax.scatter(np.arange(1, len(v) + 1), v.to_numpy(), s=S._ps(8), color=col[:len(v)], lw=0)
+    for i in range(min(n_labels, len(v))):
+        ax.annotate(str(v.index[i]).rsplit(" (", 1)[0], (i + 1, v.iloc[i]), fontsize="x-small", xytext=(4, 0),
+                    textcoords="offset points", va="center")
+    ax.set_xlabel("Rank")
+    ax.set_ylabel("Variability (SD of z)")
+    S._title(ax, title or "Most variable TF motifs")
+    return fig
+
+
+@ST.styled("activity", after=P._tag)
+def activity_box(values: pd.DataFrame, groups: pd.Series, kind: str = "box", title: str = "") -> go.Figure:
+    """chromVAR z-scores of a few motifs (rows) per sample, as box or violin plots by group."""
+    gcol = P.group_colors(groups)
+    fig = go.Figure()
+    order = list(dict.fromkeys(groups.astype(str)))
+    for g in order:
+        samples = [s_ for s_ in values.columns if str(groups.get(s_)) == g]
+        x, y, t = [], [], []
+        for m in values.index:
+            x += [str(m).rsplit(" (", 1)[0]] * len(samples)
+            y += list(values.loc[m, samples].to_numpy())
+            t += samples
+        common = dict(x=x, y=y, name=g, marker_color=gcol[g], text=t, legendgroup=g,
+                      hovertemplate="%{text}<br>z %{y:.2f}<extra>" + g + "</extra>")
+        if kind == "violin":
+            fig.add_trace(go.Violin(**common, points="all", box_visible=True, meanline_visible=False))
+        else:
+            fig.add_trace(go.Box(**common, boxpoints="all", jitter=0.4, pointpos=0))
+    fig.update_layout(boxmode="group", violinmode="group")
+    fig.add_hline(y=0, line=dict(color=ST.faint(), dash="dot"))
+    fig.update_yaxes(title="TF activity (chromVAR z)")
+    return P._layout(fig, title or "TF activity by group", height=420)
+
+
+@ST.styled("activity", after=S._finish)
+def s_activity_box(values, groups, kind="box", title=""):
+    gcol = P.group_colors(groups)
+    order = list(dict.fromkeys(groups.astype(str)))
+    fig, ax = S._subplots((max(3.2, 1.1 * len(values) + 1.5), 3))
+    w = 0.8 / max(len(order), 1)
+    for gi, g in enumerate(order):
+        samples = [s_ for s_ in values.columns if str(groups.get(s_)) == g]
+        data = [values.loc[m, samples].to_numpy(float) for m in values.index]
+        pos = np.arange(len(values)) + (gi - (len(order) - 1) / 2) * w
+        if kind == "violin" and all(len(d_) > 1 for d_ in data):
+            parts = ax.violinplot(data, positions=pos, widths=w * 0.9, showextrema=False)
+            for b in parts["bodies"]:
+                b.set_facecolor(gcol[g])
+                b.set_alpha(0.6)
+        else:
+            bp = ax.boxplot(data, positions=pos, widths=w * 0.8, patch_artist=True, showfliers=False)
+            for b in bp["boxes"]:
+                b.set_facecolor(gcol[g])
+                b.set_alpha(0.6)
+        for p_, d_ in zip(pos, data, strict=True):
+            ax.scatter(np.full(len(d_), p_), d_, s=S._ps(8), color=gcol[g], edgecolors="#333333", lw=0.3, zorder=3)
+        ax.plot([], [], "s", color=gcol[g], label=g)
+    ax.axhline(0, color="#999999", ls=":", lw=0.8)
+    ax.set_xticks(range(len(values)), [str(m).rsplit(" (", 1)[0] for m in values.index], rotation=30, ha="right")
+    ax.set_ylabel("TF activity (chromVAR z)")
+    ax.legend(frameon=False, fontsize="small")
+    S._title(ax, title or "TF activity by group")
+    return fig
+
+
+@ST.styled("chromatin", after=P._tag)
+def footprint(profiles: Mapping[str, pd.Series], motif_width: int = 0, title: str = "") -> go.Figure:
+    """Aggregate Tn5 insertions around motif matches (TF footprint), one line per group."""
+    cols = _colors(list(profiles))
+    fig = go.Figure()
+    for n, y in profiles.items():
+        fig.add_trace(go.Scatter(x=y.index, y=y.to_numpy(), mode="lines", name=n, line=dict(color=cols[n], width=1.4),
+                                 hovertemplate=f"{n}<br>%{{x}} bp: %{{y:.3f}}<extra></extra>"))
+    if motif_width:
+        fig.add_vrect(x0=-motif_width / 2, x1=motif_width / 2, fillcolor=ST.faint(), opacity=0.2, line_width=0)
+    fig.update_xaxes(title="Distance from the motif centre (bp)")
+    fig.update_yaxes(title="Insertions (relative to flanks)")
+    return P._layout(fig, title or "TF footprint", height=380)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_footprint(profiles, motif_width=0, title=""):
+    cols = _colors(list(profiles))
+    fig, ax = S._subplots((4.2, 2.8))
+    for n, y in profiles.items():
+        ax.plot(y.index, y.to_numpy(), color=cols[n], lw=1, label=n)
+    if motif_width:
+        ax.axvspan(-motif_width / 2, motif_width / 2, color="#cccccc", alpha=0.4, lw=0)
+    ax.set_xlabel("Distance from the motif centre (bp)")
+    ax.set_ylabel("Insertions (relative to flanks)")
+    ax.legend(frameon=False, fontsize="small")
+    S._title(ax, title or "TF footprint")
+    return fig

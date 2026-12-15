@@ -93,6 +93,7 @@ class ChromData:
     library: pd.Series | None = None  # sample -> aligned reads of the target genome (for spike-in scaling)
     peak_variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent/relaxed: file}
     peak_variant: str = ""  # which SEACR peak set is loaded
+    bams: dict[str, str] = field(default_factory=dict)  # sample -> indexed BAM (optional: TF footprints, sashimi)
 
     def __setstate__(self, state):  # projects saved by older versions lack the newer fields
         import dataclasses
@@ -351,6 +352,7 @@ class FolderScan:
     spikein: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the spike-in alignment
     target_logs: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the target alignment
     variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent / relaxed: peaks}
+    bams: dict[str, str] = field(default_factory=dict)  # sample -> indexed BAM
 
     def summary(self) -> list[str]:
         out = []
@@ -360,6 +362,8 @@ class FolderScan:
                    + (", a consensus count table" if self.counts else ", no consensus count table")
                    + (", a sample sheet" if self.samplesheet else "")
                    + (", gene models (GTF)" if self.gtf else "") + (", a genome FASTA" if self.fasta else ""))
+        if self.bams:
+            out.append(f"Indexed BAM files for {len(self.bams)} samples (used for TF footprints).")
         if self.spikein:
             out.append(f"Spike-in alignment reports for {len(self.spikein)} samples (for spike-in scaling).")
         if any(len(v) > 1 for v in self.variants.values()):
@@ -403,6 +407,10 @@ def scan_folder(folder: str | Path, max_files: int = 20000) -> FolderScan:
             continue
         if n.endswith(BIGWIG_EXT):
             scan.bigwigs.setdefault(sample_from_file(p.name), str(p))
+        elif n.endswith(".bam") and (p.with_name(p.name + ".bai").exists() or p.with_suffix(".bai").exists()):
+            s = sample_from_file(p.name)
+            if s not in scan.bams or ".clN" in p.name:  # nf-core: prefer the filtered library BAM
+                scan.bams[s] = str(p)
         elif n.endswith((".narrowpeak", ".broadpeak", ".narrowpeak.gz", ".broadpeak.gz")) or (
                 n.endswith((".bed", ".bed.gz")) and ("seacr" in n or "peak" in n) and "consensus" not in n
                 and "/consensus" not in low):
@@ -464,7 +472,7 @@ def load_scan(scan: FolderScan, assay: str, samples: pd.DataFrame | None = None)
             pass
     cd = ChromData(assay=assay, samples=samples, peaks=peaks, peak_format=fmts, bigwigs=dict(scan.bigwigs),
                    frip=pd.Series(frip, dtype=float) if frip else None, insert_sizes=ins, source=scan.root,
-                   genome_fasta=scan.fasta)
+                   genome_fasta=scan.fasta, bams=dict(scan.bams))
     if counts is not None:
         keep = [c for c in counts.columns if c in samples.index]
         cd.counts = counts[keep]
