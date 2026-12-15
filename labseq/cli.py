@@ -161,6 +161,10 @@ def check_modules() -> int:
                               index=genes, columns=[f"s{j}" for j in range(12)])
         res = CX.find_modules(values, pd.Series(genes, index=genes), n_genes=80, power=6, min_size=5)
         print(f"ok   WGCNA (PyWGCNA): {len(res.sizes)} module(s)")
+        from labseq import static_plots as S
+
+        S.to_bytes(S.module_sizes(res.sizes), "png")  # figures must still draw after PyWGCNA was loaded
+        print("ok   figure export after WGCNA")
     except Exception as e:  # noqa: BLE001
         print(f"FAIL WGCNA (PyWGCNA): {type(e).__name__}: {e}")
         failed += 1

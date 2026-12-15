@@ -109,17 +109,23 @@ def _pywgcna():
             import rsrc  # noqa: F401
         except ImportError:
             sys.modules["resource"] = types.ModuleType("resource")
+    stub = False
     try:
         import IPython.display  # noqa: F401
     except ImportError:  # pyvis imports IFrame for notebooks only; the app bundle leaves IPython out
         ip, disp = types.ModuleType("IPython"), types.ModuleType("IPython.display")
         disp.IFrame = type("IFrame", (), {"__init__": lambda self, *a, **k: None})
         ip.display = disp
-        sys.modules.setdefault("IPython", ip)
-        sys.modules.setdefault("IPython.display", disp)
-    with _quiet():
-        import PyWGCNA.wgcna as WM
-        from scipy.stats import rankdata
+        sys.modules["IPython"], sys.modules["IPython.display"] = ip, disp
+        stub = True
+    try:
+        with _quiet():
+            import PyWGCNA.wgcna as WM
+            from scipy.stats import rankdata
+    finally:
+        if stub:  # matplotlib treats any IPython in sys.modules as real (reads IPython.version_info)
+            sys.modules.pop("IPython", None)
+            sys.modules.pop("IPython.display", None)
     if not getattr(WM, "_labseq_patched", False):
         # cutreeHybrid indexes arrays with rankdata(), which returns floats in current SciPy
         WM.rankdata = lambda *a, **k: rankdata(*a, **k).astype(int)
