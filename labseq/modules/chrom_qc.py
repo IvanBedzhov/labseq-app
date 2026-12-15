@@ -61,7 +61,7 @@ class ChromQC(Module):
 
     # --------------------------------------------------------------------------
     def _tss_scores(self, ws, cd) -> dict:
-        ck = f"chrom_{ws.assay}_tss"
+        ck = f"chrom_{CU.dsid(ws)}_tss"
         if ck not in ws.cache:
             from labseq.analysis import signal as SG
 
@@ -148,7 +148,7 @@ class ChromQC(Module):
     def _values(self, ws, cd):
         from labseq.analysis.qc import vst
 
-        ck = f"chrom_{ws.assay}_vst"
+        ck = f"chrom_{CU.dsid(ws)}_vst"
         if ck not in ws.cache:
             c = cd.counts
             c = c[c.sum(axis=1) >= 10]

@@ -85,6 +85,22 @@ class ChromData:
     genome_name: str = ""
     source: str = ""
     log: list[str] = field(default_factory=list)
+    label: str = ""  # the user's name for this dataset (e.g. "H3K27ac KO vs WT")
+    genome_build: str = ""  # built-in reference used (hg38 / mm10 / mm39 / sacCer3), "" = from the user's files
+    spikein: pd.Series | None = None  # sample -> spike-in reads (CUT&RUN; E. coli / yeast / Drosophila)
+    use_spikein: bool = False  # scale counts and signal by the spike-in instead of library size
+    extra_tracks: list[dict] = field(default_factory=list)  # browser tracks added from files or URLs
+    library: pd.Series | None = None  # sample -> aligned reads of the target genome (for spike-in scaling)
+    peak_variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent/relaxed: file}
+    peak_variant: str = ""  # which SEACR peak set is loaded
+
+    def __setstate__(self, state):  # projects saved by older versions lack the newer fields
+        import dataclasses
+
+        for f in dataclasses.fields(self):
+            if f.name not in state:
+                state[f.name] = f.default_factory() if f.default_factory is not dataclasses.MISSING else f.default
+        self.__dict__.update(state)
 
     @property
     def name(self) -> str:
@@ -332,6 +348,9 @@ class FolderScan:
     insert_sizes: dict[str, str] = field(default_factory=dict)
     gtf: str = ""
     fasta: str = ""
+    spikein: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the spike-in alignment
+    target_logs: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the target alignment
+    variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent / relaxed: peaks}
 
     def summary(self) -> list[str]:
         out = []
@@ -341,6 +360,10 @@ class FolderScan:
                    + (", a consensus count table" if self.counts else ", no consensus count table")
                    + (", a sample sheet" if self.samplesheet else "")
                    + (", gene models (GTF)" if self.gtf else "") + (", a genome FASTA" if self.fasta else ""))
+        if self.spikein:
+            out.append(f"Spike-in alignment reports for {len(self.spikein)} samples (for spike-in scaling).")
+        if any(len(v) > 1 for v in self.variants.values()):
+            out.append("SEACR stringent and relaxed peaks found: stringent are loaded, switch on the Import page.")
         return out
 
 
@@ -386,11 +409,16 @@ def scan_folder(folder: str | Path, max_files: int = 20000) -> FolderScan:
             if "consensus" in n:
                 continue
             s = sample_from_file(p.name)
+            if "seacr" in low or "stringent" in n or "relaxed" in n:
+                scan.variants.setdefault(s, {})["relaxed" if "relaxed" in n else "stringent"] = str(p)
             # prefer stringent SEACR and MACS narrow peaks when a sample has several
             if s not in scan.peaks or "stringent" in n or "narrowpeak" in n:
                 scan.peaks[s] = str(p)
         elif "consensus" in low and "featurecounts" in n and n.endswith(".txt") and not n.endswith("summary"):
             scan.counts = scan.counts or str(p)
+        elif n.endswith(".bowtie2.log") or (n.endswith(".log") and "bowtie2" in low):
+            (scan.spikein if "spikein" in low or "spike_in" in low else scan.target_logs)[
+                sample_from_file(p.name.replace(".bowtie2", "").replace(".log", ""))] = str(p)
         elif n.endswith("frip_mqc.tsv"):
             scan.frip.append(str(p))
         elif "insert_size" in n and (n.endswith("metrics") or n.endswith(".tsv") or n.endswith(".txt")):
@@ -442,12 +470,83 @@ def load_scan(scan: FolderScan, assay: str, samples: pd.DataFrame | None = None)
         cd.counts = counts[keep]
         cd.consensus = coords
         cd.counts_source = Path(scan.counts).name
+    cd.peak_variants = {k: v for k, v in scan.variants.items() if k in peaks}
+    cd.peak_variant = "stringent" if cd.peak_variants else ""
+    if scan.spikein:
+        sp = {s: bowtie2_aligned(f) for s, f in scan.spikein.items()}
+        sp = {s: v for s, v in sp.items() if v and s in samples.index}
+        if sp:
+            cd.spikein = pd.Series(sp, dtype=float)
+    if scan.target_logs:
+        lib = {s: bowtie2_aligned(f) for s, f in scan.target_logs.items()}
+        lib = {s: v for s, v in lib.items() if v and s in samples.index}
+        if lib:
+            cd.library = pd.Series(lib, dtype=float)
     if scan.gtf:
         try:
             cd.genes = read_gtf(scan.gtf, scan.gtf)
         except InputError as e:
             cd.log.append(str(e))
     return cd
+
+
+def bowtie2_aligned(path) -> float:
+    """Aligned reads (pairs) from a bowtie2 log: concordant exactly once + more than once (or unpaired)."""
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return float("nan")
+    n = 0
+    for pat in (r"(\d+) \([\d.]+%\) aligned concordantly exactly 1 time",
+                r"(\d+) \([\d.]+%\) aligned concordantly >1 times"):
+        m = re.search(pat, text)
+        if m:
+            n += int(m.group(1))
+    if n == 0:
+        for pat in (r"(\d+) \([\d.]+%\) aligned exactly 1 time", r"(\d+) \([\d.]+%\) aligned >1 times"):
+            m = re.search(pat, text)
+            if m:
+                n += int(m.group(1))
+    return float(n) if n else float("nan")
+
+
+def spikein_size_factors(cd: ChromData) -> pd.Series | None:
+    """DESeq2 size factors from spike-in reads (proportional to the spike-in reads of each sample)."""
+    if cd.spikein is None or cd.counts is None:
+        return None
+    sp = cd.spikein.reindex(cd.counts.columns)
+    if sp.isna().any() or (sp <= 0).any():
+        return None
+    return sp / np.exp(np.log(sp).mean())
+
+
+def signal_scale(cd: ChromData) -> dict[str, float]:
+    """Factor per sample that turns library-normalised (CPM) bigWig signal into spike-in-normalised signal:
+    (library / spike-in), relative to the mean. Library sizes come from the alignment reports, or else the
+    reads counted in peaks."""
+    if cd.spikein is None:
+        return {}
+    lib = cd.library if cd.library is not None else (cd.counts.sum() if cd.counts is not None else None)
+    if lib is None:
+        return {}
+    r = (lib.reindex(cd.spikein.index) / cd.spikein).dropna()
+    r = r[np.isfinite(r) & (r > 0)]
+    if not len(r):
+        return {}
+    return (r / r.mean()).to_dict()
+
+
+def use_peak_variant(cd: ChromData, variant: str) -> None:
+    """Switch every sample to its SEACR stringent or relaxed peaks and rebuild the consensus peaks."""
+    peaks, fmts = {}, {}
+    for s, v in cd.peak_variants.items():
+        f = v.get(variant) or next(iter(v.values()))
+        peaks[s], fmts[s] = read_peaks(f)
+    cd.peaks.update(peaks)
+    cd.peak_format.update(fmts)
+    cd.peak_variant = variant
+    prepare(cd, rebuild=True)
+    cd.log.append(f"SEACR {variant} peaks loaded; consensus peaks rebuilt.")
 
 
 def _match_sheet(sheet: pd.DataFrame | None, names: list[str]) -> pd.DataFrame:
@@ -487,6 +586,43 @@ def gzip_bytes(b: bytes) -> bytes:
     return gzip.compress(b)
 
 
+def data_chroms(cd: ChromData) -> dict[str, int]:
+    """Chromosome name -> size as the data name them (bigWig headers, else peaks / gene models)."""
+    from labseq.analysis import signal as SG
+
+    sizes: dict[str, int] = {}
+    for p in cd.bigwigs.values():
+        try:
+            for c, n in SG.chroms(p).items():
+                sizes[c] = max(sizes.get(c, 0), int(n))
+        except Exception:  # noqa: BLE001 - unreadable file: skip
+            continue
+    if not sizes:
+        for df in [cd.consensus, *cd.peaks.values()]:
+            if df is not None and len(df):
+                for c, n in df.groupby(df["chrom"].astype(str))["end"].max().items():
+                    sizes[c] = max(sizes.get(c, 0), int(n))
+    return sizes
+
+
+def use_builtin_genome(cd: ChromData, gid: str, genes: bool = True) -> None:
+    """Use a built-in reference (gene models, chromosome sizes, bands): chromosome names follow the data."""
+    from labseq.core import genomes as GN
+
+    cd.genome_build = gid
+    if not gid:
+        return
+    if genes and (cd.genes is None or cd.genes.source.startswith("built-in")):
+        g = GN.genes(gid)
+        names = list(data_chroms(cd)) or list(GN.sizes(gid))
+        to_data = {v: k for k, v in GN.rename_to(list(g.genes["chrom"].unique()), names).items()}
+        gg, ex = g.genes.copy(), g.exons.copy()
+        gg["chrom"] = gg["chrom"].map(lambda c: to_data.get(c, c))
+        ex["chrom"] = ex["chrom"].map(lambda c: to_data.get(c, c))
+        cd.genes = Genes(gg, ex, source=g.source)
+        cd.log.append(f"Gene models: {g.source}.")
+
+
 def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment: int = 200) -> ChromData:
     """Make sure there are consensus peaks (merged from the samples' peaks when no count table was given),
     counts on them (estimated from bigWigs when needed) and an annotation (nearest gene) when genes are known."""
@@ -511,6 +647,13 @@ def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment
                           "the featureCounts table from nf-core for exact counts.")
     if cd.counts is not None:
         cd.counts = cd.counts[[s for s in cd.samples.index if s in cd.counts.columns]]
+    if not cd.genome_build and cd.bigwigs:  # recognise the genome from the chromosome sizes
+        from labseq.core import genomes as GN
+
+        gid = GN.detect_build(data_chroms(cd))
+        if gid:
+            use_builtin_genome(cd, gid, genes=cd.genes is None)
+            cd.log.append(f"Genome recognised from the bigWigs: {GN.BUILTIN[gid]}.")
     if cd.consensus is not None and cd.genes is not None:
         ann = PK.annotate(cd.consensus, cd.genes)
         for c in ann.columns:

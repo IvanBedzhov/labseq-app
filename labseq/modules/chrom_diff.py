@@ -11,6 +11,7 @@ from labseq import plots as P
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis.deseq import DEResult, DESettings, all_pairs, run_de
+from labseq.core import chromatin as C
 from labseq.core.registry import CHROM_ASSAYS, Module
 from labseq.core.workspace import Workspace
 from labseq.modules.rnaseq_de import NUM, guess_reference
@@ -92,8 +93,9 @@ class ChromDiff(Module):
                 for a, b in pairs:
                     s = DESettings(factor, a, b, list(covs), int(minc), None, float(alpha), float(lfc), bool(shrink))
                     try:
+                        sf = C.spikein_size_factors(cd) if cd.use_spikein else None
                         res = ui.long_task(f"DESeq2 on peaks: {b} vs {a}", run_de, cd.counts, samples, s,
-                                           cd.peak_labels(), estimate=20)
+                                           cd.peak_labels(), estimate=20, size_factors=sf)
                     except Exception as e:  # noqa: BLE001 - explain instead of crashing
                         st.warning(f"The comparison {b} vs {a} could not be run: {e}. This usually means too few "
                                    "replicates or too few peaks with reads.", icon=":material/info:")

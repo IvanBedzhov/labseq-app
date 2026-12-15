@@ -143,8 +143,8 @@ class ChromMotifs(Module):
         c = st.columns([1, 1, 2])
         width = c[0].number_input("Peak width (bp)", 100, 1000, 300, 50, key=f"{k}_w")
         nbg = c[1].number_input("Background iterations", 10, 200, 50, 10, key=f"{k}_bg")
-        ck = (ws.assay, tax, int(width), int(nbg), len(cd.counts))
-        cache = ws.cache.setdefault(f"chrom_{ws.assay}_chromvar", {})
+        ck = (CU.dsid(ws), tax, int(width), int(nbg), len(cd.counts))
+        cache = ws.cache.setdefault(f"chrom_{CU.dsid(ws)}_chromvar", {})
         if c[2].button("Compute TF activity", type="primary", key=f"{k}_go", icon=":material/play_arrow:"):
             def job(progress=None):
                 peaks = cd.consensus.loc[cd.counts.index.intersection(cd.consensus.index)]

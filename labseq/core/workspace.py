@@ -43,27 +43,68 @@ class Workspace:
     style: FigureStyle = field(default_factory=FigureStyle)
     excluded: set[str] = field(default_factory=set)  # samples left out of QC and new analyses
     ui: dict[str, Any] = field(default_factory=dict)  # page state worth keeping (e.g. the open figure)
-    chrom: dict[str, Any] = field(default_factory=dict)  # assay (chip / cutrun / atac) -> ChromData
+    chrom: dict[str, Any] = field(default_factory=dict)  # dataset id (atac, atac-2, chip, ...) -> ChromData
     assay: str = "rna"  # the assay the pages show: rna / chip / cutrun / atac
+    active: dict[str, str] = field(default_factory=dict)  # assay -> dataset id shown for it
 
     # ------------------------------------------------------------- chromatin
-    def chrom_data(self, assay: str | None = None):
-        return self.chrom.get(assay or self.assay)
+    def datasets(self, assay: str | None = None) -> list[str]:
+        """Dataset ids of one assay (all chromatin datasets when ``assay`` is "all")."""
+        a = assay or self.assay
+        return [k for k, v in self.chrom.items() if a == "all" or getattr(v, "assay", k.split("-")[0]) == a]
 
-    def chrom_kind(self, kind: str, assay: str | None = None) -> str:
-        """Result-store name for a chromatin result kind of one assay (e.g. ``cde@atac``)."""
-        return f"{kind}@{assay or self.assay}"
+    def dataset_id(self, assay: str | None = None) -> str:
+        """The dataset shown for an assay (its first one unless another was picked)."""
+        a = assay or self.assay
+        d = self.active.get(a)
+        if d in self.chrom:
+            return d
+        ids = self.datasets(a)
+        return ids[0] if ids else a
 
-    def set_chrom(self, assay: str, data) -> None:
-        """New chromatin data for one assay: its earlier results are dropped, other assays are kept."""
-        self.chrom[assay] = data
-        for k in [k for k in self.results if k.endswith(f"@{assay}")]:
+    def new_dataset_id(self, assay: str) -> str:
+        if assay not in self.chrom:
+            return assay
+        n = 2
+        while f"{assay}-{n}" in self.chrom:
+            n += 1
+        return f"{assay}-{n}"
+
+    def dataset_label(self, dsid: str) -> str:
+        from labseq.core.chromatin import ASSAY_SHORT
+
+        cd = self.chrom.get(dsid)
+        a = getattr(cd, "assay", dsid.split("-")[0])
+        name = getattr(cd, "label", "") or ""
+        return f"{ASSAY_SHORT.get(a, a)}: {name}" if name else (ASSAY_SHORT.get(a, a) + (
+            f" ({dsid.split('-')[1]})" if "-" in dsid else ""))
+
+    def chrom_data(self, dsid: str | None = None):
+        return self.chrom.get(dsid or self.dataset_id())
+
+    def chrom_kind(self, kind: str, dsid: str | None = None) -> str:
+        """Result-store name for a chromatin result kind of one dataset (e.g. ``cde@atac``)."""
+        return f"{kind}@{dsid or self.dataset_id()}"
+
+    def set_chrom(self, dsid: str, data) -> None:
+        """New chromatin data for one dataset: its earlier results are dropped, other datasets are kept."""
+        self.chrom[dsid] = data
+        a = getattr(data, "assay", dsid.split("-")[0])
+        self.active[a] = dsid
+        for k in [k for k in self.results if k.endswith(f"@{dsid}")]:
             del self.results[k]
-        for k in [k for k in self.cache if k.startswith(f"chrom_{assay}_")]:
+        for k in [k for k in self.cache if k.startswith(f"chrom_{dsid}_")]:
             del self.cache[k]
-        for k in [k for k, v in self.report.items() if k.startswith(f"chrom_{assay}")]:
+        for k in [k for k, v in self.report.items() if k.startswith(f"chrom_{dsid}_")]:
             del self.report[k]
-        self.note(f"loaded {assay} data: {getattr(data, 'source', '')}")
+        self.note(f"loaded {dsid} data: {getattr(data, 'source', '')}")
+
+    def drop_chrom(self, dsid: str) -> None:
+        self.chrom.pop(dsid, None)
+        for k in [k for k in self.results if k.endswith(f"@{dsid}")]:
+            del self.results[k]
+        for k in [k for k in self.cache if k.startswith(f"chrom_{dsid}_")]:
+            del self.cache[k]
 
     # ------------------------------------------------------------- data kinds
     def has(self, kind: str) -> bool:
@@ -71,7 +112,7 @@ class Workspace:
             return self.counts is not None
         if kind == "samples":
             return self.samples is not None and self.samples.shape[1] > 0
-        cd = self.chrom.get(self.assay)
+        cd = self.chrom_data()
         if kind == "chrom":
             return cd is not None
         if kind == "chrom_counts":

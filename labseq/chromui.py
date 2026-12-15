@@ -47,7 +47,17 @@ def badge(value: float, metric: str, assay: str) -> str:
 
 
 def assay_name(ws: Workspace) -> str:
-    return ASSAY_SHORT.get(ws.assay, ws.assay)
+    """Page-title name: the assay, plus the dataset's name when the assay has several datasets."""
+    name = ASSAY_SHORT.get(ws.assay, ws.assay)
+    cd = ws.chrom_data()
+    if cd is not None and len(ws.datasets()) > 1:
+        name += f" · {cd.label or ws.dataset_id()}"
+    return name
+
+
+def dsid(ws: Workspace) -> str:
+    """Id of the dataset the pages show (also the prefix of its cache keys: ``chrom_<id>_...``)."""
+    return ws.dataset_id()
 
 
 def data(ws: Workspace) -> ChromData | None:
@@ -72,7 +82,7 @@ def store(ws: Workspace, kind: str) -> dict:
 
 
 def key(ws: Workspace, *parts) -> str:
-    return "_".join(["chrom", ws.assay, *[ui.slug(str(p)) for p in parts]])
+    return "_".join(["chrom", ws.dataset_id(), *[ui.slug(str(p)) for p in parts]])
 
 
 # --------------------------------------------------------------------------- peak sets
@@ -199,6 +209,27 @@ def assay_switch(ws: Workspace) -> bool:
         ws.assay = cur
         return True
     return False
+
+
+def _on_dataset() -> None:
+    v = st.session_state.get("dataset_pick")
+    ws = st.session_state.get("_ws_for_switch")
+    if v and ws is not None:
+        ws.active[ws.assay] = v
+
+
+def dataset_switch(ws: Workspace) -> None:
+    """When an assay has several datasets (e.g. two ChIP-seq marks), choose which one the pages show."""
+    ids = ws.datasets()
+    if len(ids) < 2:
+        return
+    cur = ws.dataset_id()
+    st.session_state["_ws_for_switch"] = ws
+    if st.session_state.get("dataset_pick") != cur:
+        st.session_state["dataset_pick"] = cur
+    st.selectbox("Dataset", ids, key="dataset_pick", format_func=ws.dataset_label, on_change=_on_dataset,
+                 label_visibility="collapsed", help="This assay has several datasets loaded; pick the one to show. "
+                 "Add more on the Import page.")
 
 
 def summary_line(cd: ChromData) -> str:

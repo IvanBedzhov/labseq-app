@@ -188,10 +188,13 @@ def main() -> None:
     mods = modules()
     from labseq import chromui
 
-    top = st.columns([3, 5])
+    top = st.columns([3, 2, 3])
     with top[0]:
         if chromui.assay_switch(ws):
             st.rerun()
+    if ws.assay != "rna":
+        with top[1]:
+            chromui.dataset_switch(ws)
     figure_style.use(ws.style)
     if ws.samples is not None:
         ws.style.assign_levels(ws.factor_levels())  # same colour per group in every plot

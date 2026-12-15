@@ -757,10 +757,10 @@ def workflow_done(ws: Workspace) -> dict[str, bool]:
         a = ws.assay
         return {"chrom_import": ws.chrom_data() is not None,
                 "chrom_qc": bool(ws.ui.get(f"visited_chrom_qc_{a}")),
-                "chrom_diff": bool(ws.results.get(f"cde@{a}")),
+                "chrom_diff": bool(ws.results.get(ws.chrom_kind("cde"))),
                 "chrom_annot": bool(ws.ui.get(f"visited_chrom_annot_{a}")),
                 "chrom_signal": bool(ws.ui.get(f"visited_chrom_signal_{a}")),
-                "chrom_motifs": bool(ws.results.get(f"motifs@{a}")),
+                "chrom_motifs": bool(ws.results.get(ws.chrom_kind("motifs"))),
                 "chrom_rna": bool(ws.ui.get(f"visited_chrom_rna_{a}"))}
     return {"import": ws.counts is not None, "rnaseq_qc": bool(ws.ui.get("visited_rnaseq_qc")),
             "rnaseq_de": bool(ws.store("de")), "enrich_ora": bool(ws.store("ora") or ws.store("gsea"))}

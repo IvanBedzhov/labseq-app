@@ -274,6 +274,40 @@ def best_hits(seqs: list[str], motifs: list[Motif], min_rel: float = 0.85, bg: n
     return hits
 
 
+def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: float = 0.85,
+                width: int | None = None, max_regions: int = 20000) -> pd.DataFrame:
+    """Every match of ``motif`` in the regions: chrom, start, end, score (0-1 of the motif's range), the region
+    and the offset of the site's centre from the region's centre/summit (for positional plots)."""
+    reg = regions.head(max_regions)
+    seqs, idx = region_sequences(src, reg, width)
+    if not seqs:
+        return pd.DataFrame(columns=["chrom", "start", "end", "score", "region", "offset"])
+    codes, starts = _encode(seqs)
+    pwm = motif.pwm()
+    w = pwm.shape[0]
+    lo, hi = pwm.min(axis=1).sum(), pwm.max(axis=1).sum()
+    sc = _scores(codes, pwm)
+    rel = (sc - lo) / (hi - lo)
+    pos = np.flatnonzero(rel >= min_rel)
+    which = np.searchsorted(starts, pos, side="right") - 1
+    rows = []
+    for p_, k in zip(pos, which, strict=True):
+        off = int(p_ - starts[k])
+        if off + w > len(seqs[k]):
+            continue
+        r = reg.loc[idx[k]]
+        if width:
+            c = int(r["summit_pos"]) if "summit_pos" in r and pd.notna(r.get("summit_pos")) else (
+                int(r["start"]) + int(r["end"])) // 2
+            a = c - width // 2
+        else:
+            a = int(r["start"])
+            c = (int(r["start"]) + int(r["end"])) // 2
+        st_ = a + off
+        rows.append((str(r["chrom"]), st_, st_ + w, float(rel[p_]), idx[k], st_ + w // 2 - c))
+    return pd.DataFrame(rows, columns=["chrom", "start", "end", "score", "region", "offset"])
+
+
 def bh(p: np.ndarray) -> np.ndarray:
     p = np.asarray(p, float)
     n = len(p)

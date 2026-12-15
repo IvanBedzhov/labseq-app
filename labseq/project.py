@@ -45,6 +45,7 @@ def load(ws: Workspace, data: bytes) -> dict[str, Any]:
     saved = state["workspace"]
     saved.setdefault("chrom", {})  # projects saved before chromatin support
     saved.setdefault("assay", "rna")
+    saved.setdefault("active", {})
     for k, v in saved.items():
         setattr(ws, k, v)
     ws.cache = {}
@@ -106,6 +107,33 @@ def pick_folder(start: str | Path | None = None) -> str | None:
         return None
     path = out.stdout.strip()
     return path.rstrip("/\\") or path if out.returncode == 0 and path else None
+
+
+def pick_file(start: str | Path | None = None) -> str | None:
+    """Open the computer's own file picker. Returns the chosen file's path, or None."""
+    import shutil
+    import subprocess
+    import sys
+
+    start = str(start or Path.home())
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["osascript", "-e", 'set p to POSIX path of (choose file with prompt "File to add")'],
+                                 capture_output=True, text=True, timeout=600)
+        elif sys.platform == "win32":
+            ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;"
+                  "if($d.ShowDialog() -eq 'OK'){Write-Output $d.FileName}")
+            out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                                 timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif shutil.which("zenity"):
+            out = subprocess.run(["zenity", "--file-selection", f"--filename={start}/"], capture_output=True,
+                                 text=True, timeout=600)
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = out.stdout.strip()
+    return path if out.returncode == 0 and path else None
 
 
 def can_pick_folder() -> bool:

@@ -387,25 +387,56 @@ def _tracks_data(window: pd.DataFrame, peaks: Mapping[str, pd.DataFrame], genes,
     return gsub, psub
 
 
+def _gene_rows(gsub: pd.DataFrame, view: float | None = None) -> dict:
+    """Stack genes so neither models nor their labels overlap: gene_id -> row (0, 1, 2...)."""
+    rows, ends = {}, []
+    if view is None:
+        view = float(gsub["end"].max() - gsub["start"].min()) if len(gsub) else 1.0
+    for gid, g in gsub.sort_values("start").iterrows():
+        lw = len(str(g.get("gene_name", gid))) * view / 75  # label width in bp at the figure's size
+        mid = (g["start"] + g["end"]) / 2
+        a, b = min(g["start"], mid - lw / 2), max(g["end"], mid + lw / 2)
+        for i, e in enumerate(ends):
+            if a > e:
+                rows[gid], ends[i] = i, b
+                break
+        else:
+            rows[gid] = len(ends)
+            ends.append(b)
+    return rows
+
+
 @ST.styled("chromatin", after=P._tag)
 def tracks(window: pd.DataFrame, chrom: str, start: int, end: int, peaks: Mapping[str, pd.DataFrame] | None = None,
            genes=None, groups: Mapping[str, str] | None = None, shared_scale: bool = True,
-           title: str = "") -> go.Figure:
-    """Genome-browser style figure: one signal track per sample, peak sets as boxes, genes with exons."""
+           title: str = "", highlights: list | None = None, scale_bar: bool = True) -> go.Figure:
+    """Genome-browser style figure: one signal track per sample (or group mean), peak sets as boxes, genes with
+    exons and strand, optional shaded regions."""
     peaks = peaks or {}
     gsub, psub = _tracks_data(window, peaks, genes, chrom, start, end)
     n_sig = window.shape[1]
+    n_gene_rows = (max(_gene_rows(gsub, end - start).values()) + 1) if gsub is not None and len(gsub) else 1
     n_rows = n_sig + len(psub) + (1 if gsub is not None else 0)
-    heights = [1.0] * n_sig + [0.25] * len(psub) + ([0.6] if gsub is not None else [])
-    fig = make_subplots(rows=n_rows, cols=1, shared_xaxes=True, vertical_spacing=0.01, row_heights=heights)
+    heights = [1.0] * n_sig + [0.25] * len(psub) + ([0.35 * n_gene_rows + 0.2] if gsub is not None else [])
+    fig = make_subplots(rows=n_rows, cols=1, shared_xaxes=True, vertical_spacing=0.012, row_heights=heights)
     cols = _colors(list(window.columns), groups)
-    ymax = float(window.to_numpy().max()) * 1.05 if shared_scale and window.size else None
+    ymax = float(np.nanmax(window.to_numpy())) * 1.05 if shared_scale and window.size else None
+    fs = ST.get().font_size
     for i, s in enumerate(window.columns):
-        fig.add_trace(go.Scatter(x=window.index, y=window[s], mode="lines", fill="tozeroy", line=dict(
+        y = window[s].to_numpy()
+        top = ymax or float(np.nanmax(y)) * 1.05 or 1
+        fig.add_trace(go.Scatter(x=window.index, y=y, mode="lines", fill="tozeroy", line=dict(
             color=cols[s], width=0.6, shape="hv"), name=s, showlegend=False,
             hovertemplate=f"{s}<br>%{{x:,}}: %{{y:.2f}}<extra></extra>"), row=i + 1, col=1)
-        fig.update_yaxes(title=dict(text=s, font=dict(size=ST.get().font_size * 0.8)), row=i + 1, col=1,
-                         range=[0, ymax] if ymax else None, nticks=3)
+        fig.update_yaxes(title=dict(text=s, font=dict(size=fs * 0.8)), row=i + 1, col=1, range=[0, top],
+                         nticks=3, showticklabels=not scale_bar)
+        if scale_bar:
+            fig.add_annotation(x=start, y=top, xanchor="left", yanchor="top", text=f"[0-{top:.3g}]",
+                               showarrow=False, font=dict(size=fs * 0.7, color=ST.ink()), row=i + 1, col=1)
+    for (a, b, color) in highlights or []:
+        for i in range(n_sig):
+            fig.add_vrect(x0=max(start, a), x1=min(end, b), fillcolor=color, opacity=0.15, line_width=0,
+                          row=i + 1, col=1)
     r = n_sig
     for name, p in psub.items():
         r += 1
@@ -414,81 +445,247 @@ def tracks(window: pd.DataFrame, chrom: str, start: int, end: int, peaks: Mappin
                           fillcolor=ST.ink(), line=dict(width=0), row=r, col=1)
         fig.add_trace(go.Scatter(x=[start], y=[0.5], mode="markers", marker=dict(opacity=0), showlegend=False,
                                  hoverinfo="skip"), row=r, col=1)
-        fig.update_yaxes(range=[0, 1], showticklabels=False, title=dict(text=name, font=dict(
-            size=ST.get().font_size * 0.7)), row=r, col=1)
+        fig.update_yaxes(range=[0, 1], showticklabels=False, title=dict(text=name, font=dict(size=fs * 0.7)),
+                         row=r, col=1)
     if gsub is not None:
         r += 1
         ex = genes.exons
-        for k, (gid, g) in enumerate(gsub.iterrows()):
-            y = 0.25 + 0.5 * (k % 2)
+        grow = _gene_rows(gsub, end - start)
+        for gid, g in gsub.iterrows():
+            y = n_gene_rows - grow[gid] - 0.5
             fig.add_shape(type="line", x0=max(start, g["start"]), x1=min(end, g["end"]), y0=y, y1=y,
                           line=dict(color=ST.ink(), width=1), row=r, col=1)
             for _, e in ex[ex["gene_id"] == gid].iterrows():
-                fig.add_shape(type="rect", x0=e["start"], x1=e["end"], y0=y - 0.12, y1=y + 0.12,
+                fig.add_shape(type="rect", x0=max(start, e["start"]), x1=min(end, e["end"]), y0=y - 0.18, y1=y + 0.18,
                               fillcolor=ST.ink(), line=dict(width=0), row=r, col=1)
             arrow = "→" if g["strand"] == "+" else "←"
-            fig.add_annotation(x=(max(start, g["start"]) + min(end, g["end"])) / 2, y=y + 0.2, text=f"{g['gene_name']} {arrow}",
-                               showarrow=False, font=dict(size=ST.get().font_size * 0.8, color=ST.ink()), row=r, col=1)
+            fig.add_annotation(x=(max(start, g["start"]) + min(end, g["end"])) / 2, y=y + 0.3, text=f"<i>{g['gene_name']}</i> {arrow}",
+                               showarrow=False, font=dict(size=fs * 0.8, color=ST.ink()), row=r, col=1)
         fig.add_trace(go.Scatter(x=[start], y=[0.5], mode="markers", marker=dict(opacity=0), showlegend=False,
                                  hoverinfo="skip"), row=r, col=1)
-        fig.update_yaxes(range=[0, 1.1], showticklabels=False, title=dict(text="genes", font=dict(
-            size=ST.get().font_size * 0.7)), row=r, col=1)
+        fig.update_yaxes(range=[0, n_gene_rows + 0.1], showticklabels=False, title=dict(text="genes", font=dict(
+            size=fs * 0.7)), row=r, col=1)
     fig.update_xaxes(range=[start, end], row=n_rows, col=1, title=f"{chrom} (bp)")
-    return P._layout(fig, title or f"{chrom}:{start:,}-{end:,}", height=110 * n_sig + 40 * len(psub) + 160)
+    return P._layout(fig, title or f"{chrom}:{start:,}-{end:,}",
+                     height=95 * n_sig + 40 * len(psub) + 60 * n_gene_rows + 140)
 
 
-@ST.styled("chromatin", after=S._finish)
-def s_tracks(window, chrom, start, end, peaks=None, genes=None, groups=None, shared_scale=True, title=""):
-    peaks = peaks or {}
-    gsub, psub = _tracks_data(window, peaks, genes, chrom, start, end)
+def _scalebar(ax, start: int, end: int) -> None:
+    """A genomic length bar (e.g. 10 kb) in the top track, instead of an x axis."""
+    span = end - start
+    nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000,
+            1_000_000, 2_000_000, 5_000_000]
+    L = max([n for n in nice if n <= span / 4] or [nice[0]])
+    x1 = end - span * 0.02
+    lab = f"{L // 1_000_000} Mb" if L >= 1_000_000 else f"{L // 1000} kb" if L >= 1000 else f"{L} bp"
+    y = 1.12
+    ax.plot([x1 - L, x1], [y, y], transform=ax.get_xaxis_transform(), color="#222222", lw=1.2, clip_on=False)
+    ax.text(x1 - L / 2, y + 0.04, lab, transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+            fontsize="x-small", clip_on=False)
+
+
+def _s_tracks_axes(axes, window, chrom, start, end, psub, gsub, genes, cols, ymax, highlights, scale_bar,
+                   label=True) -> None:
+    from matplotlib.patches import Rectangle
+
     n_sig = window.shape[1]
-    heights = [1.0] * n_sig + [0.25] * len(psub) + ([0.6] if gsub is not None else [])
-    fig = S._figure((6, 0.7 * n_sig + 0.25 * len(psub) + 1.2))
-    axes = fig.subplots(len(heights), 1, sharex=True, gridspec_kw={"height_ratios": heights, "hspace": 0.12})
-    axes = np.atleast_1d(axes)
-    cols = _colors(list(window.columns), groups)
-    ymax = float(window.to_numpy().max()) * 1.05 if shared_scale and window.size else None
     x = window.index.to_numpy()
     for i, s in enumerate(window.columns):
         ax = axes[i]
-        ax.fill_between(x, window[s].to_numpy(), step="post", color=cols[s], lw=0)
-        if ymax:
-            ax.set_ylim(0, ymax)
-        ax.set_yticks([0, ax.get_ylim()[1]], ["0", f"{ax.get_ylim()[1]:.1f}"], fontsize="x-small")
-        ax.set_ylabel(s, rotation=0, ha="right", va="center", fontsize="small")
+        y = window[s].to_numpy()
+        ax.fill_between(x, y, step="post", color=cols[s], lw=0)
+        top = ymax or (float(np.nanmax(y)) * 1.05 if len(y) and np.nanmax(y) > 0 else 1)
+        ax.set_ylim(0, top)
+        for (a, b, color) in highlights or []:
+            ax.axvspan(max(start, a), min(end, b), color=color, alpha=0.15, lw=0)
+        if scale_bar:
+            ax.set_yticks([])
+            ax.spines["left"].set_visible(False)
+            ax.text(0.005, 0.95, f"[0-{top:.3g}]", transform=ax.transAxes, ha="left", va="top", fontsize="xx-small")
+        else:
+            ax.set_yticks([0, top], ["0", f"{top:.3g}"], fontsize="x-small")
+        if label:
+            ax.set_ylabel(s, rotation=0, ha="right", va="center", fontsize="small", color=cols[s])
         ax.spines["bottom"].set_visible(False)
-        ax.tick_params(axis="x", length=0)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.tick_params(axis="x", length=0, labelbottom=False)
     r = n_sig
     for name, p in psub.items():
         ax = axes[r]
         r += 1
         for _, row in p.iterrows():
-            ax.add_patch(__import__("matplotlib.patches", fromlist=["Rectangle"]).Rectangle(
-                (row["start"], 0.15), row["end"] - row["start"], 0.7, color="#222222", lw=0))
+            ax.add_patch(Rectangle((row["start"], 0.15), row["end"] - row["start"], 0.7, color="#222222", lw=0))
         ax.set_ylim(0, 1)
         ax.set_yticks([])
-        ax.set_ylabel(name, rotation=0, ha="right", va="center", fontsize="x-small")
-        for sp in ("left", "bottom"):
+        if label:
+            ax.set_ylabel(name, rotation=0, ha="right", va="center", fontsize="x-small")
+        for sp in ("left", "bottom", "top", "right"):
             ax.spines[sp].set_visible(False)
+        ax.tick_params(axis="x", length=0, labelbottom=False)
     if gsub is not None:
-        from matplotlib.patches import Rectangle
-
         ax = axes[r]
         ex = genes.exons
-        for k, (gid, g) in enumerate(gsub.iterrows()):
-            y = 0.25 + 0.5 * (k % 2)
-            ax.plot([max(start, g["start"]), min(end, g["end"])], [y, y], color="#222222", lw=0.8)
+        grow = _gene_rows(gsub, end - start)
+        n_gr = max(grow.values()) + 1 if grow else 1
+        for gid, g in gsub.iterrows():
+            y = n_gr - grow[gid] - 0.5
+            a, b = max(start, g["start"]), min(end, g["end"])
+            ax.plot([a, b], [y, y], color="#222222", lw=0.8)
+            # strand chevrons along the intron line
+            n_ch = max(1, int((b - a) / (end - start) * 25))
+            for xx in np.linspace(a, b, n_ch + 2)[1:-1]:
+                ax.text(xx, y, ">" if g["strand"] == "+" else "<", ha="center", va="center", fontsize=5,
+                        color="#222222")
             for _, e in ex[ex["gene_id"] == gid].iterrows():
-                ax.add_patch(Rectangle((e["start"], y - 0.12), e["end"] - e["start"], 0.24, color="#222222", lw=0))
-            ax.text((max(start, g["start"]) + min(end, g["end"])) / 2, y + 0.17,
-                    f"{g['gene_name']} {'→' if g['strand'] == '+' else '←'}", ha="center", fontsize="x-small",
-                    style="italic")
-        ax.set_ylim(0, 1.1)
+                ax.add_patch(Rectangle((max(start, e["start"]), y - 0.18), min(end, e["end"]) - max(start, e["start"]),
+                                       0.36, color="#222222", lw=0))
+            ax.text((a + b) / 2, y + 0.24, g["gene_name"], ha="center", va="bottom", fontsize="x-small", style="italic")
+        ax.set_ylim(0, n_gr + 0.1)
         ax.set_yticks([])
-        ax.spines["left"].set_visible(False)
+        for sp in ("left", "top", "right"):
+            ax.spines[sp].set_visible(False)
+        if scale_bar:
+            ax.spines["bottom"].set_visible(False)
+            ax.tick_params(axis="x", length=0, labelbottom=False)
+    for ax in axes:
+        ax.set_xlim(start, end)
+    last = axes[-1]
+    if scale_bar:
+        _scalebar(axes[0], start, end)
+    else:
+        last.set_xlabel(f"{chrom} (bp)")
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_tracks(window, chrom, start, end, peaks=None, genes=None, groups=None, shared_scale=True, title="",
+             highlights=None, scale_bar=True):
+    peaks = peaks or {}
+    gsub, psub = _tracks_data(window, peaks, genes, chrom, start, end)
+    n_sig = window.shape[1]
+    n_gr = (max(_gene_rows(gsub, end - start).values()) + 1) if gsub is not None and len(gsub) else 1
+    heights = [1.0] * n_sig + [0.25] * len(psub) + ([0.3 * n_gr + 0.15] if gsub is not None else [])
+    fig = S._figure((6, 0.6 * n_sig + 0.22 * len(psub) + 0.35 * n_gr + 0.8))
+    axes = np.atleast_1d(fig.subplots(len(heights), 1, sharex=True, gridspec_kw={"height_ratios": heights,
+                                                                                  "hspace": 0.08}))
+    cols = _colors(list(window.columns), groups)
+    ymax = float(np.nanmax(window.to_numpy())) * 1.05 if shared_scale and window.size else None
+    _s_tracks_axes(axes, window, chrom, start, end, psub, gsub, genes, cols, ymax, highlights, scale_bar)
+    S._title(axes[0], title or f"{chrom}:{start:,}-{end:,}")
+    return fig
+
+
+@ST.styled("chromatin", after=P._tag)
+def track_panels(panels, peaks=None, genes=None, groups=None, show_names=None, title="") -> go.Figure:
+    """Several regions side by side (bookmarks), same tracks and scale in each column."""
+    peaks = peaks or {}
+    show_names = show_names or {}
+    n = len(panels)
+    names = list(panels[0][4].columns)
+    fig = make_subplots(rows=len(names), cols=n, shared_yaxes=True, horizontal_spacing=0.02, vertical_spacing=0.02,
+                        column_titles=[p[0] for p in panels])
+    cols = _colors(names, groups)
+    ymax = max(float(np.nanmax(p[4].to_numpy())) for p in panels if p[4].size) * 1.05
+    for j, (_n, c, s, e, win) in enumerate(panels):
+        for i, smp in enumerate(names):
+            fig.add_trace(go.Scatter(x=win.index, y=win[smp], mode="lines", fill="tozeroy", showlegend=False,
+                                     line=dict(color=cols[smp], width=0.6, shape="hv"), name=smp), row=i + 1, col=j + 1)
+            fig.update_yaxes(range=[0, ymax], row=i + 1, col=j + 1, title=dict(text=smp if j == 0 else "", font=dict(
+                size=ST.get().font_size * 0.75)))
+        fig.update_xaxes(range=[s, e], row=len(names), col=j + 1,
+                         title=f"{show_names.get(c, c)}:{s + 1:,}-{e:,}")
+    return P._layout(fig, title or "Bookmarked regions", height=90 * len(names) + 160)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_track_panels(panels, peaks=None, genes=None, groups=None, show_names=None, title=""):
+    peaks = peaks or {}
+    names = list(panels[0][4].columns)
+    has_genes = genes is not None
+    n_rows = len(names) + len(peaks) + (1 if has_genes else 0)
+    g_rows = 1
+    if has_genes:
+        for _n, c, s, e, win in panels:
+            gsub, _ = _tracks_data(win, {}, genes, c, s, e)
+            if gsub is not None and len(gsub):
+                g_rows = max(g_rows, max(_gene_rows(gsub, e - s).values()) + 1)
+    g_h = 0.35 + 0.3 * g_rows
+    heights = [1.0] * len(names) + [0.25] * len(peaks) + ([g_h] if has_genes else [])
+    fig = S._figure((2.4 * len(panels) + 1, 0.6 * len(names) + 0.22 * len(peaks) + 0.5 + 0.6 * g_h))
+    axes = np.atleast_2d(fig.subplots(n_rows, len(panels), sharey="row", gridspec_kw={
+        "height_ratios": heights, "hspace": 0.08, "wspace": 0.08}))
+    if axes.shape[0] != n_rows:
+        axes = axes.T
+    cols = _colors(names, groups)
+    ymax = max(float(np.nanmax(p[4].to_numpy())) for p in panels if p[4].size) * 1.05
+    for j, (n, c, s, e, win) in enumerate(panels):
+        gsub, psub = _tracks_data(win, peaks, genes, c, s, e)
+        _s_tracks_axes(axes[:, j], win, c, s, e, psub, gsub, genes, cols, ymax, None, True, label=(j == 0))
+        axes[0, j].set_title(n, fontsize="small", pad=14)
+    if has_genes:  # the gene row shares y across panels: fit the panel with the most stacked genes
+        axes[-1, 0].set_ylim(0, g_rows + 0.1)
+    if title:
+        fig.suptitle(title)
+    return fig
+
+
+# --------------------------------------------------------------------------- sashimi
+
+
+def _arc(a: float, b: float, h: float, n: int = 30):
+    t = np.linspace(0, np.pi, n)
+    return a + (b - a) * (1 - np.cos(t)) / 2, h * np.sin(t)
+
+
+@ST.styled("chromatin", after=P._tag)
+def sashimi(rows, chrom: str, start: int, end: int, genes=None, title: str = "") -> go.Figure:
+    """Sashimi plot: RNA-seq coverage with splice junctions as arcs labelled with their read counts."""
+    n = len(rows)
+    fig = make_subplots(rows=n, cols=1, shared_xaxes=True, vertical_spacing=0.03, subplot_titles=[r[0] for r in rows])
+    cols = _colors([r[0] for r in rows])
+    for i, (name, cov, j) in enumerate(rows):
+        top = float(np.nanmax(cov.to_numpy())) if cov is not None and len(cov) else 1.0
+        if cov is not None:
+            fig.add_trace(go.Scatter(x=cov.index, y=cov.to_numpy(), mode="lines", fill="tozeroy", showlegend=False,
+                                     line=dict(color=cols[name], width=0.5, shape="hv")), row=i + 1, col=1)
+        mx = float(j["reads"].max()) if len(j) else 1
+        for k, r in enumerate(j.itertuples()):
+            h = top * (0.35 + 0.5 * r.reads / mx) * (1 if k % 2 == 0 else -0.6)
+            xs, ys = _arc(r.start, r.end, h)
+            base = top * 0.05 if h > 0 else 0
+            fig.add_trace(go.Scatter(x=xs, y=ys + base, mode="lines", showlegend=False, hoverinfo="text",
+                                     text=f"{int(r.reads)} reads", line=dict(color=cols[name], width=0.6 + 3 * r.reads / mx)),
+                          row=i + 1, col=1)
+            fig.add_annotation(x=(r.start + r.end) / 2, y=h + base, text=str(int(r.reads)), showarrow=False,
+                               font=dict(size=ST.get().font_size * 0.7), row=i + 1, col=1)
+    fig.update_xaxes(range=[start, end], row=n, col=1, title=f"{chrom} (bp)")
+    return P._layout(fig, title or "Sashimi plot", height=170 * n + 120)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_sashimi(rows, chrom, start, end, genes=None, title=""):
+    n = len(rows)
+    fig = S._figure((6, 1.4 * n + 0.6))
+    axes = np.atleast_1d(fig.subplots(n, 1, sharex=True, gridspec_kw={"hspace": 0.25}))
+    cols = _colors([r[0] for r in rows])
+    for ax, (name, cov, j) in zip(axes, rows, strict=True):
+        top = float(np.nanmax(cov.to_numpy())) if cov is not None and len(cov) else 1.0
+        if cov is not None:
+            ax.fill_between(cov.index.to_numpy(), cov.to_numpy(), step="post", color=cols[name], lw=0)
+        mx = float(j["reads"].max()) if len(j) else 1
+        for k, r in enumerate(j.itertuples()):
+            h = top * (0.35 + 0.5 * r.reads / mx) * (1 if k % 2 == 0 else -0.6)
+            xs, ys = _arc(r.start, r.end, h)
+            ax.plot(xs, ys + (top * 0.05 if h > 0 else 0), color=cols[name], lw=0.5 + 2.5 * r.reads / mx)
+            ax.text((r.start + r.end) / 2, h + (top * 0.05 if h > 0 else 0), str(int(r.reads)), ha="center",
+                    va="bottom" if h > 0 else "top", fontsize="xx-small")
+        ax.set_title(name, fontsize="small", loc="left")
+        ax.set_yticks([0, top], ["0", f"{top:.3g}"], fontsize="x-small")
+        ax.axhline(0, color="#222222", lw=0.5)
     axes[-1].set_xlim(start, end)
     axes[-1].set_xlabel(f"{chrom} (bp)")
-    S._title(axes[0], title or f"{chrom}:{start:,}-{end:,}")
+    if title:
+        fig.suptitle(title)
     return fig
 
 

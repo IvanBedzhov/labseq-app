@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -41,6 +42,7 @@ class ChromImport(Module):
             return
         assay = ws.assay
         st.title(f"Import {C.ASSAYS[assay]} data")
+        self._target(ws, assay)
         st.write("Point the app to your pipeline results, or upload peaks, bigWigs and a count table. Only "
                  "processed files are read; nothing leaves this computer.")
         with st.expander("What the app reads", icon=":material/help:"):
@@ -65,13 +67,34 @@ class ChromImport(Module):
             if st.button("Load example data", key=f"cimp_ex_{assay}", icon=":material/play_arrow:", type="primary"):
                 with st.spinner("Loading the example…"):
                     cd = C.prepare(C.example_chromatin(assay))
-                ws.set_chrom(assay, cd)
+                self._store(ws, assay, cd)
                 st.rerun()
         cd = ws.chrom_data()
         if cd is None:
             return
         st.divider()
         self._loaded(ws, cd)
+
+    # ------------------------------------------------------------------ which dataset
+    @staticmethod
+    def _target(ws: Workspace, assay: str) -> None:
+        """Replace the dataset shown, or add another one (e.g. a second ChIP-seq mark)."""
+        ids = ws.datasets(assay)
+        c = st.columns([2, 3])
+        if ids:
+            c[0].radio("New data", ["Replace the current dataset", "Add as another dataset"], key=f"cimp_mode_{assay}",
+                       help="Keep several datasets of one assay (e.g. H3K27ac and H3K4me3, or two experiments) and "
+                            "switch between them at the top; the Integrate page combines them.")
+        c[1].text_input("Dataset name", key=f"cimp_label_{assay}", placeholder="e.g. H3K27ac KO vs WT",
+                        help="Shown in titles and on the Integrate page.")
+
+    @staticmethod
+    def _store(ws: Workspace, assay: str, cd: C.ChromData) -> None:
+        add = st.session_state.get(f"cimp_mode_{assay}", "").startswith("Add")
+        dsid = ws.new_dataset_id(assay) if add else ws.dataset_id(assay)
+        label = (st.session_state.get(f"cimp_label_{assay}") or "").strip()
+        cd.label = label or (cd.label if cd.label else "")
+        ws.set_chrom(dsid, cd)
 
     # ------------------------------------------------------------------ sources
     def _folder(self, ws: Workspace, assay: str) -> None:
@@ -101,7 +124,7 @@ class ChromImport(Module):
                 with st.spinner("Reading peaks, counts and gene models…"):
                     cd = C.load_scan(scan, assay)
                     cd = C.prepare(cd)
-                ws.set_chrom(assay, cd)
+                self._store(ws, assay, cd)
                 st.rerun()
             except (InputError, OSError, ValueError) as e:
                 st.error(f"Could not load this folder: {e}")
@@ -145,15 +168,76 @@ class ChromImport(Module):
                     cd.genes = C.read_gtf(gtf.getvalue(), gtf.name)
                 with st.spinner("Building consensus peaks…"):
                     cd = C.prepare(cd)
-                ws.set_chrom(assay, cd)
+                self._store(ws, assay, cd)
                 st.rerun()
             except (InputError, ValueError, OSError) as e:
                 st.error(f"Could not read the files: {e}")
 
+    # ------------------------------------------------------------------ genome / spike-in
+    @staticmethod
+    def _genome(ws: Workspace, cd: C.ChromData) -> None:
+        from labseq.core import genomes as GN
+
+        opts = ["", *GN.BUILTIN]
+        c = st.columns([2, 3])
+        gid = c[0].selectbox("Genome", opts, index=opts.index(cd.genome_build) if cd.genome_build in opts else 0,
+                             format_func=lambda g: GN.BUILTIN.get(g, "Other (from my files)"),
+                             key=f"cimp_genome_{CU.dsid(ws)}",
+                             help="A built-in genome brings gene models, chromosome bands and links to UCSC / "
+                                  "Ensembl, so no GTF is needed. Recognised automatically from the bigWigs.")
+        if gid != cd.genome_build:
+            C.use_builtin_genome(cd, gid)
+            C.prepare(cd)
+            st.rerun()
+        if cd.genes is not None:
+            c[1].caption(f"Gene models: {cd.genes.source} ({len(cd.genes.genes):,} genes)")
+
+    @staticmethod
+    def _spikein(ws: Workspace, cd: C.ChromData) -> None:
+        if cd.assay != "cutrun" and cd.spikein is None:
+            return
+        with st.expander("Spike-in normalisation", icon=":material/balance:", expanded=cd.spikein is not None):
+            st.caption("CUT&RUN / CUT&Tag often add spike-in DNA (E. coli carry-over or yeast / Drosophila). Scaling "
+                       "by spike-in reads keeps global changes (e.g. a mark lost everywhere after a knockout) that "
+                       "normalising by library size would hide. nf-core/cutandrun writes the spike-in alignment "
+                       "reports, which are read automatically.")
+            names = list(cd.samples.index)
+            cur = cd.spikein.reindex(names) if cd.spikein is not None else pd.Series(np.nan, index=names)
+            lib = cd.library.reindex(names) if cd.library is not None else pd.Series(np.nan, index=names)
+            tab = pd.DataFrame({"spike-in reads": cur, "target reads": lib})
+            ed = st.data_editor(tab, key=f"cimp_spike_{CU.dsid(ws)}", width="stretch",
+                                column_config={"spike-in reads": st.column_config.NumberColumn(format="%d"),
+                                               "target reads": st.column_config.NumberColumn(format="%d")})
+            c = st.columns([1, 2])
+            if c[0].button("Save spike-in reads", key=f"cimp_spike_save_{CU.dsid(ws)}"):
+                sp = pd.to_numeric(ed["spike-in reads"], errors="coerce")
+                lb = pd.to_numeric(ed["target reads"], errors="coerce")
+                cd.spikein = sp if sp.notna().any() else None
+                cd.library = lb if lb.notna().any() else None
+                st.rerun()
+            ok = cd.spikein is not None and cd.spikein.reindex(names).notna().all()
+            use = c[1].toggle("Use spike-in normalisation", cd.use_spikein and ok, disabled=not ok,
+                              key=f"cimp_spike_use_{CU.dsid(ws)}",
+                              help="Differential peaks then use spike-in size factors, and signal tracks, profiles "
+                                   "and heatmaps are rescaled by library / spike-in reads. If your bigWigs were "
+                                   "already spike-in normalised by the pipeline (nf-core/cutandrun "
+                                   "--normalisation_mode Spikein), the signal is used as it is.")
+            if use != cd.use_spikein:
+                cd.use_spikein = use
+                for k in [k for k in ws.cache if k.startswith(f"chrom_{CU.dsid(ws)}_")]:
+                    del ws.cache[k]
+                st.rerun()
+            if not ok:
+                st.caption("Fill in the spike-in reads of every sample to use it.")
+
     # ------------------------------------------------------------------ loaded
     def _loaded(self, ws: Workspace, cd: C.ChromData) -> None:
-        st.subheader("Loaded")
+        st.subheader("Loaded" + (f": {cd.label}" if cd.label else ""))
         st.caption(cd.source)
+        if len(ws.datasets()) > 1 and st.button("Remove this dataset", key=f"cimp_drop_{CU.dsid(ws)}",
+                                                 icon=":material/delete:"):
+            ws.drop_chrom(CU.dsid(ws))
+            st.rerun()
         c = st.columns(5)
         c[0].metric("Samples", len(cd.samples))
         c[1].metric("Peak files", len(cd.peaks))
@@ -164,7 +248,8 @@ class ChromImport(Module):
             st.caption(f"Counts: {cd.counts_source}")
         missing = []
         if cd.genes is None:
-            missing.append("gene models (GTF): needed for annotation, TSS plots, GO and gene names")
+            missing.append("gene models (a GTF, or pick a built-in genome below): needed for annotation, TSS plots, "
+                           "GO and gene names")
         if not cd.bigwigs:
             missing.append("bigWigs: needed for profile plots, heatmaps, TSS enrichment and the genome browser")
         if not cd.genome_fasta:
@@ -176,11 +261,26 @@ class ChromImport(Module):
         for line in cd.log[-4:]:
             st.caption(line)
 
+        self._genome(ws, cd)
+        self._spikein(ws, cd)
+        if any(len(v) > 1 for v in cd.peak_variants.values()):
+            opts = ["stringent", "relaxed"]
+            v = st.segmented_control("SEACR peaks", opts, default=cd.peak_variant or "stringent",
+                                     key=f"cimp_seacr_{CU.dsid(ws)}",
+                                     help="SEACR calls a stringent set (the strongest enriched regions, fewer false "
+                                          "positives) and a relaxed set (more regions, including weaker ones). "
+                                          "Stringent is the usual choice; relaxed helps with weak or broad marks.")
+            if v and v != cd.peak_variant:
+                with st.spinner(f"Loading SEACR {v} peaks…"):
+                    C.use_peak_variant(cd, v)
+                for k in [k for k in ws.results if k.endswith(f"@{CU.dsid(ws)}") and not k.startswith("peaksets")]:
+                    del ws.results[k]
+                st.rerun()
         with st.expander("Add gene models or a genome FASTA", icon=":material/add:",
                          expanded=cd.genes is None):
             c = st.columns(2)
-            g = c[0].file_uploader("GTF / GFF", key=f"cimp_addgtf_{cd.assay}", type=["gtf", "gff", "gff3", "gz"])
-            if g is not None and c[0].button("Use these genes", key=f"cimp_addgtf_go_{cd.assay}"):
+            g = c[0].file_uploader("GTF / GFF", key=f"cimp_addgtf_{CU.dsid(ws)}", type=["gtf", "gff", "gff3", "gz"])
+            if g is not None and c[0].button("Use these genes", key=f"cimp_addgtf_go_{CU.dsid(ws)}"):
                 try:
                     cd.genes = C.read_gtf(g.getvalue(), g.name)
                     C.prepare(cd)
@@ -188,10 +288,10 @@ class ChromImport(Module):
                 except InputError as e:
                     st.error(str(e))
             fa = c[1].text_input("Path to the genome FASTA (.fa, .fa.gz)", cd.genome_fasta,
-                                 key=f"cimp_addfa_{cd.assay}",
+                                 key=f"cimp_addfa_{CU.dsid(ws)}",
                                  help="The same genome the reads were aligned to. A large genome takes a while "
                                       "to read the first time.")
-            if fa != cd.genome_fasta and c[1].button("Use this FASTA", key=f"cimp_addfa_go_{cd.assay}"):
+            if fa != cd.genome_fasta and c[1].button("Use this FASTA", key=f"cimp_addfa_go_{CU.dsid(ws)}"):
                 if Path(fa.strip().strip('"')).is_file():
                     cd.genome_fasta = fa.strip().strip('"')
                     st.rerun()
@@ -203,12 +303,12 @@ class ChromImport(Module):
         sheet = cd.samples.copy()
         if "group" not in sheet.columns:
             sheet.insert(0, "group", "")
-        edited = st.data_editor(sheet, key=f"cimp_sheet_{cd.assay}_{hash(tuple(sheet.columns))}",
+        edited = st.data_editor(sheet, key=f"cimp_sheet_{CU.dsid(ws)}_{hash(tuple(sheet.columns))}",
                                 width="stretch", num_rows="fixed")
         c = st.columns([1, 1, 3])
-        if c[0].button("Save groups", type="primary", key=f"cimp_save_{cd.assay}", icon=":material/save:"):
+        if c[0].button("Save groups", type="primary", key=f"cimp_save_{CU.dsid(ws)}", icon=":material/save:"):
             cd.samples = edited.astype(str).apply(lambda s: s.str.strip())
-            for k in [k for k in ws.cache if k.startswith(f"chrom_{cd.assay}_")]:
+            for k in [k for k in ws.cache if k.startswith(f"chrom_{CU.dsid(ws)}_")]:
                 del ws.cache[k]
             st.success("Saved.")
         groups = cd.groups()
@@ -221,15 +321,15 @@ class ChromImport(Module):
                 st.caption(CU.HELP["consensus"])
                 c = st.columns([2, 1])
                 n = c[0].number_input("Keep peaks found in at least this many samples", 1, max(1, len(cd.peaks)),
-                                      1, key=f"cimp_minsamp_{cd.assay}",
+                                      1, key=f"cimp_minsamp_{CU.dsid(ws)}",
                                       help="nf-core keeps every merged peak (1). 2 removes peaks seen in a single "
                                            "sample only.")
-                if c[1].button("Rebuild from peak files", key=f"cimp_rebuild_{cd.assay}",
+                if c[1].button("Rebuild from peak files", key=f"cimp_rebuild_{CU.dsid(ws)}",
                                icon=":material/refresh:",
                                help="Replaces the consensus peaks; counts then come from the bigWigs unless the "
                                     "count table matches."):
                     C.prepare(cd, min_samples=int(n), rebuild=True)
-                    for k in [k for k in ws.results if k.endswith(f"@{cd.assay}") and not k.startswith("peaksets")]:
+                    for k in [k for k in ws.results if k.endswith(f"@{CU.dsid(ws)}") and not k.startswith("peaksets")]:
                         del ws.results[k]
                     st.rerun()
 

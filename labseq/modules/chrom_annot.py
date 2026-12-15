@@ -34,7 +34,7 @@ class ChromAnnot(Module):
         prom = c[0].number_input("Promoter: within this distance of a TSS (bp)", 100, 10000, 1000, 100,
                                  key=CU.key(ws, "ann_prom"))
         ck = (CU.key(ws, "ann"), int(prom))
-        cache = ws.cache.setdefault(f"chrom_{ws.assay}_ann", {})
+        cache = ws.cache.setdefault(f"chrom_{CU.dsid(ws)}_ann", {})
         anns = {}
         for n, r in sets.items():
             kk = (n, len(r), int(prom))

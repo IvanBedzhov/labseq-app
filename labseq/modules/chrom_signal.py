@@ -69,8 +69,9 @@ class ChromSignal(Module):
             plot_area.info("None of these regions' chromosomes are in the bigWigs (e.g. 'chr1' vs '1'). Check that "
                            "the peaks, GTF and bigWigs use the same genome.", icon=":material/info:")
             return
-        ck = ("chrom_sig", ws.assay, where, len(regions), tuple(samples), up, dn, bs, ref_pt, mode, maxr)
-        cache = ws.cache.setdefault(f"chrom_{ws.assay}_signal", {})
+        ck = ("chrom_sig", CU.dsid(ws), where, len(regions), tuple(samples), up, dn, bs, ref_pt, mode, maxr,
+              cd.use_spikein)
+        cache = ws.cache.setdefault(f"chrom_{CU.dsid(ws)}_signal", {})
         if ck not in cache:
             try:
                 cache.clear()
@@ -81,6 +82,14 @@ class ChromSignal(Module):
                 plot_area.warning(f"Could not read the signal: {e}", icon=":material/info:")
                 return
         sm = cache[ck]
+        if cd.use_spikein and not getattr(sm, "_spiked", False):
+            from labseq.core import chromatin as C
+
+            for s_, f in C.signal_scale(cd).items():
+                if s_ in sm.values:
+                    sm.values[s_] = sm.values[s_] * f
+            sm._spiked = True
+            st.caption("Signal scaled by spike-in reads (Import page).")
         clusters = SG.kmeans_rows(sm, int(kclu), samples) if kclu and len(sm.regions) > kclu else None
         groups = cd.groups().to_dict()
         title = f"{where}" + (f" ({len(sm.regions):,} of {len(regions):,})" if len(sm.regions) < len(regions) else "")
