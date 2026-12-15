@@ -56,15 +56,68 @@ def default_folder() -> Path:
     """Where projects are saved unless the user picks another folder (remembered in the user settings)."""
     from labseq import settings
 
-    saved = settings.load().get("project_folder")
-    return Path(saved).expanduser() if saved else Path.home() / "IBlabSeq projects"
+    saved = str(settings.load().get("project_folder") or "").strip()
+    if saved and Path(saved).expanduser().is_absolute():
+        return Path(saved).expanduser()
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "IBlabSeq"
+
+
+def clean_folder(folder: str | Path) -> Path:
+    """The folder the user typed: quotes and spaces removed, ~ expanded; empty means the default folder.
+
+    A relative path is refused: inside the app it would point into the app itself, which is read-only."""
+    text = str(folder or "").strip().strip('"').strip("'").strip()
+    if not text:
+        return default_folder()
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"'{text}' is not a full folder path. Use a path that starts with / on a Mac "
+                         r"(for example /Users/you/Documents) or with a drive letter on Windows (C:\Users\you"
+                         r"\Documents), or press Browse to pick a folder.")
+    return path
+
+
+def pick_folder(start: str | Path | None = None) -> str | None:
+    """Open the computer's own folder picker (macOS, Windows, or Linux with zenity). Returns the chosen path,
+    or None when it was cancelled or no picker is available."""
+    import shutil
+    import subprocess
+    import sys
+
+    start = str(start or default_folder())
+    try:
+        if sys.platform == "darwin":
+            script = ('set p to POSIX path of (choose folder with prompt "Folder for IBlabSeq projects"'
+                      + (f' default location (POSIX file "{start}")' if Path(start).is_dir() else "") + ")")
+            out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+        elif sys.platform == "win32":
+            ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
+                  "$d.Description='Folder for IBlabSeq projects';$d.ShowNewFolderButton=$true;"
+                  "if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}")
+            out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                                 timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif shutil.which("zenity"):
+            out = subprocess.run(["zenity", "--file-selection", "--directory", f"--filename={start}/"],
+                                 capture_output=True, text=True, timeout=600)
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = out.stdout.strip()
+    return path.rstrip("/\\") or path if out.returncode == 0 and path else None
+
+
+def can_pick_folder() -> bool:
+    import shutil
+    import sys
+
+    return sys.platform in ("darwin", "win32") or bool(shutil.which("zenity"))
 
 
 def save_to(ws: Workspace, folder: str | Path, name: str, widgets: dict[str, Any] | None = None) -> Path:
     """Write the project into ``folder`` (created if needed) as ``name.iblabseq``. Returns the file's path."""
-    folder = Path(str(folder).strip().strip('"').strip("'")).expanduser()
-    if not str(folder):
-        raise ValueError("Enter a folder.")
+    folder = clean_folder(folder)
     name = (name or "analysis").strip()
     if name.endswith(EXT):
         name = name[: -len(EXT)]
@@ -82,9 +135,9 @@ def save_to(ws: Workspace, folder: str | Path, name: str, widgets: dict[str, Any
 def projects_in(folder: str | Path) -> list[Path]:
     """Project files in a folder, newest first."""
     try:
-        f = Path(str(folder).strip()).expanduser()
+        f = clean_folder(folder)
         return sorted(f.glob(f"*{EXT}"), key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
+    except (OSError, ValueError):
         return []
 
 
@@ -116,14 +169,22 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
         from labseq import settings
 
         ss = st.session_state
-        if "proj_folder" not in ss:
+        if not str(ss.get("proj_folder") or "").strip():
             ss["proj_folder"] = str(default_folder())
+
+        def _browse() -> None:
+            chosen = pick_folder(ss.get("proj_folder"))
+            if chosen:
+                ss["proj_folder"] = chosen
         if "proj_name" not in ss or not ss["proj_name"]:
             ss["proj_name"] = ui.slug(ws.project_name) or "analysis"
-        folder = st.text_input("Folder", key="proj_folder",
-                               help="Paste the path of any folder on this computer or a network drive, e.g. "
-                                    "/Users/you/Documents/RNA-seq or C:\\Users\\you\\Documents. It is created if it "
-                                    "does not exist, and remembered for next time.")
+        fc = st.columns([3, 1], vertical_alignment="bottom")
+        folder = fc[0].text_input("Folder", key="proj_folder",
+                                  help="A full folder path on this computer or a network drive, e.g. "
+                                       "/Users/you/Documents/RNA-seq or C:\\Users\\you\\Documents. It is created "
+                                       "if it does not exist, and remembered for next time.")
+        fc[1].button("Browse…", key="proj_browse", on_click=_browse, width="stretch", disabled=not can_pick_folder(),
+                     help="Pick the folder with your computer's own folder window.")
         name = st.text_input("File name", key="proj_name")
         if st.button("Save project", key="proj_save_btn", icon=":material/save:", width="stretch",
                      type="primary", disabled=ws.counts is None and not ws.chrom):

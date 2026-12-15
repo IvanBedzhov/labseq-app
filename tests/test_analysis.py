@@ -236,7 +236,7 @@ def test_project_file_roundtrip(simulated):
         project.load(ws2, b"not a project")
 
 
-def test_project_saved_to_a_chosen_folder(simulated, tmp_path):
+def test_project_saved_to_a_chosen_folder(simulated, tmp_path, monkeypatch):
     """Save into a folder the user picks (created if missing), list it there, open it again."""
     from labseq import project
     from labseq.core.io import CountData
@@ -254,6 +254,12 @@ def test_project_saved_to_a_chosen_folder(simulated, tmp_path):
     assert project.load(ws2, path.read_bytes()) == {"de_alpha": 0.05}
     with pytest.raises(ValueError):
         project.save_to(ws, folder, "bad/name")
+    # an empty box saves into the default folder; a relative path (inside the read-only app) is refused
+    monkeypatch.setattr(project, "default_folder", lambda: tmp_path / "default")
+    assert project.save_to(ws, "  ", "x").parent == tmp_path / "default"
+    with pytest.raises(ValueError, match="full folder path"):
+        project.save_to(ws, ".", "x")
+    assert project.projects_in("relative/folder") == []
     # data editor edits and chart selections (dicts) are never written back into widgets
     assert _settable("x") and _settable([1, 2]) and not _settable({"edited_rows": {}})
 
