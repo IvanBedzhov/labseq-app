@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis.deseq import ENGINES, SHRINK_METHODS, TESTS, DEResult, DESettings, all_pairs, run_de
@@ -50,7 +51,8 @@ def run_and_store(ws: Workspace, s: DESettings) -> str:
     counts = ws.active_counts()
     samples = ws.active_samples()
     res = ui.long_task(f"{ENGINES.get(s.engine, s.engine)}: {s.name}", run_de, counts, samples, s,
-                       ws.counts.gene_names, estimate=60)
+                       ws.counts.gene_names, estimate=60,
+                       memory_gb=RS.estimate_deseq2(*counts.shape))
     name = s.name if not s.covariates else f"{s.name} (+{', '.join(s.covariates)})"
     if s.engine == "limma":
         name += " [limma]"

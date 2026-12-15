@@ -8,6 +8,7 @@ import streamlit as st
 
 from labseq import chromui as CU
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis.deseq import DEResult, DESettings, all_pairs, run_de
@@ -95,7 +96,8 @@ class ChromDiff(Module):
                     try:
                         sf = C.spikein_size_factors(cd) if cd.use_spikein else None
                         res = ui.long_task(f"DESeq2 on peaks: {b} vs {a}", run_de, cd.counts, samples, s,
-                                           cd.peak_labels(), estimate=20, size_factors=sf)
+                                           cd.peak_labels(), estimate=20, size_factors=sf,
+                                           memory_gb=RS.estimate_deseq2(*cd.counts.shape))
                     except Exception as e:  # noqa: BLE001 - explain instead of crashing
                         st.warning(f"The comparison {b} vs {a} could not be run: {e}. This usually means too few "
                                    "replicates or too few peaks with reads.", icon=":material/info:")

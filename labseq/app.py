@@ -242,6 +242,7 @@ def main() -> None:
         theme_picker()
         with st.popover("Glossary", icon=":material/help:", width="stretch"):
             ui.glossary()
+        ui.resource_status()
         st.caption(f"{APP_NAME} {__version__}")
     page_id = nav.url_path or "overview"
     ws.ui["last_page"] = nav.title

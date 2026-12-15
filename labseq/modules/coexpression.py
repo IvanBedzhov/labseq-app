@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis import coexpression as CX
@@ -56,7 +57,8 @@ class Coexpression(Module):
             values = transformed(ws, 10, "vst")
             try:
                 res = ui.long_task("Building the WGCNA network", CX.find_modules, values, ws.counts.gene_names,
-                                   *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4)
+                                   *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4,
+                                   memory_gb=RS.estimate_wgcna(int(args[0]), values.shape[1]))
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="The co-expression network could not be built")
                 return

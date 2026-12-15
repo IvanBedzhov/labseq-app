@@ -560,12 +560,52 @@ class Progress:
             self.text = text
 
 
-def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0, **kw) -> Any:
+def _mem_text() -> str:
+    try:
+        from labseq import resources
+
+        snap = resources.snapshot()
+        return f" · memory {snap.mem_pct:.0f}%" + (" (high)" if snap.mem_pct >= resources.MEM_WARN else "")
+    except Exception:  # noqa: BLE001 - the indicator must never break a job
+        return ""
+
+
+def resource_status() -> None:
+    """Sidebar indicator: CPU, memory and free disk (project folder), refreshed every few seconds."""
+    from labseq import project, resources
+
+    @st.fragment(run_every=4)
+    def _show() -> None:
+        try:
+            snap = resources.snapshot(project.default_folder())
+        except Exception:  # noqa: BLE001 - no psutil or an unusual system: just hide the indicator
+            return
+        colour = {"ok": "green", "warn": "orange", "bad": "red"}[snap.level]
+        disk = f" · disk {snap.disk_free_gb:.0f} GB free" if snap.disk_free_gb is not None else ""
+        st.caption(f":{colour}[●] CPU {snap.cpu:.0f}% · memory {snap.mem_pct:.0f}% "
+                   f"({snap.mem_used_gb:.1f} of {snap.mem_total_gb:.0f} GB){disk}",
+                   help=f"This app uses {snap.app_gb:.1f} GB. Free disk is for {snap.disk_path}.")
+        for t in snap.tips():
+            st.caption(f":{colour}[{t}]")
+
+    _show()
+
+
+def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0, memory_gb: float | None = None,
+              **kw) -> Any:
     """Run ``fn`` with a progress bar. ``fn`` may accept ``progress=`` (a :class:`Progress`) to report its
-    steps; otherwise the bar follows the expected duration (``estimate`` seconds)."""
+    steps; otherwise the bar follows the expected duration (``estimate`` seconds). ``memory_gb``: expected memory
+    use, checked against the free memory first (a plain warning; the job still runs)."""
     import inspect
     import threading
     import time
+
+    from labseq import resources
+
+    if memory_gb is not None:
+        level, note = resources.memory_check(memory_gb)
+        if level != "ok":
+            st.warning(note, icon=":material/memory:")
 
     prog = Progress()
     if "progress" in inspect.signature(fn).parameters:
@@ -601,7 +641,12 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
         t.join(0.25)
         el = time.time() - start
         frac = prog.frac if prog.frac is not None else min(0.95, 1 - pow(2.718, -el / max(estimate, 1)))
-        bar.progress(frac, text=f"{label} {prog.text and '· ' + prog.text}  ({el:.0f} s)")
+        left = ""
+        if prog.frac and 0.05 < prog.frac < 0.99 and el > 5:
+            left = f", about {el * (1 - prog.frac) / prog.frac:.0f} s left"
+        elif prog.frac is None and el < estimate:
+            left = f", usually ~{estimate:.0f} s"
+        bar.progress(frac, text=f"{label} {prog.text and '· ' + prog.text}  ({el:.0f} s{left}{_mem_text()})")
     bar.empty()
     if "error" in box:
         st.toast(f"{label} failed.", icon=":material/error:")

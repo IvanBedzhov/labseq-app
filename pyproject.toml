@@ -23,6 +23,7 @@ dependencies = [
     "requests>=2.31",
     "PyWGCNA>=2.2",
     "pybigtools>=0.3",
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]

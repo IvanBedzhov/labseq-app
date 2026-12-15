@@ -9,6 +9,7 @@ import streamlit as st
 from labseq import chrom_plots as CP
 from labseq import chromui as CU
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis import motifs as MO
@@ -350,7 +351,8 @@ class ChromMotifs(Module):
                 hits = MO.best_hits(s, motifs, 0.85, progress=progress)
                 return MO.chromvar(cd.counts.loc[idx], s, hits, motifs, int(nbg))
             try:
-                cache[ck] = ui.long_task("chromVAR deviations", job, estimate=60)
+                cache[ck] = ui.long_task("chromVAR deviations", job, estimate=60, memory_gb=RS.estimate_chromvar(
+                    len(cd.counts), cd.counts.shape[1], len(motifs), int(nbg)))
             except ValueError as e:
                 st.info(str(e), icon=":material/info:")
         res = cache.get(ck)
