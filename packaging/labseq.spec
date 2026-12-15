@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 datas, binaries, hiddenimports = [], [], []
 
 for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata",
-            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart", "anthropic"):
+            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -18,7 +18,7 @@ datas += collect_data_files("labseq", include_py_files=True)
 
 for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "numpy", "scipy",
              "scikit-learn", "matplotlib", "openpyxl", "labseq", "formulaic", "pyarrow", "PyWGCNA", "seaborn",
-             "statsmodels", "anthropic", "httpx", "reactome2py", "biomart", "rsrc"):
+             "statsmodels", "reactome2py", "biomart", "rsrc"):
     try:
         datas += copy_metadata(dist)
     except Exception:
@@ -31,7 +31,7 @@ hiddenimports += [
     "labseq.modules.compare_de", "labseq.modules.gene_lists", "labseq.modules.figure_style",
     "labseq.modules.figure_builder", "labseq.views", "labseq.style", "labseq.labels",
     "labseq.app", "sklearn.decomposition", "openpyxl", "scipy.cluster.hierarchy", "scipy.spatial.distance",
-    "scipy.stats", "PIL.TiffImagePlugin", "rsrc", "PyWGCNA.wgcna", "labseq.assistant", "labseq.project",
+    "scipy.stats", "PIL.TiffImagePlugin", "rsrc", "PyWGCNA.wgcna", "labseq.project",
     # PyInstaller only bundles the matplotlib backends named in matplotlib.use() ("Agg"), but SVG and
     # PDF export load these at save time; without them every SVG/PDF download fails in the portable app.
     "matplotlib.backends.backend_svg", "matplotlib.backends.backend_pdf", "matplotlib.backends.backend_ps",

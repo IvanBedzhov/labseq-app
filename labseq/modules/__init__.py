@@ -17,5 +17,4 @@ BUILTIN = [
     "coexpression",
     "figure_studio",
     "report_export",
-    "ask_ai",
 ]

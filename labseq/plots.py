@@ -1038,7 +1038,7 @@ def sex_plot(table: pd.DataFrame) -> go.Figure:
                                              line=dict(width=[2.5 if b else 0.5 for b in bad], color=up()))))
     fig.update_xaxes(title="Xist / Tsix (log2 normalised)")
     fig.update_yaxes(title="Y-chromosome genes (log2 normalised)")
-    return _layout(fig, "Sex check", height=420)
+    return _layout(fig, "Male or Female check", height=420)
 
 
 # --------------------------------------------------------------------------- DE diagnostics

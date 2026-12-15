@@ -934,7 +934,7 @@ def sex_plot(table):
     ax.set_xlabel("Xist / Tsix (log2)")
     ax.set_ylabel("Y-chromosome genes (log2)")
     ax.legend(frameon=False)
-    _title(ax, "Sex check")
+    _title(ax, "Male or Female check")
     return fig
 
 

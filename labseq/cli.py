@@ -143,7 +143,7 @@ def check_modules() -> int:
     failed = 0
     names = [f"labseq.modules.{m.name}" for m in pkgutil.iter_modules(labseq.modules.__path__)]
     names += [f"labseq.analysis.{m.name}" for m in pkgutil.iter_modules(labseq.analysis.__path__)]
-    names += ["labseq.assistant", "labseq.project", "labseq.report", "gseapy", "anthropic", "cloudpickle"]
+    names += ["labseq.project", "labseq.report", "gseapy", "cloudpickle"]
     for name in names:
         try:
             importlib.import_module(name)

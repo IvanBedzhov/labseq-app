@@ -52,8 +52,8 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
             "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
             "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
-            "report": "Figures & report", "ask_ai": "Figures & report"}
-NO_WORKFLOW = {"ask_ai", "modules"}
+            "report": "Figures & report"}
+NO_WORKFLOW = {"modules"}
 
 # Colour-blind-safe status colours (Okabe & Ito) for the interface
 CB_SAFE = {"theme.redColor": "#D55E00", "theme.greenColor": "#009E73", "theme.blueColor": "#0072B2",
@@ -198,7 +198,6 @@ def main() -> None:
 
     st.logo(str(paths_data("logo.svg")), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
-        ui.gene_search(ws)
         if ws.counts is not None:
             n = ws.counts.counts.shape[1]
             ex = len(ws.excluded)
@@ -214,8 +213,7 @@ def main() -> None:
             ui.glossary()
         st.caption(f"{APP_NAME} {__version__}")
     page_id = nav.url_path or "overview"
-    if page_id not in ("ask_ai",):
-        ws.ui["last_page"] = nav.title
+    ws.ui["last_page"] = nav.title
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True
     if page_id not in NO_WORKFLOW:

@@ -49,7 +49,7 @@ TAB_ICONS = {
     "Trends": "timeline", "Volcano": "scatter_plot", "MA plot": "show_chart", "Heatmap": "grid_on",
     "Gene table": "table_rows", "Gene plots": "bar_chart", "Diagnostics": "troubleshoot",
     "Samples & outliers": "person_search", "PCA": "scatter_plot", "Correlation": "grid_on",
-    "Counts & variance": "stacked_bar_chart", "Sex check": "wc", "Overlaps (UpSet / Venn)": "join",
+    "Counts & variance": "stacked_bar_chart", "Male or Female check": "wc", "Overlaps (UpSet / Venn)": "join",
     "Fold change vs fold change": "compare_arrows", "Across comparisons": "view_column",
     "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
     "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
@@ -126,7 +126,7 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 1, 2, 2, 2])
+    cols = st.columns([1, 1, 1, 1, 2, 2])
     if static is not None:
         from labseq.static_plots import to_bytes
 
@@ -145,20 +145,7 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     if kind:
         with cols[5].popover("Appearance", icon=":material/tune:", width="stretch"):
             appearance_controls(ws, kind, f"ap_{key}")
-    if "ask_ai" in PAGES and cols[6].button("Ask AI", key=f"ai_{key}", icon=":material/forum:", width="stretch",
-                                            help="Ask an AI assistant about this plot, or copy it for Claude"):
-        ask_ai_about(ws, title or key, caption, fig, static)
     return event
-
-
-def ask_ai_about(ws: Workspace, title: str, caption: str = "", fig: Any = None,
-                 static: Callable[[], Any] | None = None) -> None:
-    """Open Ask AI focused on one plot (its title, caption and a text description of what it shows)."""
-    from labseq import assistant as AI
-
-    st.session_state["ai_focus"] = {"title": title, "caption": caption, "page": ws.ui.get("last_page", ""),
-                                    "summary": AI.figure_summary(fig) if fig is not None else "", "static": static}
-    st.switch_page(PAGES["ask_ai"])
 
 
 # --------------------------------------------------------------------------- appearance
@@ -593,9 +580,20 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
 # --------------------------------------------------------------------------- widget memory
 
 # Selection state of plots and tables is read-only in Streamlit: never remember or restore it.
-_READ_ONLY = re.compile(r"^plot_|_df\d+$|^claude_|^ai_|^gemini_|^ollama_|^gene_search$|^gene_card_")
+_READ_ONLY = re.compile(r"^plot_|_df\d+$|_editor|^gene_card_")
 _KEEP_TYPES = {"bool_value", "string_value", "double_value", "int_value", "string_array_value",
                "double_array_value", "int_array_value"}
+
+
+def _settable(v: Any) -> bool:
+    """A widget value that can be written back: plain values only. Data editors and chart selections hold
+    dicts (their edits or selections) and Streamlit refuses to have those set."""
+    import datetime as _dt
+
+    plain = (str, int, float, bool, _dt.date, _dt.time)
+    if v is None or isinstance(v, plain):
+        return True
+    return isinstance(v, (list, tuple)) and all(x is None or isinstance(x, plain) for x in v)
 
 
 def widget_values() -> dict[str, Any]:
@@ -613,7 +611,7 @@ def widget_values() -> dict[str, Any]:
                 continue
             wid = state._key_id_mapper.get_id_from_key(k)
             md = meta.get(wid) if wid else None
-            if md is not None and md.value_type in _KEEP_TYPES:
+            if md is not None and md.value_type in _KEEP_TYPES and _settable(ss[k]):
                 out[k] = ss[k]
     except Exception:  # noqa: BLE001
         pass
@@ -629,7 +627,7 @@ def remember_widgets(restore: bool) -> None:
     kept = ss.setdefault("_kept_widgets", {})
     if restore:
         for k, v in list(kept.items()):
-            if _READ_ONLY.search(k):
+            if _READ_ONLY.search(k) or not _settable(v):
                 kept.pop(k, None)
                 continue
             if k not in ss:
@@ -648,7 +646,7 @@ def remember_widgets(restore: bool) -> None:
                 continue
             wid = state._key_id_mapper.get_id_from_key(k)
             md = meta.get(wid) if wid else None
-            if md is not None and md.value_type in _KEEP_TYPES:
+            if md is not None and md.value_type in _KEEP_TYPES and _settable(ss[k]):
                 kept[k] = ss[k]
     except Exception:  # noqa: BLE001 - Streamlit internals changed: just don't remember
         pass
@@ -794,32 +792,6 @@ def gene_card(ws: Workspace, gid: str, plot: bool = True) -> None:
         cpm = norm.loc[[gid]].div(lib, axis=1) * 1e6
         st.plotly_chart(P.gene_panel(cpm, [gid], {gid: sym}, samples, by, ncols=1, ylab="CPM"),
                         key=f"gene_card_plot_{gid}", theme=None, config={"displaylogo": False})
-
-
-def _pick_gene() -> None:
-    gid = st.session_state.get("gene_search")
-    if gid:
-        st.session_state["gene_card_gid"] = gid
-    st.session_state["gene_search"] = None
-
-
-def gene_search(ws: Workspace) -> None:
-    """Sidebar box: type a gene anywhere in the app to open its card."""
-    if ws.counts is None:
-        return
-    names = ws.counts.gene_names
-    ids = list(ws.counts.counts.index)
-    st.selectbox("Find a gene", ids, index=None, key="gene_search", placeholder="Type a gene name…",
-                 format_func=lambda g: f"{names.get(g, g)}" + (f"  ·  {g}" if str(names.get(g, g)) != g else ""),
-                 on_change=_pick_gene, label_visibility="collapsed")
-    gid = st.session_state.pop("gene_card_gid", None)
-    if gid:
-        gene_dialog(ws, gid)
-
-
-@st.dialog("Gene", width="large")
-def gene_dialog(ws: Workspace, gid: str) -> None:
-    gene_card(ws, gid)
 
 
 # --------------------------------------------------------------------------- layout

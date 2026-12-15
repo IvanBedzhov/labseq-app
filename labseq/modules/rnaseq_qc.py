@@ -1,5 +1,5 @@
 """Sample QC: read and gene metrics, outliers and sample exclusion, PCA (scree, loadings, batch-corrected view),
-sample correlation, count distributions, mean–variance and a sex check."""
+sample correlation, count distributions, mean–variance and a male or female check."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class RnaseqQC(Module):
         factors = ws.factor_columns()
         columns = list(ws.samples.columns) if ws.samples is not None else []
 
-        tabs = ui.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Sex check"])
+        tabs = ui.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Male or Female check"])
         with tabs[0]:
             self._samples(ws, all_counts, factors)
         with tabs[1]:
@@ -223,7 +223,7 @@ class RnaseqQC(Module):
         if tbl["predicted"].eq("unknown").all():
             st.info("Xist and Y-chromosome genes were not found (are gene symbols available?).")
             return
-        ui.figure(ws, "qc_sex", P.sex_plot(tbl), lambda: S.sex_plot(tbl), section=SECTION, title="Sex check",
+        ui.figure(ws, "qc_sex", P.sex_plot(tbl), lambda: S.sex_plot(tbl), section=SECTION, title="Male or Female check",
                   caption="Females express Xist; males express Y-chromosome genes (Ddx3y, Kdm5d, Uty, Eif2s3y…). "
                           "A sample on the wrong side of its group can mean a sample swap.")
         if "mismatch" in tbl and tbl["mismatch"].any():
@@ -240,7 +240,7 @@ MODULE = RnaseqQC(
     category="Bulk RNA-seq",
     description="Reads, detected genes, % mitochondrial and rRNA; outlier flags and leaving samples out; PCA with "
                 "scree plot, loadings and batch-corrected view; sample correlation; count distributions; "
-                "mean–variance; sex check.",
+                "mean–variance; male or female check.",
     icon=":material/scatter_plot:",
     requires=("counts",),
     order=10,
