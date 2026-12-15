@@ -210,6 +210,11 @@ def test_visualisation_pages(offline_library):
     at.toggle(key="cmp_split").set_value(True).run()
     no_errors(at)
     at.toggle(key="cmp_split").set_value(False).run()
+    at = page("compare_de")
+    at.session_state["cmp_inter"] = "KO vs WT (Control) only (12)"  # a stale label from an earlier run
+    at.run()
+    no_errors(at)
+    assert at.selectbox(key="cmp_inter").value == 0
     at.button(key="cmp_inter_save").click().run()
     no_errors(at)
     keys = {c.key for c in at.get("plotly_chart")}

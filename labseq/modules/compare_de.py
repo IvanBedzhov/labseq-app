@@ -103,7 +103,9 @@ class CompareDE(Module):
             ui.figure(ws, f"cmp_venn_{ui.slug('_'.join(sets))[:60]}", P.venn(vc, list(sets)),
                       lambda: S.venn(vc, list(sets)), section=SECTION, title="Venn: " + ", ".join(sets))
         st.subheader("Genes per intersection")
-        if st.session_state.get("cmp_inter", 0) >= len(inter):
+        cur = st.session_state.get("cmp_inter", 0)
+        # the stored choice can be stale or a label (when the comparisons or direction changed): start over
+        if not isinstance(cur, int) or isinstance(cur, bool) or not 0 <= cur < len(inter):
             st.session_state["cmp_inter"] = 0
         pick = st.selectbox("Intersection", list(range(len(inter))),
                             format_func=lambda i: f"{inter.loc[i, 'label']} only ({inter.loc[i, 'size']})",
