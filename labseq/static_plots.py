@@ -1112,7 +1112,7 @@ def soft_threshold(fit, power):
 
 @ST.styled("modules", after=_finish)
 def network(edges, nodes, pos, values, degree, hubs, title="", cbar="kME", labels=None, center=False,
-            size_label="connectivity"):
+            size_label="connectivity", colors=None):
     fig, ax = _subplots((5, 4.6))
     labels = labels or {}
     idx = {n: i for i, n in enumerate(nodes)}
@@ -1129,14 +1129,18 @@ def network(edges, nodes, pos, values, degree, hubs, title="", cbar="kME", label
         kw = dict(cmap=ST.get().div_cmap, vmin=-lim, vmax=lim)
     else:
         kw = dict(cmap=ST.get().seq_cmap)
-    sc = ax.scatter(pos[:, 0], pos[:, 1], s=(12 + rel * 70) * ST.get().point_size, c=vals,
+    if colors:
+        kw = {}
+    sc = ax.scatter(pos[:, 0], pos[:, 1], s=(12 + rel * 70) * ST.get().point_size,
+                    c=[colors.get(n, "#999999") for n in nodes] if colors else vals,
                     edgecolor=["#222" if n in hub else "#666" for n in nodes],
                     linewidth=[1.4 if n in hub else 0.3 for n in nodes], zorder=2, **kw)
     for i, n in enumerate(nodes):
         if n in hub or len(nodes) <= 60:
             ax.text(pos[i, 0], pos[i, 1], labels.get(n, n), fontsize=_label_fs() * (1 if n in hub else 0.75),
                     ha="center", va="bottom", style="italic", zorder=3)
-    fig.colorbar(sc, ax=ax, label=cbar, shrink=0.6)
+    if not colors:
+        fig.colorbar(sc, ax=ax, label=cbar, shrink=0.6)
     ax.axis("off")
     _title(ax, title or "Gene network")
     return fig
@@ -1144,7 +1148,7 @@ def network(edges, nodes, pos, values, degree, hubs, title="", cbar="kME", label
 
 @ST.styled("modules", after=_finish)
 def module_dendrogram(z, bars, title=""):
-    from scipy.cluster.hierarchy import dendrogram
+    from matplotlib.collections import LineCollection
 
     from labseq.analysis.coexpression import color_hex
 
@@ -1152,11 +1156,11 @@ def module_dendrogram(z, bars, title=""):
     fig = _figure((7, 3.2))
     axes = fig.subplots(1 + nb, 1, gridspec_kw={"height_ratios": [6] + [0.5] * nb, "hspace": 0.06})
     axes = np.atleast_1d(axes)
-    d = dendrogram(z, ax=axes[0], no_labels=True, color_threshold=0, above_threshold_color="#333333",
-                   link_color_func=lambda _k: "#333333")
-    for coll in axes[0].collections:
-        coll.set_linewidth(0.4)
-    leaves = d["leaves"]
+    icoord, dcoord, leaves = P.dendro_coords(z)  # no recursion: large gene trees overflow scipy's dendrogram
+    axes[0].add_collection(LineCollection([list(zip(i, d, strict=True)) for i, d in zip(icoord, dcoord, strict=True)],
+                                          colors="#333333", linewidths=0.4))
+    axes[0].set_xlim(0, 10 * len(leaves))
+    axes[0].set_ylim(0, max((max(d) for d in dcoord), default=1) * 1.03)
     axes[0].set_ylabel("1 - TOM")
     axes[0].spines["bottom"].set_visible(False)
     axes[0].set_xticks([])
@@ -1208,37 +1212,64 @@ def mm_vs_gs(df, module, trait, color, n_labels=10, title=""):
 
 
 @ST.styled("modules", after=_finish)
-def tom_heatmap(tom, modules, title=""):
-    from scipy.cluster.hierarchy import leaves_list, linkage
-    from scipy.spatial.distance import squareform
+def tom_heatmap(tom, modules, title="", power=1.0, dendro=False):
+    from matplotlib.collections import LineCollection
 
     from labseq.analysis.coexpression import color_hex
 
-    d = np.clip(1 - tom.values.astype(float), 0, 1)
-    np.fill_diagonal(d, 0)
-    order = leaves_list(linkage(squareform((d + d.T) / 2, checks=False), method="average")) if len(tom) > 2 \
-        else np.arange(len(tom))
-    t = tom.values.astype(float)[np.ix_(order, order)]
-    np.fill_diagonal(t, np.nan)
+    order, z = P.tom_order(tom)
+    t = P.tom_values(tom, order, power)
     m = modules.reindex(tom.index).values[order]
     levels = sorted({int(x) for x in m})
     cmap = ListedColormap([color_hex(x) for x in levels])
     codes = np.array([levels.index(int(x)) for x in m])
-    fig = _figure((4.6, 4.4))
-    gs = fig.add_gridspec(2, 3, width_ratios=[0.04, 1, 0.05], height_ratios=[0.04, 1], wspace=0.02, hspace=0.02)
-    top, left, main, cb = fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1]), \
-        fig.add_subplot(gs[1, 2])
+    tree = dendro and z is not None
+    fig = _figure((4.6, 5.2 if tree else 4.4))
+    hr = ([0.18] if tree else []) + [0.04, 1]
+    gs = fig.add_gridspec(len(hr), 3, width_ratios=[0.04, 1, 0.05], height_ratios=hr, wspace=0.02, hspace=0.02)
+    r0 = 1 if tree else 0
+    top, left, main, cb = fig.add_subplot(gs[r0, 1]), fig.add_subplot(gs[r0 + 1, 0]), \
+        fig.add_subplot(gs[r0 + 1, 1]), fig.add_subplot(gs[r0 + 1, 2])
+    axes = [top, left, main]
+    if tree:
+        dax = fig.add_subplot(gs[0, 1])
+        icoord, dcoord, _ = P.dendro_coords(z)
+        dax.add_collection(LineCollection([list(zip([(v - 5) / 10 for v in i], d, strict=True))
+                                           for i, d in zip(icoord, dcoord, strict=True)],
+                                          colors="#333333", linewidths=0.3))
+        dax.set_xlim(-0.5, len(order) - 0.5)
+        dax.set_ylim(0, max((max(d) for d in dcoord), default=1) * 1.03)
+        axes.append(dax)
     vmax = float(np.nanquantile(t, 0.99)) if np.isfinite(t).any() else 1
     im = main.imshow(t, cmap=ST.get().seq_cmap, vmin=0, vmax=vmax, aspect="auto", interpolation="nearest")
     top.imshow(codes[None, :], cmap=cmap, vmin=0, vmax=max(len(levels) - 1, 1), aspect="auto",
                interpolation="nearest")
     left.imshow(codes[:, None], cmap=cmap, vmin=0, vmax=max(len(levels) - 1, 1), aspect="auto",
                 interpolation="nearest")
-    for ax in (top, left, main):
+    for ax in axes:
         ax.set_xticks([])
         ax.set_yticks([])
         for sp in ax.spines.values():
             sp.set_visible(False)
-    fig.colorbar(im, cax=cb, label="TOM")
-    _title(top, title or f"Topological overlap ({len(tom)} sampled module genes)")
+    fig.colorbar(im, cax=cb, label=P.tom_label(power))
+    _title(axes[-1] if tree else top, title or f"Topological overlap ({len(tom)} sampled module genes)")
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def tom_mds(mds, title="", labels=None):
+    from labseq.analysis.coexpression import color_hex, color_name
+
+    fig, ax = _subplots((4.6, 4))
+    for m in sorted(mds["module"].unique(), key=lambda x: (x == 0, x)):
+        d = mds[mds["module"] == m]
+        grey = int(m) == 0
+        ax.scatter(d["x"], d["y"], s=(5 if grey else 10) * ST.get().point_size, color=color_hex(int(m)),
+                   alpha=(0.35 if grey else 0.85) * ST.get().opacity, linewidths=0.3 if ST.get().outline else 0,
+                   edgecolors="#333", label="grey (no module)" if grey else f"M{int(m)} {color_name(int(m))}")
+    ax.set_xlabel("MDS 1 (1 - TOM)")
+    ax.set_ylabel("MDS 2")
+    ax.legend(frameon=False, markerscale=1.5, fontsize=ST.get().export_font_size * 0.75, loc="center left",
+              bbox_to_anchor=(1.0, 0.5))
+    _title(ax, title or f"Genes placed by topological overlap ({len(mds)} genes)")
     return fig

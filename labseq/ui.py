@@ -97,6 +97,21 @@ div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; 
 </style>""")
 
 
+def problem(message: Any, details: str = "", what: str = "This step could not be completed") -> None:
+    """Show a limitation or error as a plain note (what happened, what to change), details folded away."""
+    import traceback
+
+    if isinstance(message, BaseException):
+        from labseq.plots import friendly
+
+        details = details or "".join(traceback.format_exception(message))[-4000:]
+        message = friendly(message)
+    st.warning(f"**{what}.** {message}", icon=":material/info:")
+    if details:
+        with st.expander("Technical details (for reporting a problem)", icon=":material/code:"):
+            st.code(details, language=None)
+
+
 def figure_kind(fig: Any) -> str | None:
     """The plot kind a figure was drawn as (set by :func:`labseq.style.styled`)."""
     try:
@@ -114,6 +129,10 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     With ``select=True`` points can be picked by click, box or lasso; the selection event is returned
     (see :func:`labseq.plots.selected_gene_ids`).
     """
+    meta = getattr(getattr(fig, "layout", None), "meta", None)
+    if isinstance(meta, dict) and meta.get("error"):
+        problem(meta["error"], meta.get("details", ""), what=f"'{title or key}' could not be drawn")
+        return None
     name = slug(title or key)
     kind = kind or figure_kind(fig)
     config = {"displaylogo": False, "toImageButtonOptions": {"format": "svg", "filename": name}}
@@ -553,12 +572,27 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
     box: dict[str, Any] = {}
 
     def work() -> None:
+        import sys
+
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, 20000))  # with the 256 MB thread stack below
         try:
             box["result"] = fn(*args, **kw)
         except BaseException as e:  # noqa: BLE001 - re-raised in the script thread
             box["error"] = e
+        finally:
+            sys.setrecursionlimit(limit)
 
+    old = threading.stack_size()
+    try:
+        threading.stack_size(256 * 1024 * 1024)  # deep recursion (large gene trees) needs a bigger stack
+    except (ValueError, RuntimeError):
+        pass
     t = threading.Thread(target=work, daemon=True)
+    try:
+        threading.stack_size(old)
+    except (ValueError, RuntimeError):
+        pass
     bar = st.progress(0.0, text=label)
     start = time.time()
     t.start()

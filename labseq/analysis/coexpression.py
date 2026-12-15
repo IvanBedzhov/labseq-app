@@ -76,6 +76,10 @@ class ModuleResult:
     dynamic: pd.Series | None = None  # modules from the dynamic tree cut, before merging
     tom: pd.DataFrame | None = None  # TOM for a subset of module genes (for the TOM plot)
     method: str = "PyWGCNA"
+    module_tom: pd.DataFrame | None = None  # mean TOM within (diagonal) and between modules, all genes
+    mds: pd.DataFrame | None = None  # gene_id, x, y, module: classical MDS of 1 - TOM for a sample of genes
+    hub_tom: pd.DataFrame | None = None  # TOM between the top hub genes of every module
+    edges: pd.DataFrame | None = None  # a, b, tom, module: each module gene's strongest TOM partners (Cytoscape)
 
     @property
     def sizes(self) -> pd.Series:
@@ -234,11 +238,19 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     genes = pd.DataFrame({"gene_id": v.index, "gene_name": [str(gene_names.get(g, g)) for g in v.index],
                           "module": mods.values.astype(int), "color": [color_name(m) for m in mods.values],
                           "kME": kme, "kWithin": kin, "kTotal": ktot})
-    # TOM of up to 400 module genes (sampled evenly from each module) for the TOM heatmap
+    # TOM of up to 800 module genes (sampled at random) for the TOM plot
     rng = np.random.default_rng(0)
     in_mod = np.where(mods.values > 0)[0]
-    pick = np.sort(rng.choice(in_mod, size=min(400, len(in_mod)), replace=False)) if len(in_mod) else in_mod
+    pick = np.sort(rng.choice(in_mod, size=min(800, len(in_mod)), replace=False)) if len(in_mod) else in_mod
     tom_sub = pd.DataFrame(tom[np.ix_(pick, pick)].astype(np.float32), index=v.index[pick], columns=v.index[pick])
+    step(0.95, "summaries of the topological overlap")
+    mtom = module_tom(tom, mods.values)
+    mds = tom_mds(diss, v.index, mods.values, rng=rng)
+    hubs = genes[genes["module"] > 0].sort_values("kME", ascending=False).groupby("module").head(10)
+    hidx = [v.index.get_loc(g) for g in hubs["gene_id"]]
+    hub_tom = pd.DataFrame(tom[np.ix_(hidx, hidx)].astype(np.float32), index=hubs["gene_id"].values,
+                           columns=hubs["gene_id"].values)
+    edges = top_tom_edges(tom, v.index, mods.values)
     r2 = fit.set_index("power")["r2"].get(pw, np.nan)
     log = [f"{len(v)} most variable genes; {net} network, soft-threshold power {pw} "
            f"(scale-free fit R² {r2:.2f}{'' if power else ', picked automatically'}); dynamic hybrid tree cut "
@@ -246,7 +258,111 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
            f"merged to {int(sizes.size)} when eigengenes correlate above {1 - merge:.2f}; "
            f"{int((mods == 0).sum())} genes in no module (grey)."]
     step(1.0, "done")
-    return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log, dynamic, tom_sub)
+    return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log, dynamic, tom_sub,
+                        module_tom=mtom, mds=mds, hub_tom=hub_tom, edges=edges)
+
+
+def module_tom(tom: np.ndarray, mods: np.ndarray) -> pd.DataFrame:
+    """Mean topological overlap within each module (diagonal, without self-overlap) and between modules."""
+    levels = [int(m) for m in sorted(set(mods.tolist())) if m > 0]
+    out = pd.DataFrame(np.nan, index=levels, columns=levels)
+    idx = {m: np.where(mods == m)[0] for m in levels}
+    for i, a in enumerate(levels):
+        for b in levels[i:]:
+            block = tom[np.ix_(idx[a], idx[b])]
+            if a == b:
+                n = len(idx[a])
+                val = (block.sum() - np.trace(block)) / max(n * (n - 1), 1)
+            else:
+                val = block.mean()
+            out.loc[a, b] = out.loc[b, a] = float(val)
+    return out
+
+
+def tom_mds(diss: np.ndarray, ids, mods: np.ndarray, n: int = 1000, rng=None) -> pd.DataFrame:
+    """Classical multidimensional scaling of the TOM dissimilarity (1 - TOM) for up to ``n`` genes, grey included:
+    genes that share many neighbours land close together (WGCNA's cmdscale plot)."""
+    rng = rng or np.random.default_rng(0)
+    k = len(ids)
+    pick = np.sort(rng.choice(k, size=min(n, k), replace=False)) if k > n else np.arange(k)
+    d = diss[np.ix_(pick, pick)]
+    m = len(pick)
+    j = np.eye(m) - 1.0 / m
+    b = -0.5 * j @ (d ** 2) @ j
+    w, vec = np.linalg.eigh(b)
+    top = np.argsort(w)[::-1][:2]
+    xy = vec[:, top] * np.sqrt(np.clip(w[top], 0, None))
+    if xy.shape[1] < 2:
+        xy = np.column_stack([xy, np.zeros(m)])
+    return pd.DataFrame({"gene_id": np.asarray(ids)[pick], "x": xy[:, 0], "y": xy[:, 1],
+                         "module": mods[pick].astype(int)})
+
+
+def top_tom_edges(tom: np.ndarray, ids, mods: np.ndarray, k: int = 10) -> pd.DataFrame:
+    """Within each module, every gene's ``k`` strongest topological-overlap partners (for network export)."""
+    ids = np.asarray(ids)
+    rows = []
+    for m in sorted(set(mods.tolist())):
+        if m <= 0:
+            continue
+        idx = np.where(mods == m)[0]
+        if len(idx) < 2:
+            continue
+        block = tom[np.ix_(idx, idx)].copy()
+        np.fill_diagonal(block, -1)
+        kk = min(k, len(idx) - 1)
+        best = np.argpartition(-block, kk - 1, axis=1)[:, :kk]
+        seen = set()
+        for i, js in enumerate(best):
+            for j in js:
+                a, b = (i, j) if i < j else (j, i)
+                if (a, b) not in seen:
+                    seen.add((a, b))
+                    rows.append((ids[idx[a]], ids[idx[b]], float(block[a, b]), int(m)))
+    return pd.DataFrame(rows, columns=["a", "b", "tom", "module"])
+
+
+def hub_tom_edges(res: ModuleResult, per_module: int = 10, links: int = 3) -> tuple[pd.DataFrame, list[str]]:
+    """Network of the top hub genes of all modules, linked by topological overlap: each gene keeps its
+    ``links`` strongest partners, so modules that share neighbours sit next to each other."""
+    h = getattr(res, "hub_tom", None)
+    if h is None or len(h) < 3:
+        return pd.DataFrame(columns=["a", "b", "score"]), []
+    g = res.genes.set_index("gene_id").loc[h.index]
+    keep_ids = list(g.reset_index().sort_values("kME", ascending=False).groupby("module").head(per_module)["gene_id"])
+    t = h.loc[keep_ids, keep_ids].values.astype(float)
+    np.fill_diagonal(t, 0)
+    keep = np.zeros_like(t, dtype=bool)
+    for i in range(len(keep_ids)):
+        keep[i, np.argsort(t[i])[::-1][:links]] = True
+    mods = g.loc[keep_ids, "module"].values
+    for ma in np.unique(mods):  # plus the strongest link between every two modules, to place related ones close
+        for mb in np.unique(mods):
+            if ma < mb:
+                ia, ib = np.where(mods == ma)[0], np.where(mods == mb)[0]
+                block = t[np.ix_(ia, ib)]
+                if block.size and block.max() > 0:
+                    i, j = np.unravel_index(np.argmax(block), block.shape)
+                    keep[ia[i], ib[j]] = True
+    keep = keep | keep.T
+    rows = [(keep_ids[i], keep_ids[j], float(t[i, j])) for i in range(len(keep_ids))
+            for j in range(i + 1, len(keep_ids)) if keep[i, j]]
+    return pd.DataFrame(rows, columns=["a", "b", "score"]), keep_ids
+
+
+def cytoscape_tables(res: ModuleResult, module: int, threshold: float = 0.0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Edge and node tables for Cytoscape (like WGCNA's exportNetworkToCytoscape) for one module."""
+    e = getattr(res, "edges", None)
+    g = res.genes.set_index("gene_id")
+    if e is None:
+        e = pd.DataFrame(columns=["a", "b", "tom", "module"])
+    e = e[(e["module"] == module) & (e["tom"] >= threshold)]
+    edges = pd.DataFrame({"fromNode": e["a"].values, "toNode": e["b"].values, "weight": e["tom"].round(5).values,
+                          "fromAltName": g.loc[e["a"], "gene_name"].values if len(e) else [],
+                          "toAltName": g.loc[e["b"], "gene_name"].values if len(e) else []})
+    nodes = g[g["module"] == module].reset_index()[["gene_id", "gene_name", "color", "kME", "kWithin"]]
+    nodes = nodes.rename(columns={"gene_id": "nodeName", "gene_name": "altName", "color": "nodeAttr.module"})
+    return edges, nodes
 
 
 def eigengene_network(me: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray | None]:

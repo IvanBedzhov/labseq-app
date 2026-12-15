@@ -29,6 +29,35 @@ def _tag(fig: go.Figure) -> go.Figure:
     return fig
 
 
+def friendly(e: BaseException) -> str:
+    """A plain-language explanation of an analysis or plotting error, with what to change."""
+    if isinstance(e, RecursionError):
+        return ("There is too much data for this step (the tree of genes is too deep). Use fewer genes, for "
+                "example fewer 'most variable genes', and run it again.")
+    if isinstance(e, MemoryError):
+        return "The computer ran out of memory for this step. Use fewer genes or samples and try again."
+    if isinstance(e, ValueError) and str(e) and len(str(e)) < 300 and not str(e).startswith(("could not", "array")):
+        return str(e)
+    if isinstance(e, (KeyError, IndexError)):
+        return ("Something this step needs is missing (for example a gene, sample or group that is no longer in "
+                "the data). Check the sample sheet and the settings above, or run the analysis again.")
+    return ("This could not be done with the current data and settings. Try other settings (fewer genes, other "
+            "groups) or run the analysis again.")
+
+
+def placeholder(e: BaseException, name: str = "") -> go.Figure:
+    """A blank figure carrying the error, shown by ui.figure as a note instead of a crash."""
+    import traceback
+
+    fig = go.Figure()
+    fig.update_layout(meta={"error": friendly(e), "details": "".join(traceback.format_exception(e))[-4000:],
+                            "plot": name}, height=120)
+    return fig
+
+
+ST.PLACEHOLDER = placeholder
+
+
 def ns() -> str:
     """Colour of genes that are not significant."""
     return ST.get().ns_color
@@ -1220,8 +1249,8 @@ def _module_colors(mods) -> tuple[list[int], list[str]]:
 @ST.styled("modules", after=_tag)
 def network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, values: Mapping[str, float],
             degree: Mapping[str, float], hubs: list[str], title: str = "", cbar: str = "kME",
-            labels: Mapping[str, str] | None = None, center: bool = False, size_label: str = "connectivity") \
-        -> go.Figure:
+            labels: Mapping[str, str] | None = None, center: bool = False, size_label: str = "connectivity",
+            colors: Mapping[str, str] | None = None) -> go.Figure:
     """Gene network: node colour = ``values`` (e.g. kME), node size = ``degree``, hubs outlined and labelled."""
     idx = {n: i for i, n in enumerate(nodes)}
     labels = labels or {}
@@ -1246,8 +1275,10 @@ def network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, values: Mapp
         x=pos[:, 0], y=pos[:, 1], mode="markers+text",
         text=[nm if (n in hub or len(nodes) <= 60) else "" for n, nm in zip(nodes, names, strict=True)],
         textposition="top center", textfont=dict(size=ST.get().font_size * 0.75 * ST.get().label_size / 0.85),
-        marker=dict(size=(8 + rel * 22) * ST.get().point_size, color=vals, colorbar=dict(title=cbar),
-                    line=dict(width=[2.5 if n in hub else 0.5 for n in nodes], color=ST.ink()), **crange),
+        marker=dict(size=(8 + rel * 22) * ST.get().point_size,
+                    line=dict(width=[2.5 if n in hub else 0.5 for n in nodes], color=ST.ink()),
+                    **(dict(color=[colors.get(n, "#999999") for n in nodes]) if colors
+                       else dict(color=vals, colorbar=dict(title=cbar), **crange))),
         customdata=np.stack([names, np.round(sizes, 2), np.round(vals, 3)], axis=-1),
         hovertemplate="%{customdata[0]}<br>" + size_label + " %{customdata[1]}<br>" + cbar
                       + " %{customdata[2]}<extra></extra>", showlegend=False))
@@ -1256,15 +1287,33 @@ def network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, values: Mapp
     return _layout(fig, title or "Gene network", height=640)
 
 
+def dendro_coords(z: np.ndarray) -> tuple[list[list[float]], list[list[float]], list[int]]:
+    """Dendrogram line coordinates (icoord, dcoord, leaves) like scipy's ``dendrogram(no_plot=True)``, computed
+    without recursion: scipy's version recurses once per tree level and overflows the stack for large gene trees."""
+    from scipy.cluster.hierarchy import leaves_list
+
+    z = np.asarray(z, dtype=float)
+    n = len(z) + 1
+    leaves = [int(x) for x in leaves_list(z)]
+    x = np.zeros(2 * n - 1)
+    h = np.zeros(2 * n - 1)
+    x[leaves] = 5 + 10 * np.arange(n)
+    ic, dc = [], []
+    for i, (a, b, dist, _cnt) in enumerate(z):  # children always come before their parent
+        a, b = int(a), int(b)
+        ic.append([x[a], x[a], x[b], x[b]])
+        dc.append([h[a], dist, dist, h[b]])
+        x[n + i] = (x[a] + x[b]) / 2
+        h[n + i] = dist
+    return ic, dc, leaves
+
+
 @ST.styled("modules", after=_tag)
 def module_dendrogram(z: np.ndarray, bars: Mapping[str, np.ndarray], title: str = "") -> go.Figure:
     """Gene tree (1 - TOM) with one colour bar per module assignment (e.g. dynamic tree cut, merged)."""
-    from scipy.cluster.hierarchy import dendrogram
-
-    d = dendrogram(z, no_plot=True)
-    leaves = d["leaves"]
+    icoord, dcoord, leaves = dendro_coords(z)
     xs, ys = [], []
-    for ic, dc in zip(d["icoord"], d["dcoord"], strict=True):
+    for ic, dc in zip(icoord, dcoord, strict=True):
         xs += [*ic, None]
         ys += [*dc, None]
     nb = len(bars)
@@ -1325,33 +1374,91 @@ def mm_vs_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: in
     return _layout(fig, title or f"{module}: membership vs significance (r = {r:.2f}, {_pfmt(p)})", height=480)
 
 
-@ST.styled("modules", after=_tag)
-def tom_heatmap(tom: pd.DataFrame, modules: pd.Series, title: str = "") -> go.Figure:
-    """Topological overlap of a sample of module genes, clustered, with module colour bars."""
+def tom_order(tom: pd.DataFrame) -> tuple[np.ndarray, np.ndarray | None]:
+    """Leaf order and tree of the genes in a TOM sample, clustered on 1 - TOM (average linkage)."""
     from scipy.cluster.hierarchy import leaves_list, linkage
     from scipy.spatial.distance import squareform
 
+    if len(tom) <= 2:
+        return np.arange(len(tom)), None
     d = np.clip(1 - tom.values.astype(float), 0, 1)
     np.fill_diagonal(d, 0)
-    order = leaves_list(linkage(squareform((d + d.T) / 2, checks=False), method="average")) if len(tom) > 2 \
-        else np.arange(len(tom))
+    z = linkage(squareform((d + d.T) / 2, checks=False), method="average")
+    return leaves_list(z), z
+
+
+def tom_values(tom: pd.DataFrame, order: np.ndarray, power: float = 1.0) -> np.ndarray:
+    """TOM in plot order, optionally sharpened as in WGCNA's TOMplot (which draws dissTOM^7):
+    1 - (1 - TOM)^power, so weak overlaps fade and module blocks stand out."""
     t = tom.values.astype(float)[np.ix_(order, order)]
+    if power and power != 1:
+        t = 1 - (1 - np.clip(t, 0, 1)) ** power
     np.fill_diagonal(t, np.nan)
+    return t
+
+
+def tom_label(power: float) -> str:
+    return "TOM" if not power or power == 1 else f"1 - (1 - TOM)^{power:g}"
+
+
+@ST.styled("modules", after=_tag)
+def tom_heatmap(tom: pd.DataFrame, modules: pd.Series, title: str = "", power: float = 1.0,
+                dendro: bool = False) -> go.Figure:
+    """Topological overlap of a sample of module genes, clustered, with module colour bars (WGCNA's TOMplot).
+
+    ``power``: sharpen the contrast as TOMplot does; ``dendro``: draw the gene tree above the heatmap."""
+    order, z = tom_order(tom)
+    t = tom_values(tom, order, power)
     m = modules.reindex(tom.index).values[order]
     levels, cols = _module_colors(m)
     codes = [levels.index(int(x)) for x in m]
-    fig = make_subplots(rows=2, cols=2, row_heights=[0.04, 0.96], column_widths=[0.04, 0.96],
-                        horizontal_spacing=0.005, vertical_spacing=0.005, shared_xaxes=True, shared_yaxes=True)
+    tree = dendro and z is not None
+    rows = 3 if tree else 2
+    fig = make_subplots(rows=rows, cols=2, row_heights=([0.16] if tree else []) + [0.035, 0.805 if tree else 0.965],
+                        column_widths=[0.035, 0.965], horizontal_spacing=0.005, vertical_spacing=0.005,
+                        shared_xaxes=True)
+    r0 = 2 if tree else 1
     idx = list(range(len(order)))
+    if tree:
+        icoord, dcoord, _ = dendro_coords(z)
+        xs, ys = [], []
+        for ic, dc in zip(icoord, dcoord, strict=True):
+            xs += [(v - 5) / 10 for v in ic] + [None]
+            ys += [*dc, None]
+        fig.add_trace(go.Scattergl(x=xs, y=ys, mode="lines", line=dict(color=ST.ink(), width=0.6),
+                                   hoverinfo="skip", showlegend=False), row=1, col=2)
     fig.add_trace(go.Heatmap(z=[codes], x=idx, colorscale=_discrete_scale(cols), showscale=False, zmin=-0.5,
-                             zmax=len(levels) - 0.5, hoverinfo="skip"), row=1, col=2)
+                             zmax=len(levels) - 0.5, hoverinfo="skip"), row=r0, col=2)
     fig.add_trace(go.Heatmap(z=[[c] for c in codes], y=idx, colorscale=_discrete_scale(cols), showscale=False,
-                             zmin=-0.5, zmax=len(levels) - 0.5, hoverinfo="skip"), row=2, col=1)
+                             zmin=-0.5, zmax=len(levels) - 0.5, hoverinfo="skip"), row=r0 + 1, col=1)
     names = np.array(tom.index)[order]
     fig.add_trace(go.Heatmap(z=t, x=idx, y=idx, colorscale=ST.get().seq_scale, zmin=0,
                              zmax=float(np.nanquantile(t, 0.99)) if np.isfinite(t).any() else 1,
-                             colorbar=dict(title="TOM"), customdata=np.broadcast_to(names, t.shape),
-                             hovertemplate="%{customdata}<br>TOM %{z:.3f}<extra></extra>"), row=2, col=2)
+                             colorbar=dict(title=tom_label(power)), customdata=np.broadcast_to(names, t.shape),
+                             hovertemplate="%{customdata}<br>%{z:.3f}<extra></extra>"), row=r0 + 1, col=2)
     fig.update_xaxes(visible=False)
-    fig.update_yaxes(visible=False, autorange="reversed")
-    return _layout(fig, title or f"Topological overlap ({len(tom)} sampled module genes)", height=620)
+    fig.update_yaxes(visible=False)
+    fig.update_yaxes(autorange="reversed", row=r0 + 1)
+    fig.update_yaxes(autorange="reversed", row=r0, col=1)
+    return _layout(fig, title or f"Topological overlap ({len(tom)} sampled module genes)", height=680 if tree else 620)
+
+
+@ST.styled("modules", after=_tag)
+def tom_mds(mds: pd.DataFrame, title: str = "", labels: Mapping[str, str] | None = None) -> go.Figure:
+    """Classical MDS of the TOM dissimilarity: one point per gene, coloured by module (grey: no module)."""
+    from labseq.analysis.coexpression import color_hex, color_name
+
+    fig = go.Figure()
+    labels = labels or {}
+    for m in sorted(mds["module"].unique(), key=lambda x: (x == 0, x)):
+        d = mds[mds["module"] == m]
+        grey = int(m) == 0
+        fig.add_trace(go.Scattergl(
+            x=d["x"], y=d["y"], mode="markers", name="grey (no module)" if grey else f"M{int(m)} {color_name(int(m))}",
+            marker=dict(color=color_hex(int(m)), size=(4 if grey else 6) * ST.get().point_size,
+                        opacity=(0.35 if grey else 0.85) * ST.get().opacity,
+                        line=dict(width=0.3 if ST.get().outline else 0, color=ST.ink())),
+            customdata=[labels.get(g, g) for g in d["gene_id"]], hovertemplate="%{customdata}<extra></extra>"))
+    fig.update_xaxes(title="MDS 1 (1 - TOM)", zeroline=False)
+    fig.update_yaxes(title="MDS 2", zeroline=False)
+    return _layout(fig, title or f"Genes placed by topological overlap ({len(mds)} genes)", height=560)

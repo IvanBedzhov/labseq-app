@@ -396,8 +396,15 @@ def current_kind() -> str | None:
     return _KIND.get()
 
 
+# Set by labseq.plots: turns an error while drawing an interactive plot into a figure that explains it
+PLACEHOLDER: Callable[[BaseException, str], Any] | None = None
+
+
 def styled(kind: str, after: Callable[[Any], Any] | None = None):
-    """Decorator: draw with the settings of plot ``kind``; ``after(fig)`` finishes the figure."""
+    """Decorator: draw with the settings of plot ``kind``; ``after(fig)`` finishes the figure.
+
+    An interactive (Plotly) plot that fails becomes a placeholder explaining the problem, so one plot cannot
+    break the whole page; publication (matplotlib) figures raise, and their callers show the message."""
 
     def deco(fn):
         @functools.wraps(fn)
@@ -407,6 +414,10 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
             try:
                 fig = fn(*args, **kw)
                 return after(fig) if after is not None else fig
+            except Exception as e:  # noqa: BLE001
+                if outer is None and PLACEHOLDER is not None and fn.__module__ == "labseq.plots":
+                    return PLACEHOLDER(e, fn.__name__)
+                raise
             finally:
                 _KIND.reset(token)
 

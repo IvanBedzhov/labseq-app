@@ -414,8 +414,8 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     (mods,) = ws.store("modules").values()
     assert len(mods.sizes) >= 1 and mods.eigengenes.shape[1] == 24
     keys = {c.key for c in at.get("plotly_chart")}
-    for k in ("plot_cx_trait", "plot_cx_power", "plot_cx_dendro", "plot_cx_sizes", "plot_cx_tom", "plot_cx_menet",
-              "plot_cx_me", "plot_cx_net_1", "plot_cx_mmgs_1"):
+    for k in ("plot_cx_trait", "plot_cx_power", "plot_cx_dendro", "plot_cx_sizes", "plot_cx_tom", "plot_cx_mtom",
+              "plot_cx_mds", "plot_cx_hubtom", "plot_cx_menet", "plot_cx_me", "plot_cx_net_1", "plot_cx_mmgs_1"):
         assert k in keys, k
     # the hub-gene table is searchable / clickable
     tbl = next(k for k in (t.key for t in at.text_input) if k.startswith("cx_tbl_") and k.endswith("_q"))

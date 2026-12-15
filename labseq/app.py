@@ -219,7 +219,10 @@ def main() -> None:
     if page_id not in NO_WORKFLOW:
         ui.workflow_bar(ws, page_id)
     ui.remember_widgets(restore=True)
-    nav.run()
+    try:
+        nav.run()
+    except Exception as e:  # noqa: BLE001 - one page's problem should explain itself, not crash the app
+        ui.problem(e, what=f"{nav.title} could not finish")
     ui.remember_widgets(restore=False)
     ui.references(page=page_id)
 

@@ -256,3 +256,51 @@ def test_project_saved_to_a_chosen_folder(simulated, tmp_path):
         project.save_to(ws, folder, "bad/name")
     # data editor edits and chart selections (dicts) are never written back into widgets
     assert _settable("x") and _settable([1, 2]) and not _settable({"edited_rows": {}})
+
+
+def test_tom_views_deep_trees_and_friendly_errors():
+    """TOM summaries, Cytoscape tables, a gene tree too deep for scipy's recursive dendrogram, and plot errors
+    turned into notes instead of crashes."""
+    import sys
+
+    from scipy.cluster.hierarchy import dendrogram, linkage
+
+    from labseq import plots as P
+    from labseq import static_plots as S
+    from labseq.analysis import coexpression as CX
+
+    rng = np.random.default_rng(0)
+    tom = rng.uniform(0, 0.1, (60, 60))
+    mods = np.repeat([1, 2, 0], 20)
+    tom[:20, :20] += 0.5
+    tom[20:40, 20:40] += 0.4
+    tom = (tom + tom.T) / 2
+    np.fill_diagonal(tom, 1)
+    mt = CX.module_tom(tom, mods)
+    assert list(mt.index) == [1, 2] and mt.loc[1, 1] > mt.loc[1, 2] and mt.loc[2, 2] > mt.loc[1, 2]
+    mds = CX.tom_mds(1 - tom, [f"g{i}" for i in range(60)], mods, n=50)
+    assert len(mds) == 50 and set(mds.columns) == {"gene_id", "x", "y", "module"}
+    e = CX.top_tom_edges(tom, [f"g{i}" for i in range(60)], mods, k=3)
+    assert set(e["module"]) == {1, 2} and (e["tom"] > 0.4).all()
+
+    x = rng.normal(size=(200, 4))
+    z = linkage(x, "average")
+    ic, dc, leaves = P.dendro_coords(z)
+    d = dendrogram(z, no_plot=True)
+    assert leaves == d["leaves"] and sorted(map(tuple, ic)) == sorted(map(tuple, d["icoord"]))
+    n = 5000  # a chain tree: scipy's dendrogram recurses once per level
+    chain = np.array([[0, 1, 1, 2]] + [[n + i - 1, i + 1, i + 1, i + 2] for i in range(1, n - 1)], dtype=float)
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    try:
+        fig = P.module_dendrogram(chain, {"Modules": np.ones(n, dtype=int)})
+        assert "error" not in (fig.layout.meta or {})
+        S.to_bytes(S.module_dendrogram(chain, {"Modules": np.ones(n, dtype=int)}), "png")
+    finally:
+        sys.setrecursionlimit(old)
+
+    bad = P.tom_mds(pd.DataFrame({"gene_id": ["a"], "x": [0.0]}))  # missing columns: a note, not a crash
+    assert "error" in bad.layout.meta and "missing" in bad.layout.meta["error"]
+    assert "fewer" in P.friendly(RecursionError())
+    with pytest.raises(KeyError):  # publication exports still raise (their callers show the note)
+        S.tom_mds(pd.DataFrame({"gene_id": ["a"], "x": [0.0]}))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -56,8 +57,8 @@ class Coexpression(Module):
             try:
                 res = ui.long_task("Building the WGCNA network", CX.find_modules, values, ws.counts.gene_names,
                                    *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4)
-            except ValueError as e:
-                st.error(str(e))
+            except Exception as e:  # noqa: BLE001
+                ui.problem(e, what="The co-expression network could not be built")
                 return
             ws.cache[key] = res
             ws.put("modules", f"{len(res.sizes)} modules (power {res.power})", res)
@@ -74,7 +75,8 @@ class Coexpression(Module):
         me = res.eigengenes.copy()
         me.index = [res.label(m) for m in me.index]
         sizes = {res.label(m): int(s) for m, s in res.sizes.items()}
-        t_net, t_trait, t_mod = ui.tabs(["Network", "Modules and traits", "Module explorer"])
+        t_net, t_tom, t_trait, t_mod = ui.tabs(["Network", "Topological overlap", "Modules and traits",
+                                                "Module explorer"])
 
         with t_net:
             ui.figure(ws, "cx_power", P.soft_threshold(res.fit, res.power),
@@ -89,17 +91,11 @@ class Coexpression(Module):
                       caption="Genes clustered on topological overlap dissimilarity (1 - TOM). The colour bars show "
                               "the modules found by the dynamic tree cut and after merging similar modules; grey "
                               "genes belong to no module.")
-            c1, c2 = st.columns(2)
-            with c1:
-                ui.figure(ws, "cx_sizes", P.module_sizes(res.sizes), lambda: S.module_sizes(res.sizes),
-                          section=SECTION, title="Module sizes")
-            with c2:
-                if res.tom is not None and len(res.tom) > 2:
-                    mods_s = res.genes.set_index("gene_id")["module"]
-                    ui.figure(ws, "cx_tom", P.tom_heatmap(res.tom, mods_s), lambda: S.tom_heatmap(res.tom, mods_s),
-                              section=SECTION, title="Topological overlap (TOM)",
-                              caption="TOM of up to 400 module genes, clustered. Blocks along the diagonal are "
-                                      "modules.")
+            ui.figure(ws, "cx_sizes", P.module_sizes(res.sizes), lambda: S.module_sizes(res.sizes),
+                      section=SECTION, title="Module sizes")
+
+        with t_tom:
+            self._tom(ws, res)
 
         with t_trait:
             cols = st.multiselect("Traits (sample sheet columns)", list(samples.columns),
@@ -171,6 +167,23 @@ class Coexpression(Module):
                           caption="The genes with the highest module membership (kME), linked by their strongest "
                                   "soft-thresholded correlations. Size: connectivity within the module (kWithin); "
                                   "the five top hubs are outlined.")
+            e_cy, n_cy = CX.cytoscape_tables(res, m)
+            if len(e_cy):
+                with st.expander("Export this module's network for Cytoscape", icon=":material/share:"):
+                    st.caption("Like WGCNA's exportNetworkToCytoscape: each gene with its 10 strongest topological-"
+                               "overlap partners in the module (weight = TOM), and a node table with module, kME "
+                               "and kWithin. In Cytoscape: File > Import > Network from File (edges), then Table "
+                               "from File (nodes).")
+                    cut = st.slider("Keep links with TOM at least", 0.0, float(round(e_cy["weight"].max(), 2)), 0.0,
+                                    0.01, key=f"cx_cy_cut_{m}")
+                    e_keep = e_cy[e_cy["weight"] >= cut]
+                    cc = st.columns(2)
+                    cc[0].download_button(f"Edges ({len(e_keep)})", e_keep.to_csv(sep="\t", index=False),
+                                          f"{m_lab.replace(' ', '_')}_edges.txt", "text/tab-separated-values",
+                                          key=f"cx_cy_e_{m}", icon=":material/download:", width="stretch")
+                    cc[1].download_button(f"Nodes ({len(n_cy)})", n_cy.to_csv(sep="\t", index=False),
+                                          f"{m_lab.replace(' ', '_')}_nodes.txt", "text/tab-separated-values",
+                                          key=f"cx_cy_n_{m}", icon=":material/download:", width="stretch")
             st.markdown(f"**Save {m_lab}** (top hub genes first)")
             top_n = st.slider("Genes to save (highest module membership first)", 5, len(genes), len(genes),
                               key=f"cx_top_{m}") if len(genes) > 5 else len(genes)
@@ -192,6 +205,78 @@ class Coexpression(Module):
             tab["module"] = tab["module"].map(res.label)
             st.caption("Genes of every module in one table:")
             ui.table_download(tab.set_index("gene_id"), "all module genes", "cx_dl_all")
+
+
+def _tom_views(self, ws: Workspace, res) -> None:
+    """Different views of the topological overlap (TOM): how much two genes share their network neighbours."""
+    st.caption(ui.HELP.get("TOM", "Topological overlap (TOM): how strongly two genes share network neighbours, "
+                                  "from 0 (none) to 1 (the same neighbours). WGCNA builds modules from it."))
+    mods_s = res.genes.set_index("gene_id")["module"]
+    names = res.genes.set_index("gene_id")["gene_name"].to_dict()
+    tom = res.tom
+    if tom is not None and len(tom) > 2:
+        st.subheader("TOM heatmap (TOM plot)")
+        c = st.columns(3)
+        n_max = len(tom)
+        n = c[0].slider("Genes shown (random sample)", min(50, n_max), n_max, min(400, n_max), 50 if n_max > 100
+                        else 1, key="cx_tom_n", help="More genes show finer structure but draw more slowly. The "
+                                                     "same genes are always picked for the same number.")
+        power = c[1].select_slider("Contrast (power)", [1, 2, 3, 4, 5, 7, 10], 7, key="cx_tom_pow",
+                                   help="WGCNA's TOMplot raises the TOM dissimilarity to the power 7, so weak overlaps "
+                                        "fade and module blocks stand out. 1 shows the raw TOM.")
+        dendro = c[2].toggle("Gene tree above", True, key="cx_tom_tree")
+        sub = tom
+        if n < n_max:
+            ids = list(tom.index[np.random.default_rng(1).choice(n_max, n, replace=False)])
+            sub = tom.loc[ids, ids]
+        ui.figure(ws, "cx_tom", P.tom_heatmap(sub, mods_s, power=power, dendro=dendro),
+                  lambda: S.tom_heatmap(sub, mods_s, power=power, dendro=dendro), section=SECTION,
+                  title="Topological overlap (TOM plot)",
+                  caption=f"{len(sub)} module genes, ordered by their tree on 1 - TOM; the colour bars show their "
+                          "modules. Bright blocks along the diagonal are modules; blocks off the diagonal show "
+                          "modules that share neighbours.")
+    else:
+        st.info("Run the analysis again to see the TOM heatmap (this result was saved by an older version).")
+    mt = getattr(res, "module_tom", None)
+    c1 = c2 = st.container()
+    with c1:
+        if mt is not None and len(mt) >= 2:
+            lab = mt.rename(index=res.label, columns=res.label)
+            text = lab.map(lambda v: f"{v:.3f}")
+            ui.figure(ws, "cx_mtom", P.module_heatmap(lab, "Mean TOM within and between modules", False,
+                                                      "mean TOM", text=text, cluster_rows=True, cluster_cols=True),
+                      lambda: S.module_heatmap(lab, "Mean TOM within and between modules", False, "mean TOM",
+                                               text=text, cluster_rows=True, cluster_cols=True),
+                      section=SECTION, title="Mean TOM within and between modules",
+                      caption="Average overlap of all gene pairs: inside each module (diagonal) and between two "
+                              "modules. A tight module has a high diagonal value; related modules share more.")
+    with c2:
+        mds = getattr(res, "mds", None)
+        if mds is not None and len(mds) > 3:
+            ui.figure(ws, "cx_mds", P.tom_mds(mds, labels=names), lambda: S.tom_mds(mds, labels=names),
+                      section=SECTION, title="Genes placed by topological overlap (MDS)",
+                      caption="Classical multidimensional scaling of 1 - TOM: genes that share many neighbours "
+                              "sit close together. Each module should form its own cloud; grey genes (no module) "
+                              "scatter.")
+    edges, ids = CX.hub_tom_edges(res, per_module=st.slider("Hub genes per module", 3, 10, 6, key="cx_hubtom_n"))
+    if len(ids) >= 3 and len(edges):
+        pos = CX.layout(edges, ids)
+        g = res.genes.set_index("gene_id")
+        colors = {i: CX.color_hex(int(g.loc[i, "module"])) for i in ids}
+        kin = g["kWithin"].to_dict()
+        tops = list(res.genes[res.genes["module"] > 0].sort_values("kME", ascending=False)
+                    .groupby("module").head(1)["gene_id"])
+        ui.figure(ws, "cx_hubtom", P.network(edges, ids, pos, {}, kin, tops, "Hub genes of all modules (TOM)",
+                                             labels=names, colors=colors),
+                  lambda: S.network(edges, ids, pos, {}, kin, tops, "Hub genes of all modules (TOM)", labels=names,
+                                    colors=colors),
+                  section=SECTION, title="Hub genes of all modules, linked by TOM",
+                  caption="The top hub genes of every module, coloured by module; each keeps its three strongest "
+                          "topological-overlap links, and every two modules are joined by their single strongest "
+                          "link, so related modules sit closer. The top hub of each module is outlined.")
+
+
+Coexpression._tom = _tom_views
 
 
 MODULE = Coexpression(
