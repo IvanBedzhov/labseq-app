@@ -43,6 +43,8 @@ def load(ws: Workspace, data: bytes) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"The project file could not be read ({e}).") from e
     saved = state["workspace"]
+    saved.setdefault("chrom", {})  # projects saved before chromatin support
+    saved.setdefault("assay", "rna")
     for k, v in saved.items():
         setattr(ws, k, v)
     ws.cache = {}
@@ -124,7 +126,7 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
                                     "does not exist, and remembered for next time.")
         name = st.text_input("File name", key="proj_name")
         if st.button("Save project", key="proj_save_btn", icon=":material/save:", width="stretch",
-                     type="primary", disabled=ws.counts is None):
+                     type="primary", disabled=ws.counts is None and not ws.chrom):
             try:
                 path = save_to(ws, folder, name, ui.widget_values())
             except ValueError as e:
@@ -135,7 +137,7 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
         st.download_button("Download a copy instead", data=lambda: dump(ws, ui.widget_values()),
                            file_name=f"{ui.slug(name) or 'analysis'}{EXT}", mime="application/octet-stream",
                            icon=":material/download:", key="proj_dl_btn", width="stretch",
-                           disabled=ws.counts is None, help="Saves through the browser, into your Downloads folder.")
+                           disabled=ws.counts is None and not ws.chrom, help="Saves through the browser, into your Downloads folder.")
         st.divider()
         found = projects_in(folder)
         if found:

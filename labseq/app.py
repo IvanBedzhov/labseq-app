@@ -40,8 +40,8 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
                 missing = m.missing(ws)
                 c2.write(":green[Ready]" if not missing else ":gray[Needs " + ", ".join(missing) + "]")
     with st.container(border=True):
-        st.markdown("**Coming next:** ChIP / CUT&RUN and ATAC peaks, single cell, GREAT, and splicing / isoform "
-                    "analysis once salmon transcript or rMATS outputs are part of your runs.")
+        st.markdown("**Coming next:** single cell, and splicing / isoform analysis once salmon transcript or rMATS "
+                    "outputs are part of your runs.")
 
 
 # Sidebar groups (module id -> group). Plugins without an entry go to their own category.
@@ -52,7 +52,15 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
             "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
             "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
-            "report": "Figures & report"}
+            "report": "Figures & report",
+            # chromatin (ChIP-seq, CUT&RUN, ATAC-seq)
+            "chrom_import": "Data", "chrom_qc": "Quality control", "chrom_peaks": "Peaks",
+            "chrom_diff": "Peaks", "chrom_annot": "Annotation & signal", "chrom_signal": "Annotation & signal",
+            "chrom_browser": "Annotation & signal", "chrom_motifs": "Motifs & GO", "chrom_great": "Motifs & GO",
+            "chrom_rna": "Integration"}
+CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
+                "Figures & report"]
+SHARED = {"overview", "gene_lists", "figure_studio", "report"}  # pages shown for every assay
 NO_WORKFLOW = {"modules"}
 
 # Colour-blind-safe status colours (Okabe & Ito) for the interface
@@ -178,19 +186,36 @@ def main() -> None:
                ui.text_on(primary))
     ws = workspace()
     mods = modules()
+    from labseq import chromui
+
+    top = st.columns([3, 5])
+    with top[0]:
+        if chromui.assay_switch(ws):
+            st.rerun()
     figure_style.use(ws.style)
     if ws.samples is not None:
         ws.style.assign_levels(ws.factor_levels())  # same colour per group in every plot
 
     def page_for(m: Module):
-        page = st.Page(lambda m=m: m.render(ws), title=m.name, icon=m.icon, url_path=m.id,
+        page = st.Page(lambda m=m: ui.safe_render(m, ws), title=m.name, icon=m.icon, url_path=m.id,
                        default=m.id == "overview")
         ui.PAGES[m.id] = page
         return page
 
-    sections: dict[str, list] = {g: [] for g in GROUPS}
+    rna = ws.assay == "rna"
+    ui.PAGES.clear()
+    sections: dict[str, list] = {g: [] for g in (GROUPS if rna else CHROM_GROUPS)}
+    from labseq.modules.chrom_rna import available as integration_ready
+
     for m in mods:
-        sections.setdefault(GROUP_OF.get(m.id, m.category), []).append(page_for(m))
+        if not (ws.assay in m.assays or m.id in SHARED):
+            continue
+        if m.id == "chrom_rna" and not integration_ready(ws):
+            continue  # appears once RNA-seq and chromatin comparisons both exist
+        group = GROUP_OF.get(m.id, m.category)
+        if rna and m.id == "chrom_rna":
+            group = "Comparisons & modules"
+        sections.setdefault(group, []).append(page_for(m))
     sections["Figures & report"].append(
         st.Page(lambda: library_page(mods, ws), title="Module library", icon=":material/extension:",
                 url_path="modules"))
@@ -198,7 +223,10 @@ def main() -> None:
 
     st.logo(str(paths_data("logo.svg")), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
-        if ws.counts is not None:
+        cd = ws.chrom_data()
+        if not rna and cd is not None:
+            st.caption(f"**Data:** {chromui.summary_line(cd)}")
+        if rna and ws.counts is not None:
             n = ws.counts.counts.shape[1]
             ex = len(ws.excluded)
             st.caption(f"**Data:** {n - ex} samples" + (f" ({ex} excluded)" if ex else "")
@@ -216,6 +244,8 @@ def main() -> None:
     ws.ui["last_page"] = nav.title
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True
+    if page_id.startswith("chrom_") and ws.assay != "rna":
+        ws.ui[f"visited_{page_id}_{ws.assay}"] = True
     if page_id not in NO_WORKFLOW:
         ui.workflow_bar(ws, page_id)
     ui.remember_widgets(restore=True)

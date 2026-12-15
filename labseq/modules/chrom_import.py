@@ -1,0 +1,246 @@
+"""Import ChIP-seq / CUT&RUN / ATAC-seq results: nf-core folders, uploaded files or the bundled examples."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from labseq import chromui as CU
+from labseq import ui
+from labseq.core import chromatin as C
+from labseq.core.io import InputError
+from labseq.core.registry import CHROM_ASSAYS, Module
+from labseq.core.workspace import Workspace
+
+EXAMPLES = {
+    "atac": "Yeast ATAC-seq, osmotic stress: 0 min (T0) vs 15 min (T15), 2 replicates each. The nf-core/atacseq "
+            "test reads, aligned and processed like nf-core does (MACS3 peaks, bigWigs, consensus counts).",
+    "chip": "Yeast SPT5 ChIP-seq at T0 and T15 with input controls, 2 replicates each: the nf-core/chipseq "
+            "test design (MACS3 peaks against the inputs).",
+    "cutrun": "Human CUT&RUN for H3K4me3 (active promoters) and H3K27me3 (Polycomb, broad domains) with IgG "
+              "controls, chromosome 20 only (nf-core/cutandrun test data, GSE145187).",
+}
+
+
+def _upload_dir(assay: str) -> Path:
+    from labseq.paths import user_dir
+
+    p = user_dir() / "uploads" / assay
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class ChromImport(Module):
+    def render(self, ws: Workspace) -> None:
+        if ws.assay == "rna":
+            st.title("Import peaks & signal")
+            st.info("Pick **ChIP-seq**, **CUT&RUN** or **ATAC-seq** under *Assay* at the top of the sidebar.",
+                    icon=":material/info:")
+            return
+        assay = ws.assay
+        st.title(f"Import {C.ASSAYS[assay]} data")
+        st.write("Point the app to your pipeline results, or upload peaks, bigWigs and a count table. Only "
+                 "processed files are read; nothing leaves this computer.")
+        with st.expander("What the app reads", icon=":material/help:"):
+            st.markdown(
+                "- **nf-core/chipseq, nf-core/atacseq or nf-core/cutandrun results folder**: peaks, bigWigs, the "
+                "consensus peak count table, FRiP and fragment-size reports are found automatically\n"
+                "- **Peaks**: MACS2/MACS3 `narrowPeak` / `broadPeak`, SEACR `.bed`, any BED file\n"
+                "- **Signal**: `bigWig` files, one per sample (and controls such as input or IgG)\n"
+                "- **Counts**: a consensus peak count table (featureCounts from nf-core, or any table with peak "
+                "coordinates and one column per sample). Without one, consensus peaks are merged from the peak "
+                "files and counts are estimated from the bigWigs.\n"
+                "- **Gene models**: a GTF file (the one used by the pipeline) for annotation, TSS plots, GO and "
+                "the genome browser\n"
+                "- **Genome FASTA** (optional): for motif analysis")
+        t_folder, t_files, t_example = ui.tabs(["Folder on this computer", "Upload files", "Example data"])
+        with t_folder:
+            self._folder(ws, assay)
+        with t_files:
+            self._files(ws, assay)
+        with t_example:
+            st.write(EXAMPLES[assay])
+            if st.button("Load example data", key=f"cimp_ex_{assay}", icon=":material/play_arrow:", type="primary"):
+                with st.spinner("Loading the example…"):
+                    cd = C.prepare(C.example_chromatin(assay))
+                ws.set_chrom(assay, cd)
+                st.rerun()
+        cd = ws.chrom_data()
+        if cd is None:
+            return
+        st.divider()
+        self._loaded(ws, cd)
+
+    # ------------------------------------------------------------------ sources
+    def _folder(self, ws: Workspace, assay: str) -> None:
+        path = st.text_input("Path to the results folder", key=f"cimp_path_{assay}",
+                             placeholder="/data/project/results   or   C:\\data\\atac\\results")
+        if not path:
+            return
+        try:
+            scan = C.scan_folder(path.strip().strip('"'))
+        except InputError as e:
+            st.warning(str(e))
+            return
+        for line in scan.summary():
+            st.markdown(line)
+        if scan.assay and scan.assay != assay and scan.assay in CHROM_ASSAYS:
+            st.info(f"This looks like {C.ASSAYS[scan.assay]} output, but {C.ASSAYS[assay]} is selected. "
+                    "You can still load it here, or switch the assay in the sidebar first.", icon=":material/info:")
+        with st.expander(f"Files found ({len(scan.peaks)} peaks, {len(scan.bigwigs)} bigWigs)"):
+            st.dataframe(pd.DataFrame({"peaks": pd.Series(scan.peaks), "bigWig": pd.Series(scan.bigwigs)}),
+                         width="stretch")
+        c = st.columns(2)
+        gtf = c[0].text_input("GTF file (if not in the folder)", scan.gtf, key=f"cimp_gtf_{assay}")
+        fasta = c[1].text_input("Genome FASTA for motifs (optional)", scan.fasta, key=f"cimp_fa_{assay}")
+        if st.button("Load", type="primary", key=f"cimp_load_{assay}", icon=":material/upload:"):
+            scan.gtf, scan.fasta = gtf.strip().strip('"'), fasta.strip().strip('"')
+            try:
+                with st.spinner("Reading peaks, counts and gene models…"):
+                    cd = C.load_scan(scan, assay)
+                    cd = C.prepare(cd)
+                ws.set_chrom(assay, cd)
+                st.rerun()
+            except (InputError, OSError, ValueError) as e:
+                st.error(f"Could not load this folder: {e}")
+
+    def _files(self, ws: Workspace, assay: str) -> None:
+        k = f"cimp_up_{assay}"
+        peaks = st.file_uploader("Peak files (narrowPeak, broadPeak, SEACR or BED; one per sample)",
+                                 accept_multiple_files=True, key=f"{k}_peaks",
+                                 type=["narrowPeak", "broadPeak", "bed", "gz", "txt"])
+        bws = st.file_uploader("bigWig files (one per sample; controls too)", accept_multiple_files=True,
+                               key=f"{k}_bw", type=["bigWig", "bw", "bigwig"])
+        c = st.columns(3)
+        counts = c[0].file_uploader("Consensus count table (optional)", key=f"{k}_counts",
+                                    type=["txt", "tsv", "csv", "gz"])
+        gtf = c[1].file_uploader("GTF gene models (optional)", key=f"{k}_gtf", type=["gtf", "gff", "gff3", "gz"])
+        sheet = c[2].file_uploader("Sample sheet (optional)", key=f"{k}_sheet", type=["csv", "tsv", "txt"])
+        if not (peaks or bws or counts):
+            return
+        if st.button("Load files", type="primary", key=f"{k}_go", icon=":material/upload:"):
+            try:
+                pk, fmt = {}, {}
+                for f in peaks or []:
+                    s = C.sample_from_file(f.name)
+                    pk[s], fmt[s] = C.read_peaks(f.getvalue(), f.name)
+                bigwigs = {}
+                for f in bws or []:  # bigWigs are read from disk: keep a copy in the app's folder
+                    dest = _upload_dir(assay) / f.name
+                    dest.write_bytes(f.getvalue())
+                    bigwigs[C.sample_from_file(f.name)] = str(dest)
+                cnt = coords = None
+                if counts is not None:
+                    cnt, coords = C.read_count_table(counts.getvalue(), counts.name)
+                names = list(cnt.columns) if cnt is not None else list(pk) or list(bigwigs)
+                samples = C.read_samplesheet(sheet.getvalue(), sheet.name) if sheet is not None else None
+                samples = C._match_sheet(samples, names) if samples is None or not set(names) <= set(
+                    samples.index) else samples.loc[names]
+                cd = C.ChromData(assay=assay, samples=samples, peaks=pk, peak_format=fmt, bigwigs=bigwigs,
+                                 counts=cnt, consensus=coords, source="uploaded files",
+                                 counts_source=counts.name if counts is not None else "")
+                if gtf is not None:
+                    cd.genes = C.read_gtf(gtf.getvalue(), gtf.name)
+                with st.spinner("Building consensus peaks…"):
+                    cd = C.prepare(cd)
+                ws.set_chrom(assay, cd)
+                st.rerun()
+            except (InputError, ValueError, OSError) as e:
+                st.error(f"Could not read the files: {e}")
+
+    # ------------------------------------------------------------------ loaded
+    def _loaded(self, ws: Workspace, cd: C.ChromData) -> None:
+        st.subheader("Loaded")
+        st.caption(cd.source)
+        c = st.columns(5)
+        c[0].metric("Samples", len(cd.samples))
+        c[1].metric("Peak files", len(cd.peaks))
+        c[2].metric("bigWigs", len(cd.bigwigs))
+        c[3].metric("Consensus peaks", f"{len(cd.consensus):,}" if cd.consensus is not None else "none")
+        c[4].metric("Gene models", f"{len(cd.genes.genes):,} genes" if cd.genes is not None else "none")
+        if cd.counts_source:
+            st.caption(f"Counts: {cd.counts_source}")
+        missing = []
+        if cd.genes is None:
+            missing.append("gene models (GTF): needed for annotation, TSS plots, GO and gene names")
+        if not cd.bigwigs:
+            missing.append("bigWigs: needed for profile plots, heatmaps, TSS enrichment and the genome browser")
+        if not cd.genome_fasta:
+            missing.append("a genome FASTA: needed for motif analysis")
+        if cd.counts is None:
+            missing.append("counts: needed for differential peaks (load the consensus count table or bigWigs)")
+        for m in missing:
+            st.caption(f":material/info: Without {m}.")
+        for line in cd.log[-4:]:
+            st.caption(line)
+
+        with st.expander("Add gene models or a genome FASTA", icon=":material/add:",
+                         expanded=cd.genes is None):
+            c = st.columns(2)
+            g = c[0].file_uploader("GTF / GFF", key=f"cimp_addgtf_{cd.assay}", type=["gtf", "gff", "gff3", "gz"])
+            if g is not None and c[0].button("Use these genes", key=f"cimp_addgtf_go_{cd.assay}"):
+                try:
+                    cd.genes = C.read_gtf(g.getvalue(), g.name)
+                    C.prepare(cd)
+                    st.rerun()
+                except InputError as e:
+                    st.error(str(e))
+            fa = c[1].text_input("Path to the genome FASTA (.fa, .fa.gz)", cd.genome_fasta,
+                                 key=f"cimp_addfa_{cd.assay}",
+                                 help="The same genome the reads were aligned to. A large genome takes a while "
+                                      "to read the first time.")
+            if fa != cd.genome_fasta and c[1].button("Use this FASTA", key=f"cimp_addfa_go_{cd.assay}"):
+                if Path(fa.strip().strip('"')).is_file():
+                    cd.genome_fasta = fa.strip().strip('"')
+                    st.rerun()
+                else:
+                    st.error("File not found.")
+
+        st.subheader("Samples and groups")
+        st.caption("Samples with the same **group** are replicates. Add columns for other factors (e.g. batch).")
+        sheet = cd.samples.copy()
+        if "group" not in sheet.columns:
+            sheet.insert(0, "group", "")
+        edited = st.data_editor(sheet, key=f"cimp_sheet_{cd.assay}_{hash(tuple(sheet.columns))}",
+                                width="stretch", num_rows="fixed")
+        c = st.columns([1, 1, 3])
+        if c[0].button("Save groups", type="primary", key=f"cimp_save_{cd.assay}", icon=":material/save:"):
+            cd.samples = edited.astype(str).apply(lambda s: s.str.strip())
+            for k in [k for k in ws.cache if k.startswith(f"chrom_{cd.assay}_")]:
+                del ws.cache[k]
+            st.success("Saved.")
+        groups = cd.groups()
+        st.write("Groups: " + ", ".join(f"**{g}** ({n})" for g, n in groups.value_counts().items()))
+        if groups.nunique() < 2:
+            st.info("Differential peaks need at least two groups. Fill in the *group* column.", icon=":material/info:")
+
+        if cd.peaks:
+            with st.expander("Consensus peaks", icon=":material/join:"):
+                st.caption(CU.HELP["consensus"])
+                c = st.columns([2, 1])
+                n = c[0].number_input("Keep peaks found in at least this many samples", 1, max(1, len(cd.peaks)),
+                                      1, key=f"cimp_minsamp_{cd.assay}",
+                                      help="nf-core keeps every merged peak (1). 2 removes peaks seen in a single "
+                                           "sample only.")
+                if c[1].button("Rebuild from peak files", key=f"cimp_rebuild_{cd.assay}",
+                               icon=":material/refresh:",
+                               help="Replaces the consensus peaks; counts then come from the bigWigs unless the "
+                                    "count table matches."):
+                    C.prepare(cd, min_samples=int(n), rebuild=True)
+                    for k in [k for k in ws.results if k.endswith(f"@{cd.assay}") and not k.startswith("peaksets")]:
+                        del ws.results[k]
+                    st.rerun()
+
+
+MODULE = ChromImport(
+    id="chrom_import",
+    name="Import peaks & signal",
+    category="Data",
+    description="Load nf-core ChIP-seq, CUT&RUN or ATAC-seq results: peaks, bigWigs, consensus counts, GTF.",
+    icon=":material/upload_file:",
+    provides=("chrom",),
+    order=0,
+    assays=CHROM_ASSAYS,
+)

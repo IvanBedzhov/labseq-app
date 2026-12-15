@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- igv.js (MIT, Broad Institute / UC San Diego), bundled so the genome browser works offline -->
+<script src="igv.min.js"></script>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #ffffff; }
+  #igv { padding: 4px 6px 10px 6px; }
+  #msg { color: #a00; font-size: 13px; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<div id="igv"></div>
+<script>
+  // Minimal Streamlit component protocol (no build step needed)
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*");
+  }
+  let browser = null, specKey = null, loaded = null, lastSent = null;
+
+  function setHeight() {
+    send("streamlit:setFrameHeight", {height: document.body.scrollHeight + 10});
+  }
+
+  function onLocus(frames) {
+    // tell Python when the view leaves the loaded window, so it can load data around the new place
+    if (!loaded || !frames || !frames.length) return;
+    const f = frames[0];
+    const chr = f.chr, start = Math.round(f.start), end = Math.round(f.end);
+    const span = loaded.end - loaded.start;
+    const out = chr !== loaded.chr || start < loaded.start + span * 0.05 || end > loaded.end - span * 0.05
+      || (end - start) < (loaded.view_end - loaded.view_start) / 40;
+    const locus = chr + ":" + start + "-" + end;
+    if (out && locus !== lastSent) {
+      lastSent = locus;
+      send("streamlit:setComponentValue", {value: locus, dataType: "json"});
+    }
+  }
+
+  async function render(spec) {
+    const key = JSON.stringify(spec);
+    if (key === specKey) { setHeight(); return; }
+    specKey = key;
+    loaded = spec.loaded;
+    const sizes = spec.chrom_sizes.map(c => c[0] + "\t" + c[1]).join("\n") + "\n";
+    const opts = {
+      reference: {id: spec.genome_id, name: spec.genome_name, format: "chromsizes",
+                  fastaURL: URL.createObjectURL(new Blob([sizes], {type: "text/plain"}))},
+      loadDefaultGenomes: false,
+      locus: spec.locus,
+      showCenterGuide: false,
+      showCursorTrackingGuide: true,
+      showSampleNames: false,
+      tracks: spec.tracks,
+    };
+    try {
+      if (browser) { igv.removeBrowser(browser); browser = null; }
+      document.getElementById("igv").innerHTML = "";
+      browser = await igv.createBrowser(document.getElementById("igv"), opts);
+      browser.on("locuschange", onLocus);
+      document.getElementById("msg").textContent = "";
+    } catch (e) {
+      document.getElementById("msg").textContent = "The genome browser could not start: " + e;
+    }
+    setTimeout(setHeight, 300);
+    setTimeout(setHeight, 1200);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "streamlit:render") {
+      render(event.data.args.spec);
+    }
+  });
+  new ResizeObserver(setHeight).observe(document.body);
+  send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>

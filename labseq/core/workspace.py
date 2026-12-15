@@ -43,6 +43,27 @@ class Workspace:
     style: FigureStyle = field(default_factory=FigureStyle)
     excluded: set[str] = field(default_factory=set)  # samples left out of QC and new analyses
     ui: dict[str, Any] = field(default_factory=dict)  # page state worth keeping (e.g. the open figure)
+    chrom: dict[str, Any] = field(default_factory=dict)  # assay (chip / cutrun / atac) -> ChromData
+    assay: str = "rna"  # the assay the pages show: rna / chip / cutrun / atac
+
+    # ------------------------------------------------------------- chromatin
+    def chrom_data(self, assay: str | None = None):
+        return self.chrom.get(assay or self.assay)
+
+    def chrom_kind(self, kind: str, assay: str | None = None) -> str:
+        """Result-store name for a chromatin result kind of one assay (e.g. ``cde@atac``)."""
+        return f"{kind}@{assay or self.assay}"
+
+    def set_chrom(self, assay: str, data) -> None:
+        """New chromatin data for one assay: its earlier results are dropped, other assays are kept."""
+        self.chrom[assay] = data
+        for k in [k for k in self.results if k.endswith(f"@{assay}")]:
+            del self.results[k]
+        for k in [k for k in self.cache if k.startswith(f"chrom_{assay}_")]:
+            del self.cache[k]
+        for k in [k for k, v in self.report.items() if k.startswith(f"chrom_{assay}")]:
+            del self.report[k]
+        self.note(f"loaded {assay} data: {getattr(data, 'source', '')}")
 
     # ------------------------------------------------------------- data kinds
     def has(self, kind: str) -> bool:
@@ -50,6 +71,17 @@ class Workspace:
             return self.counts is not None
         if kind == "samples":
             return self.samples is not None and self.samples.shape[1] > 0
+        cd = self.chrom.get(self.assay)
+        if kind == "chrom":
+            return cd is not None
+        if kind == "chrom_counts":
+            return cd is not None and cd.counts is not None
+        if kind == "chrom_bigwig":
+            return cd is not None and bool(cd.bigwigs)
+        if kind == "chrom_genes":
+            return cd is not None and cd.genes is not None
+        if kind in ("cde", "peaksets", "motifs", "great"):
+            return bool(self.results.get(self.chrom_kind(kind)))
         return bool(self.results.get(kind))
 
     def store(self, kind: str) -> dict[str, Any]:
@@ -67,12 +99,14 @@ class Workspace:
         self.counts = counts
         self.samples = samples
         self.excluded = set()
-        saved_lists = self.results.get("genelists", {})
+        # chromatin results (kind@assay) and typed / pasted gene lists are still useful with new data
+        keep = {k: v for k, v in self.results.items() if k == "genelists" or "@" in k}
         self.results.clear()
-        if saved_lists:  # typed / pasted gene lists are still useful with new data
-            self.results["genelists"] = saved_lists
-        self.cache.clear()
-        self.report.clear()
+        self.results.update(keep)
+        for k in [k for k in self.cache if not k.startswith("chrom_")]:
+            del self.cache[k]
+        for k in [k for k in self.report if not k.startswith("chrom_")]:
+            del self.report[k]
         if counts is not None:
             self.note(f"loaded counts: {counts.source} ({counts.counts.shape[0]} genes x {counts.counts.shape[1]} samples)")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 from collections.abc import Callable
 from typing import Any
@@ -744,22 +745,39 @@ WORKFLOW = (("import", "Import data", ":material/upload_file:"), ("rnaseq_qc", "
             ("enrich_ora", "Enrichment", ":material/category:"))
 
 
+CHROM_WORKFLOW = (("chrom_import", "Import", ":material/upload_file:"), ("chrom_qc", "QC", ":material/fact_check:"),
+                  ("chrom_diff", "Differential", ":material/compare_arrows:"),
+                  ("chrom_annot", "Annotation", ":material/label:"),
+                  ("chrom_signal", "Signal", ":material/stacked_line_chart:"),
+                  ("chrom_motifs", "Motifs", ":material/pattern:"), ("chrom_rna", "Integration", ":material/merge_type:"))
+
+
 def workflow_done(ws: Workspace) -> dict[str, bool]:
+    if ws.assay != "rna":
+        a = ws.assay
+        return {"chrom_import": ws.chrom_data() is not None,
+                "chrom_qc": bool(ws.ui.get(f"visited_chrom_qc_{a}")),
+                "chrom_diff": bool(ws.results.get(f"cde@{a}")),
+                "chrom_annot": bool(ws.ui.get(f"visited_chrom_annot_{a}")),
+                "chrom_signal": bool(ws.ui.get(f"visited_chrom_signal_{a}")),
+                "chrom_motifs": bool(ws.results.get(f"motifs@{a}")),
+                "chrom_rna": bool(ws.ui.get(f"visited_chrom_rna_{a}"))}
     return {"import": ws.counts is not None, "rnaseq_qc": bool(ws.ui.get("visited_rnaseq_qc")),
             "rnaseq_de": bool(ws.store("de")), "enrich_ora": bool(ws.store("ora") or ws.store("gsea"))}
 
 
 def workflow_bar(ws: Workspace, current: str) -> None:
-    """Import → QC → DE → Enrichment, with what is done ticked; each step opens its page."""
+    """Import → QC → DE → Enrichment (chromatin: Import → QC → Differential → Annotation → Signal → Motifs →
+    Integration), with what is done ticked; each step opens its page."""
     done = workflow_done(ws)
-    cols = st.columns(len(WORKFLOW))
-    for col, (mid, label, icon) in zip(cols, WORKFLOW, strict=True):
-        mark = "✓ " if done[mid] else ""
-        page = PAGES.get(mid)
-        if page is None:
-            continue
-        col.page_link(page, label=f"{mark}{label}", icon=icon, disabled=mid == current,
-                      help="Done" if done[mid] else "Not done yet", width="stretch")
+    steps = [s for s in (WORKFLOW if ws.assay == "rna" else CHROM_WORKFLOW) if s[0] in PAGES]
+    if not steps:
+        return
+    cols = st.columns(len(steps))
+    for col, (mid, label, icon) in zip(cols, steps, strict=True):
+        mark = "✓ " if done.get(mid) else ""
+        col.page_link(PAGES[mid], label=f"{mark}{label}", icon=icon, disabled=mid == current,
+                      help="Done" if done.get(mid) else "Not done yet", width="stretch")
 
 
 # --------------------------------------------------------------------------- gene card / search
@@ -852,3 +870,43 @@ def opt_cols(spec, side: bool) -> list:
         n = spec if isinstance(spec, int) else len(spec)
         return [st.container() for _ in range(n)]
     return st.columns(spec)
+
+
+def explain_error(e: BaseException, where: str = "this page") -> None:
+    """A plain-language note in place of a crash (see :func:`problem`)."""
+    problem(e, what=f"Part of {where} could not be shown with the current data")
+
+
+def safe_render(module, ws) -> None:
+    """Run a page; on an unexpected error show :func:`explain_error` instead of a red traceback."""
+    from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+
+    try:
+        module.render(ws)
+    except ScriptControlException:
+        raise
+    except Exception as e:  # noqa: BLE001 - shown to the user as a note
+        if os.environ.get("LABSEQ_STRICT"):  # tests: keep real errors visible
+            raise
+        explain_error(e, f"the {module.name} page")
+
+
+class guarded:  # noqa: N801 - used like a function: ``with tabs[x], ui.guarded(x):``
+    """Context manager: an error inside one tab or section becomes a plain-language note, the rest of the
+    page keeps working."""
+
+    def __init__(self, where: str):
+        self.where = where
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb) -> bool:
+        if e is None or not isinstance(e, Exception):
+            return False
+        from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+
+        if isinstance(e, ScriptControlException) or os.environ.get("LABSEQ_STRICT"):
+            return False
+        explain_error(e, f'"{self.where}"')
+        return True

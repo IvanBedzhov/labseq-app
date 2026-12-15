@@ -22,6 +22,7 @@ dependencies = [
     "openpyxl>=3.1",
     "requests>=2.31",
     "PyWGCNA>=2.2",
+    "pybigtools>=0.3",
 ]
 
 [project.optional-dependencies]

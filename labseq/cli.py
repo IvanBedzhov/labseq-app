@@ -11,6 +11,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 from labseq import __version__
 from labseq.paths import package_dir
@@ -167,6 +168,25 @@ def check_modules() -> int:
         print("ok   figure export after WGCNA")
     except Exception as e:  # noqa: BLE001
         print(f"FAIL WGCNA (PyWGCNA): {type(e).__name__}: {e}")
+        failed += 1
+    try:
+        from labseq.analysis import motifs as MO
+        from labseq.analysis import signal as SG
+        from labseq.core import chromatin as CH
+
+        cd = CH.prepare(CH.example_chromatin("atac"))
+        print(f"ok   chromatin example: {len(cd.consensus)} consensus peaks, {len(cd.bigwigs)} bigWig(s)")
+        top = cd.consensus.head(20)
+        m = SG.compute_matrix(dict(list(cd.bigwigs.items())[:1]), top, upstream=500, downstream=500)
+        print(f"ok   bigWig read (pybigtools): {next(iter(m.values.values())).shape} matrix")
+        res = MO.motif_enrichment(MO.Sequences(cd.genome_fasta), top, MO.motifs_for("fungi")[:5], n_bg=1)
+        print(f"ok   motif scan (JASPAR): {len(res.table)} motif(s) tested")
+        igv = Path(CH.__file__).parent.parent / "data" / "igv" / "igv.min.js"
+        if not igv.exists():
+            raise FileNotFoundError(igv)
+        print("ok   genome browser (igv.js) files")
+    except Exception as e:  # noqa: BLE001
+        print(f"FAIL chromatin: {type(e).__name__}: {e}")
         failed += 1
     print("All modules load." if not failed else f"{failed} check(s) failed.")
     return 1 if failed else 0

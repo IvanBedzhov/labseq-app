@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 datas, binaries, hiddenimports = [], [], []
 
 for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata",
-            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart"):
+            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart", "pybigtools"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -18,7 +18,7 @@ datas += collect_data_files("labseq", include_py_files=True)
 
 for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "numpy", "scipy",
              "scikit-learn", "matplotlib", "openpyxl", "labseq", "formulaic", "pyarrow", "PyWGCNA", "seaborn",
-             "statsmodels", "reactome2py", "biomart", "rsrc"):
+             "statsmodels", "reactome2py", "biomart", "rsrc", "pybigtools"):
     try:
         datas += copy_metadata(dist)
     except Exception:

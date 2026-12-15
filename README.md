@@ -66,6 +66,25 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
 | **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. |
 
+### ChIP-seq, CUT&RUN and ATAC-seq (bulk)
+
+Switch assay at the top of the app (**RNA-seq · ChIP-seq · CUT&RUN · ATAC-seq**). Each assay keeps its own data and results; gene lists, the Figure studio and the report are shared.
+
+| Step | What you get |
+| --- | --- |
+| **Import peaks & signal** | One wizard for an nf-core/chipseq, cutandrun or atacseq results folder: it finds narrow/broad/SEACR peaks, bigWigs, the consensus featureCounts table, FRiP and fragment-size reports, and the sample sheet. Or upload files. Add the GTF and genome FASTA. *Load example data* per assay (small nf-core test sets: yeast ATAC and ChIP, human chr20 CUT&RUN). |
+| **Quality control** | FRiP, peak numbers and TSS enrichment with green / amber / red badges, fragment sizes (nucleosome ladder), TSS profiles, PCA and correlation on peak counts, peak widths. |
+| **Consensus peaks & overlaps** | Consensus peaks (found in N samples or in a group), UpSet and Venn plots, peak sets that work like gene lists (save, combine, upload BED, download). |
+| **Differential binding / accessibility** | DESeq2 on consensus peak counts: volcano, MA, tables with gained / lost (ATAC: opening / closing) peaks, saved as peak sets; nearest genes saved as gene lists. |
+| **Peak annotation** | Nearest gene, promoter / exon / intron / distal, distance to TSS. |
+| **Signal profiles & heatmaps** | deepTools-style profiles and heatmaps from bigWigs around peaks or TSSs, reference-point or scaled regions, k-means clusters you can save. |
+| **Genome browser** | Built-in offline [igv.js](https://github.com/igvteam/igv.js): bigWig tracks coloured by group on a shared scale (or overlaid), peaks and differential peaks, gene models, RNA log2FC for genes in view; search a gene, click any table row to jump there; tracks figure exported to the Figure studio. |
+| **Motifs & TF activity** | Known-motif enrichment (JASPAR 2026 CORE, bundled) in any peak set against GC-matched background or all peaks; chromVAR-style TF activity per sample and between groups. |
+| **Region GO (GREAT)** | GREAT-style GO / pathway enrichment for peak sets (basal + extension regulatory domains, binomial and hypergeometric tests). |
+| **RNA + chromatin** | Shown when both RNA-seq and chromatin results are loaded: peaks linked to genes, quadrant plots of RNA vs chromatin fold change and the genes that change in both (e.g. up in RNA and gaining accessibility). |
+
+When the data cannot support an analysis (for example one sample per group, no bigWigs, or no FASTA), the page says what is missing instead of failing.
+
 Gene-set libraries (Enrichr), and regulatory networks (CollecTRI from Zenodo, PROGENy from OmniPath, HCOP orthologs from HGNC)
 are downloaded the first time they are used and then kept in `~/.labseq/cache`,
 so later runs work offline. Mouse genes are

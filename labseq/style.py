@@ -111,6 +111,7 @@ PLOT_KINDS: dict[str, str] = {
     "gsea": "GSEA plots",
     "activity": "TF / pathway activity and gene-set scores",
     "modules": "Co-expression modules (WGCNA)",
+    "chromatin": "Peaks & signal (profiles, annotation, motifs, tracks)",
 }
 
 # Fields a plot kind may override; everything else is shared by all plots.
