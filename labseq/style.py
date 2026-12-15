@@ -418,8 +418,21 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
 
 # --------------------------------------------------------------------------- screen theme
 # The app's colour scheme. Exports are always drawn on white for publication.
-THEMES = {"light": "Light", "dark_white_plots": "Dark, plots on white", "dark": "Dark", "navy": "Navy"}
+THEMES = {"light": "Light", "dark": "Dark", "dark_white_plots": "Dark, plots on white", "navy": "Navy",
+          "navy_white_plots": "Navy, plots on white", "warm": "Warm dark", "warm_white_plots": "Warm dark, plots on white"}
+UI_PALETTES = {"light": "Light", "dark": "Dark", "navy": "Navy", "warm": "Warm dark"}
 NAVY_BG = "#0b1220"  # the Navy theme's page colour, also used behind its interactive plots
+WARM_BG = "#1a1510"  # the Warm dark theme's page colour
+_PLOT_BG = {"navy": (NAVY_BG, "rgba(11,18,32,0.6)"), "warm": (WARM_BG, "rgba(26,21,16,0.6)")}
+
+
+def palette(name: str | None = None) -> str:
+    """The theme's colour scheme without its plot option: light, dark, navy or warm."""
+    return (name or _THEME).removesuffix("_white_plots")
+
+
+def white_plots(name: str | None = None) -> bool:
+    return (name or _THEME).endswith("_white_plots")
 _THEME = "light"
 
 
@@ -434,7 +447,7 @@ def theme() -> str:
 
 def dark_plots() -> bool:
     """Interactive plots on a dark background (the full dark theme, or the Dark slides plot preset)."""
-    return _THEME in ("dark", "navy") or _ACTIVE.background == "dark"
+    return (palette() != "light" and not white_plots()) or _ACTIVE.background == "dark"
 
 
 def ink() -> str:
@@ -443,14 +456,14 @@ def ink() -> str:
 
 
 def paper() -> str:
-    if _THEME == "navy":
-        return NAVY_BG
+    if _THEME in _PLOT_BG:
+        return _PLOT_BG[_THEME][0]
     return "#171614" if dark_plots() else "#ffffff"  # Streamlit's dark background
 
 
 def label_bg() -> str:
-    if _THEME == "navy":
-        return "rgba(11,18,32,0.6)"
+    if _THEME in _PLOT_BG:
+        return _PLOT_BG[_THEME][1]
     return "rgba(23,22,20,0.6)" if dark_plots() else "rgba(255,255,255,0.6)"
 
 

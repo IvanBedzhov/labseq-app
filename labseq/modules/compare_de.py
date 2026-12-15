@@ -130,7 +130,7 @@ class CompareDE(Module):
         shr = c[3].toggle("Shrunk fold changes", False, key="cmp_fc_shr",
                           help="Less noisy for low-count genes, if both comparisons have them.")
         lab_key = "cmp_fc_labels"
-        st.text_input("Also label (symbols)", key=lab_key)
+        ui.label_box(lab_key)
         ra, rb = store[a], store[b]
         col = "log2FoldChange_shrunk" if (shr and "log2FoldChange_shrunk" in ra.table
                                           and "log2FoldChange_shrunk" in rb.table) else "log2FoldChange"

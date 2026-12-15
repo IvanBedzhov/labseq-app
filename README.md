@@ -5,8 +5,8 @@ It covers **bulk RNA-seq**: from a count table to quality control, differential 
 GO / pathway enrichment, GSEA, TF and pathway activity, gene-set scores, and
 co-expression modules (WGCNA), publication figures and an HTML report with a methods section.
 Everything runs on your own computer; no data leaves it (except downloads of gene-set libraries and
-regulatory networks, see below, and the optional *Ask Claude* page, which sends a text summary of your results
-to Claude with your own API key).
+regulatory networks, see below, and the optional *Ask AI* page: with Claude or Gemini it sends a text summary of
+your results with your own API key; with Ollama everything stays on your computer).
 
 ## Start the app
 
@@ -61,10 +61,10 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | **Gene-set scores** | GSVA, ssGSEA or mean z-score per sample for any pathway, GO term or your own list, compared between groups. |
 | **Co-expression modules** | WGCNA via [PyWGCNA](https://github.com/mortazavilab/PyWGCNA): soft-threshold picker, gene dendrogram with dynamic tree cut and merged module colours, module sizes, TOM heatmap, module–trait correlation (clusterable), eigengene network, eigengenes by group, module membership vs gene significance, hub gene network and table (kME, kWithin); save any module and test it for GO. |
 | **Figure studio** | Pick any figure and change it right there: colours, sizes, fonts, legend, grid, journal widths (Nature, Cell, Science…), one fixed colour per group across all plots; combine several figures into panels A, B, C… (no letter when there is only one); editable SVG / PDF, or PNG / TIFF. Every plot also has an *Appearance* button for quick changes to that kind of plot. |
-| **Appearance** | Sidebar *Appearance*: light, dark with white plots (what you will publish), or fully dark; your own accent colour; high-contrast and colour-blind-safe modes. Plot presets in the Figure studio: Classic, Minimal, Presentation, Poster, Dark slides. Settings a plot does not use are greyed out, and *Reset to defaults* is everywhere. 30 colour scales (viridis, magma, mako, cividis, red–blue, Spectral…), each reversible. |
+| **Appearance** | Sidebar *Appearance*: Light, Dark, Navy or Warm dark, each dark theme with or without plots on white (what you will publish); your own accent colour; high-contrast and colour-blind-safe modes. Plot presets in the Figure studio: Classic, Minimal, Presentation, Poster, Dark slides. Settings a plot does not use are greyed out, and *Reset to defaults* is everywhere. 30 colour scales (viridis, magma, mako, cividis, red–blue, Spectral…), each reversible. |
 | **Find a gene** | Type a gene in the sidebar from any page: its card shows links, every comparison, its module, the lists it is in and its expression. |
 | **Projects** | Sidebar *Project*: save everything (data, results, gene lists, figures, settings) in one `.iblabseq` file and open it later to continue. |
-| **Ask Claude** | Ask about your results in plain words (what a plot shows, which genes to validate, what the pathways suggest). Uses your own Anthropic API key, entered in the app; only a text summary of the results is sent. |
+| **Ask AI** | Ask about your results in plain words (what a plot shows, which genes to validate, what the pathways suggest). Every plot has an *Ask AI* button. Choose **Ollama** (free, runs on your computer, nothing leaves it: install from ollama.com, then `ollama pull qwen3:8b`), **Claude** (your Anthropic API key) or **Gemini** (your Google API key; on the free tier Google may use prompts for training). *Copy for Claude* gives the same summary as text to paste into claude.ai, no key needed. Only a text summary of the results is sent, never counts; keys are never saved in project or view files. |
 | **References** | The bottom of every page lists the papers behind its tools, with DOI links; the Methods text cites them too. |
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
 | **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. |

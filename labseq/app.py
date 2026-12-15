@@ -66,9 +66,15 @@ HIGH_CONTRAST = {
              "theme.secondaryBackgroundColor": "#1f1f1f", "theme.borderColor": "#ffffff",
              "theme.showWidgetBorder": True, "theme.linkUnderline": True},
 }
-# Navy dark theme, matching the lab inventory site (near-black navy page, navy panels, bright blue accent)
-NAVY = {"theme.backgroundColor": figure_style.NAVY_BG, "theme.secondaryBackgroundColor": "#111c31",
-        "theme.textColor": "#e6ecf5", "theme.borderColor": "#24324d", "theme.showWidgetBorder": True}
+# Navy (matching the lab inventory site: near-black navy page, navy panels, bright blue accent) and Warm dark
+# (dark brown page, yellow-orange accent). Each also comes with plots on white.
+PALETTE_UI = {
+    "navy": {"theme.backgroundColor": figure_style.NAVY_BG, "theme.secondaryBackgroundColor": "#111c31",
+             "theme.textColor": "#e6ecf5", "theme.borderColor": "#24324d", "theme.showWidgetBorder": True},
+    "warm": {"theme.backgroundColor": figure_style.WARM_BG, "theme.secondaryBackgroundColor": "#241d15",
+             "theme.textColor": "#fdf4ec", "theme.borderColor": "#5c4520", "theme.showWidgetBorder": True},
+}
+PALETTE_ACCENT = {"light": PRIMARY, "dark": "#6aa5e6", "navy": "#2e6fdc", "warm": "#eab308"}
 UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.backgroundColor",
            "theme.secondaryBackgroundColor", "theme.borderColor", "theme.showWidgetBorder", "theme.linkUnderline",
            *CB_SAFE)
@@ -76,16 +82,16 @@ UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.ba
 
 def ui_options(name: str, accent: str = "", contrast: bool = False, cb_safe: bool = False) -> dict:
     """Streamlit theme options for the app theme, accent colour and accessibility modes."""
-    base = "light" if name == "light" else "dark"
-    primary = accent or (PRIMARY if base == "light" else "#2e6fdc" if name == "navy" else "#6aa5e6")
+    pal = figure_style.palette(name) if figure_style.palette(name) in PALETTE_ACCENT else "light"
+    base = "light" if pal == "light" else "dark"
+    primary = accent or PALETTE_ACCENT[pal]
     if cb_safe and not accent:
         primary = "#0072B2" if base == "light" else "#56B4E9"
     opts: dict = {k: None for k in UI_KEYS}
     opts["theme.base"] = base
     opts["theme.primaryColor"] = primary
     opts["theme.linkColor"] = primary
-    if name == "navy":
-        opts.update(NAVY)
+    opts.update(PALETTE_UI.get(pal, {}))
     if contrast:
         opts.update(HIGH_CONTRAST[base])
     if cb_safe:
@@ -124,13 +130,24 @@ def _save_prefs() -> None:
 def theme_picker() -> None:
     with st.popover("Appearance", icon=":material/contrast:", width="stretch"):
         p = _prefs()
-        ui._sync("app_theme", figure_style.theme())
-        st.segmented_control("Theme", list(figure_style.THEMES), key="app_theme",
-                             format_func=lambda t: {"light": "Light", "dark_white_plots": "Dark · white plots",
-                                                    "dark": "Dark", "navy": "Navy"}[t],
-                             on_change=_save_prefs,
-                             help="Dark · white plots keeps plots and heatmaps on white, as they will be "
-                                  "published. Navy is a blue-grey dark theme. Exports are always on white.")
+        name = p["name"] if p["name"] in figure_style.THEMES else "light"
+        ui._sync("app_palette", figure_style.palette(name))
+        ui._sync("app_white_plots", figure_style.white_plots(name))
+
+        def _set_theme():
+            # clicking the selected theme again clears the control: keep the theme then
+            pal = st.session_state.get("app_palette") or figure_style.palette(name)
+            white = pal != "light" and st.session_state.get("app_white_plots")
+            st.session_state["app_theme"] = pal + ("_white_plots" if white else "")
+            _save_prefs()
+
+        st.segmented_control("Theme", list(figure_style.UI_PALETTES), key="app_palette",
+                             format_func=figure_style.UI_PALETTES.get, on_change=_set_theme,
+                             help="Navy is a blue dark theme, Warm dark a brown one with a yellow-orange accent.")
+        st.toggle("Plots on white", key="app_white_plots", on_change=_set_theme,
+                  disabled=figure_style.palette(name) == "light",
+                  help="With a dark theme, keep plots and heatmaps on white, as they will be published. "
+                       "Exports are always on white.")
         ui._sync("ui_accent_pick", p["accent"] or PRIMARY)
         c = st.columns([2, 1])
         c[0].color_picker("Accent colour (buttons, links, selected tabs)", key="ui_accent_pick",
@@ -155,10 +172,10 @@ def main() -> None:
         st.rerun()
     from streamlit import config
 
-    dark = p["name"] != "light"
-    ui.tab_css(config.get_option("theme.primaryColor") or PRIMARY,
-               config.get_option("theme.secondaryBackgroundColor") or ("#262730" if dark else "#f0f2f6"),
-               config.get_option("theme.textColor") or "")
+    dark = figure_style.palette(p["name"]) != "light"
+    primary = config.get_option("theme.primaryColor") or PRIMARY
+    ui.tab_css(primary, config.get_option("theme.secondaryBackgroundColor") or ("#262730" if dark else "#f0f2f6"),
+               ui.text_on(primary))
     ws = workspace()
     mods = modules()
     figure_style.use(ws.style)

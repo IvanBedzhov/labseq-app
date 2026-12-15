@@ -62,6 +62,24 @@ def tabs(names: list[str]) -> list:
     return st.tabs([f":material/{TAB_ICONS[n]}: {n}" if n in TAB_ICONS else n for n in names])
 
 
+def text_on(colour: str) -> str:
+    """Black or white, whichever reads better on ``colour`` (a #rrggbb hex)."""
+    try:
+        r, g, b = (int(colour.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except ValueError:
+        return "#ffffff"
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#111111" if lum > 0.5 else "#ffffff"
+
+
+def label_box(key: str, label: str = "Also label (symbols)", target=None) -> None:
+    """A larger, resizable box for gene symbols to label (commas, spaces or one per line)."""
+    (target or st).text_area(label, key=key, height=96, placeholder="e.g. Actb, Gapdh, Sox2",
+                             help="Symbols separated by commas, spaces or new lines. Drag the corner to make the "
+                                  "box bigger. Or pick points in the plot and press 'Label these', or click genes "
+                                  "in the table under the plot.")
+
+
 def tab_css(primary: str, panel: str, text: str) -> None:
     """Make tabs look like large buttons: bigger bold labels, a filled panel, the selected one in the accent."""
     st.html(f"""<style>
@@ -73,8 +91,9 @@ div[data-testid="stTabs"] [data-testid="stTab"] p {{ font-size: 1.08rem; font-we
 div[data-testid="stTabs"] [data-testid="stTab"] p span[role="img"] {{ font-size: 1.25rem; margin-right: .15rem; }}
 div[data-testid="stTabs"] [data-testid="stTab"]:hover {{ border-color: {primary}; }}
 div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ background: {primary}; }}
-div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: #ffffff; }}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: {text}; }}
 div[data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
+div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; }}
 </style>""")
 
 

@@ -146,7 +146,7 @@ def test_visualisation_pages(offline_library):
     # Volcano: extra labels, pasted highlight list, faded others, shrunk/raw switch
     at = page("rnaseq_de").run()
     no_errors(at)
-    at.text_input(key=f"de_volcano_{key}_labels").input(", ".join(top[:2])).run()
+    at.text_area(key=f"de_volcano_{key}_labels").input(", ".join(top[:2])).run()
     at.text_area(key=f"de_volcano_{key}_hl_paste").input("\n".join(top[2:5]) + "\nNotAGene").run()
     at.toggle(key=f"de_volcano_{key}_dim").set_value(True).run()
     no_errors(at)
@@ -441,11 +441,12 @@ def test_theme_switch():
     no_errors(at)
     from labseq import style as ST
 
-    for theme in ("dark_white_plots", "dark", "navy", "light"):
+    for theme in ("dark_white_plots", "dark", "navy", "navy_white_plots", "warm", "warm_white_plots", "light"):
         at.session_state["app_theme"] = theme
         at.run()
         no_errors(at)
         assert ST.theme() == theme
+        assert ST.dark_plots() == (theme != "light" and not theme.endswith("_white_plots"))
         from streamlit import config
 
         assert config.get_option("theme.base") == ("light" if theme == "light" else "dark")

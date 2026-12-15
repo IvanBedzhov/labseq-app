@@ -252,9 +252,7 @@ class RnaseqDE(Module):
             n_lab = c[0].number_input("Label top genes", 0, 200, 10 if kind == "volcano" else 0, key=f"{k}_nlab",
                                       help="The most significant genes (by p-value).")
             lab_key = f"{k}_labels"
-            c[1].text_input("Also label (symbols, comma-separated)", key=lab_key,
-                            help="Or pick points in the plot and press 'Label these', or click genes in the table "
-                                 "under the plot.")
+            ui.label_box(lab_key, "Also label (symbols)", c[1])
             shrunk = "log2FoldChange_shrunk" in res.table
             col = c[2].selectbox("Fold change", ["log2FoldChange", "log2FoldChange_shrunk"] if shrunk
                                  else ["log2FoldChange"], key=f"{k}_col",
