@@ -41,7 +41,7 @@ class RnaseqQC(Module):
         factors = ws.factor_columns()
         columns = list(ws.samples.columns) if ws.samples is not None else []
 
-        tabs = st.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Sex check"])
+        tabs = ui.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Sex check"])
         with tabs[0]:
             self._samples(ws, all_counts, factors)
         with tabs[1]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from labseq import ui
 from labseq.core import io as lio
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
@@ -24,7 +25,7 @@ class DataImport(Module):
                 "and columns such as *condition*, *genotype*, *batch*."
             )
 
-        tab_files, tab_folder, tab_example = st.tabs(["Upload files", "Folder on this computer", "Example data"])
+        tab_files, tab_folder, tab_example = ui.tabs(["Upload files", "Folder on this computer", "Example data"])
         with tab_files:
             ups = st.file_uploader("Count table (or several Salmon quant files)", accept_multiple_files=True,
                                    type=["tsv", "txt", "csv", "xlsx", "xls", "sf", "gz"], key="imp_counts")

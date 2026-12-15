@@ -44,6 +44,40 @@ FIGURE_FORMATS = (("svg", "image/svg+xml"), ("pdf", "application/pdf"), ("png", 
                   ("tiff", "image/tiff"))
 
 
+# Main section tabs as large, button-like tabs with icons (wet-lab users missed the small default tabs)
+TAB_ICONS = {
+    "Trends": "timeline", "Volcano": "scatter_plot", "MA plot": "show_chart", "Heatmap": "grid_on",
+    "Gene table": "table_rows", "Gene plots": "bar_chart", "Diagnostics": "troubleshoot",
+    "Samples & outliers": "person_search", "PCA": "scatter_plot", "Correlation": "grid_on",
+    "Counts & variance": "stacked_bar_chart", "Sex check": "wc", "Overlaps (UpSet / Venn)": "join",
+    "Fold change vs fold change": "compare_arrows", "Across comparisons": "view_column",
+    "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
+    "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
+    "Folder on this computer": "folder_open", "Example data": "science",
+}
+
+
+def tabs(names: list[str]) -> list:
+    """``st.tabs`` with an icon in front of each known section name (styled large by :func:`tab_css`)."""
+    return st.tabs([f":material/{TAB_ICONS[n]}: {n}" if n in TAB_ICONS else n for n in names])
+
+
+def tab_css(primary: str, panel: str, text: str) -> None:
+    """Make tabs look like large buttons: bigger bold labels, a filled panel, the selected one in the accent."""
+    st.html(f"""<style>
+div[data-testid="stTabs"] [role="tablist"] {{ gap: .45rem; flex-wrap: wrap; padding-bottom: .4rem; }}
+div[data-testid="stTabs"] [data-testid="stTab"] {{
+  background: {panel}; border-radius: .6rem; padding: .55rem 1.1rem; height: auto;
+  border: 1px solid transparent; transition: border-color .15s; }}
+div[data-testid="stTabs"] [data-testid="stTab"] p {{ font-size: 1.08rem; font-weight: 600; }}
+div[data-testid="stTabs"] [data-testid="stTab"] p span[role="img"] {{ font-size: 1.25rem; margin-right: .15rem; }}
+div[data-testid="stTabs"] [data-testid="stTab"]:hover {{ border-color: {primary}; }}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ background: {primary}; }}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: #ffffff; }}
+div[data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
+</style>""")
+
+
 def figure_kind(fig: Any) -> str | None:
     """The plot kind a figure was drawn as (set by :func:`labseq.style.styled`)."""
     try:
@@ -73,7 +107,7 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 1, 2, 2])
+    cols = st.columns([1, 1, 1, 1, 2, 2, 2])
     if static is not None:
         from labseq.static_plots import to_bytes
 
@@ -92,7 +126,20 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     if kind:
         with cols[5].popover("Appearance", icon=":material/tune:", width="stretch"):
             appearance_controls(ws, kind, f"ap_{key}")
+    if "ask_ai" in PAGES and cols[6].button("Ask AI", key=f"ai_{key}", icon=":material/forum:", width="stretch",
+                                            help="Ask an AI assistant about this plot, or copy it for Claude"):
+        ask_ai_about(ws, title or key, caption, fig, static)
     return event
+
+
+def ask_ai_about(ws: Workspace, title: str, caption: str = "", fig: Any = None,
+                 static: Callable[[], Any] | None = None) -> None:
+    """Open Ask AI focused on one plot (its title, caption and a text description of what it shows)."""
+    from labseq import assistant as AI
+
+    st.session_state["ai_focus"] = {"title": title, "caption": caption, "page": ws.ui.get("last_page", ""),
+                                    "summary": AI.figure_summary(fig) if fig is not None else "", "static": static}
+    st.switch_page(PAGES["ask_ai"])
 
 
 # --------------------------------------------------------------------------- appearance
@@ -527,7 +574,7 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
 # --------------------------------------------------------------------------- widget memory
 
 # Selection state of plots and tables is read-only in Streamlit: never remember or restore it.
-_READ_ONLY = re.compile(r"^plot_|_df\d+$|^claude_|^gene_search$|^gene_card_")
+_READ_ONLY = re.compile(r"^plot_|_df\d+$|^claude_|^ai_|^gemini_|^ollama_|^gene_search$|^gene_card_")
 _KEEP_TYPES = {"bool_value", "string_value", "double_value", "int_value", "string_array_value",
                "double_array_value", "int_array_value"}
 

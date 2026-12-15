@@ -62,6 +62,12 @@ jobs:
           elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
           else BIN=dist/IBlabSeq/IBlabSeq; fi
           "$BIN" --check-export export-check
+      - name: Module check (every page and its libraries load in the built app, tiny WGCNA run)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
+          "$BIN" --check-modules
       - name: Mac checks (signature, start through Finder's launcher)
         if: runner.os == 'macOS'
         run: |

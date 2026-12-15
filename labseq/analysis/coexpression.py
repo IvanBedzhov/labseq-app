@@ -109,6 +109,14 @@ def _pywgcna():
             import rsrc  # noqa: F401
         except ImportError:
             sys.modules["resource"] = types.ModuleType("resource")
+    try:
+        import IPython.display  # noqa: F401
+    except ImportError:  # pyvis imports IFrame for notebooks only; the app bundle leaves IPython out
+        ip, disp = types.ModuleType("IPython"), types.ModuleType("IPython.display")
+        disp.IFrame = type("IFrame", (), {"__init__": lambda self, *a, **k: None})
+        ip.display = disp
+        sys.modules.setdefault("IPython", ip)
+        sys.modules.setdefault("IPython.display", disp)
     with _quiet():
         import PyWGCNA.wgcna as WM
         from scipy.stats import rankdata

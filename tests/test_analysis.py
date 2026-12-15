@@ -282,3 +282,63 @@ def test_ask_claude_context_and_streaming(simulated):
     assert ctx in sent["system"][1]["text"]
     with pytest.raises(AI.AskError):
         AI.ask("", [{"role": "user", "content": "hi"}], ctx)
+
+
+def test_ask_ai_ollama_gemini_and_plot_summary():
+    """Ollama and Gemini requests (fake HTTP), the plot description, and the Copy for Claude text."""
+    import json
+
+    import plotly.graph_objects as go
+
+    from labseq import assistant as AI
+
+    sent = {}
+
+    class Resp:
+        def __init__(self, lines, status=200):
+            self.lines, self.status_code = lines, status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self, decode_unicode=False):
+            return iter(self.lines)
+
+    class Session:
+        def __init__(self, lines):
+            self.lines = lines
+
+        def post(self, url, json=None, headers=None, **kw):
+            sent.update(url=url, body=json, headers=headers or {})
+            return Resp(self.lines)
+
+    ollama = [json.dumps({"message": {"content": "Hel"}}), json.dumps({"message": {"content": "lo"}}),
+              json.dumps({"done": True})]
+    seen = []
+    out = AI.ask_ollama("qwen3:8b", [{"role": "user", "content": "hi"}], "CTX", seen.append,
+                        session=Session(ollama))
+    assert out == "Hello" and seen[-1] == "Hello"
+    assert sent["url"].endswith("/api/chat") and sent["body"]["model"] == "qwen3:8b"
+    assert sent["body"]["messages"][0]["role"] == "system" and "CTX" in sent["body"]["messages"][0]["content"]
+
+    gem = ["data: " + json.dumps({"candidates": [{"content": {"parts": [{"text": "Hi"}]}}]}),
+           "data: " + json.dumps({"candidates": [{"content": {"parts": [{"text": " there"}]}}]})]
+    out = AI.ask_gemini("KEY", "", [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+                                    {"role": "user", "content": "c"}], "CTX", session=Session(gem))
+    assert out == "Hi there" and sent["headers"]["x-goog-api-key"] == "KEY" and "KEY" not in sent["url"]
+    assert AI.GEMINI_MODEL in sent["url"] and [c["role"] for c in sent["body"]["contents"]] == ["user", "model", "user"]
+    with pytest.raises(AI.AskError):
+        AI.ask_gemini("", "", [{"role": "user", "content": "a"}], "CTX")
+
+    fig = go.Figure(go.Scatter(x=[1, 2, 3], y=[4, 5, 6], name="genes", mode="markers+text", text=["A", "", "C"]))
+    fig.update_layout(title="Volcano", xaxis_title="log2 fold change", yaxis_title="-log10 padj")
+    summ = AI.figure_summary(fig)
+    assert "Volcano" in summ and "log2 fold change" in summ and "genes" in summ
+    text = AI.copy_text("CTX", "Why?")
+    assert "CTX" in text and "My question: Why?" in text

@@ -222,7 +222,7 @@ class RnaseqDE(Module):
         names = ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene plots", "Diagnostics"]
         if s.test == "lrt":
             names.insert(0, "Trends")
-        tabs = dict(zip(names, st.tabs(names), strict=True))
+        tabs = dict(zip(names, ui.tabs(names), strict=True))
         if "Trends" in tabs:
             with tabs["Trends"]:
                 self._trends(ws, res, key)

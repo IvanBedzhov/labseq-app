@@ -19,7 +19,7 @@ from labseq.core.workspace import Workspace
 from labseq.style import FigureStyle
 
 # Widget keys that are buttons or transient: never saved or restored (Streamlit forbids setting buttons).
-_SKIP = re.compile(r"^(rep|dl|csv|xlsx|plot|FormSubmitter|studio_dl|app_theme|claude|gene_search|gene_card|ui_)[_:]?|_(run|load|save|clsave|selsave|"
+_SKIP = re.compile(r"^(rep|dl|csv|xlsx|plot|FormSubmitter|studio_dl|app_theme|claude|ai|gemini|ollama|gene_search|gene_card|ui_)[_:]?|_(run|load|save|clsave|selsave|"
                    r"sellab|paste_save|savelists|saveshown|rm|upload|apply|delete|combine|build|go|clear|reset|"
                    r"rerun_all|run_pairs|del|csv|dl|download)(_|$)|^rep_rm_|^view_|^de_del_|_df\d+$|_tbl$")
 

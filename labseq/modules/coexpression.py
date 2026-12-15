@@ -74,7 +74,7 @@ class Coexpression(Module):
         me = res.eigengenes.copy()
         me.index = [res.label(m) for m in me.index]
         sizes = {res.label(m): int(s) for m, s in res.sizes.items()}
-        t_net, t_trait, t_mod = st.tabs(["Network", "Modules and traits", "Module explorer"])
+        t_net, t_trait, t_mod = ui.tabs(["Network", "Modules and traits", "Module explorer"])
 
         with t_net:
             ui.figure(ws, "cx_power", P.soft_threshold(res.fit, res.power),

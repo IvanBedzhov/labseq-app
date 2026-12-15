@@ -418,7 +418,8 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
 
 # --------------------------------------------------------------------------- screen theme
 # The app's colour scheme. Exports are always drawn on white for publication.
-THEMES = {"light": "Light", "dark_white_plots": "Dark, plots on white", "dark": "Dark"}
+THEMES = {"light": "Light", "dark_white_plots": "Dark, plots on white", "dark": "Dark", "navy": "Navy"}
+NAVY_BG = "#0b1220"  # the Navy theme's page colour, also used behind its interactive plots
 _THEME = "light"
 
 
@@ -433,7 +434,7 @@ def theme() -> str:
 
 def dark_plots() -> bool:
     """Interactive plots on a dark background (the full dark theme, or the Dark slides plot preset)."""
-    return _THEME == "dark" or _ACTIVE.background == "dark"
+    return _THEME in ("dark", "navy") or _ACTIVE.background == "dark"
 
 
 def ink() -> str:
@@ -442,10 +443,14 @@ def ink() -> str:
 
 
 def paper() -> str:
+    if _THEME == "navy":
+        return NAVY_BG
     return "#171614" if dark_plots() else "#ffffff"  # Streamlit's dark background
 
 
 def label_bg() -> str:
+    if _THEME == "navy":
+        return "rgba(11,18,32,0.6)"
     return "rgba(23,22,20,0.6)" if dark_plots() else "rgba(255,255,255,0.6)"
 
 

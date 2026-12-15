@@ -441,7 +441,7 @@ def test_theme_switch():
     no_errors(at)
     from labseq import style as ST
 
-    for theme in ("dark_white_plots", "dark", "light"):
+    for theme in ("dark_white_plots", "dark", "navy", "light"):
         at.session_state["app_theme"] = theme
         at.run()
         no_errors(at)
@@ -452,7 +452,7 @@ def test_theme_switch():
 
 
 def test_home_assistant_and_interface(offline_library, monkeypatch):
-    """Overview dashboard, Ask Claude (fake client), glossary/gene search/project in the full app, UI themes."""
+    """Overview dashboard, Ask AI (fake providers), glossary/gene search/project in the full app, UI themes."""
     from labseq import assistant as AI
     from labseq.app import workspace
 
@@ -463,17 +463,30 @@ def test_home_assistant_and_interface(offline_library, monkeypatch):
     no_errors(at)
     assert any(m.label == "Samples" for m in at.metric)
 
-    # Ask Claude without a key: the page explains what is needed; with a key it streams an answer
+    # Ask AI: Ollama not running explains how to set it up; Claude with a key and Ollama with a model answer
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    at = page("ask_claude").run()
+    monkeypatch.setattr(AI, "ollama_models", lambda url=AI.OLLAMA_URL: None)
+    monkeypatch.setattr(AI, "ask_any", lambda prov, cfg, hist, ctx, on_text=None: f"{prov}: {hist[-1]['content']}")
+    at = page("ask_ai").run()
     no_errors(at)
-    assert any("API key" in c.value for c in at.caption)
-    monkeypatch.setattr(AI, "ask", lambda key, hist, ctx, on_text=None, client=None: f"echo: {hist[-1]['content']}")
+    assert any("Set up the assistant" in c.value for c in at.caption)
+    assert any("ollama pull" in m.value for m in at.markdown)
+    assert any("My question" in c.value for c in at.code)  # Copy for Claude
+    at.session_state["ai_provider"] = "claude"
     at.session_state["_claude_key_value"] = "sk-ant-test"
     at.run()
-    at.chat_input(key="claude_input").set_value("What stands out?").run()
+    at.chat_input(key="ai_input").set_value("What stands out?").run()
     no_errors(at)
-    assert at.session_state["claude_chat"][-1]["content"] == "echo: What stands out?"
+    assert at.session_state["ai_chat"][-1]["content"] == "claude: What stands out?"
+    monkeypatch.setattr(AI, "ollama_models", lambda url=AI.OLLAMA_URL: ["llama3.1:8b", "qwen3:8b"])
+    at.session_state["ai_provider"] = "ollama"
+    at.session_state["ai_focus"] = {"title": "Volcano plot", "summary": "x axis: log2 fold change"}
+    at.run()
+    no_errors(at)
+    assert at.selectbox(key="ollama_model").value == "qwen3:8b"
+    assert any("Volcano plot" in c.value for c in at.code)
+    at.chat_input(key="ai_input").set_value("And now?").run()
+    assert at.session_state["ai_chat"][-1]["content"] == "ollama: And now?"
 
     # The full app: Overview with the workflow bar, gene search, project and references at the bottom
     from streamlit.testing.v1 import AppTest

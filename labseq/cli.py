@@ -125,6 +125,49 @@ def check_export(folder: str) -> int:
     return 1 if failed else 0
 
 
+def check_modules() -> int:
+    """Import every page and analysis module, plus the libraries they load lazily, and run a tiny WGCNA.
+
+    Returns 0 when everything loads. Used by CI on the portable builds, where a library left out of the
+    bundle would otherwise only fail when someone opens that page.
+    """
+    import importlib
+    import pkgutil
+
+    import numpy as np
+    import pandas as pd
+
+    import labseq.analysis
+    import labseq.modules
+
+    failed = 0
+    names = [f"labseq.modules.{m.name}" for m in pkgutil.iter_modules(labseq.modules.__path__)]
+    names += [f"labseq.analysis.{m.name}" for m in pkgutil.iter_modules(labseq.analysis.__path__)]
+    names += ["labseq.assistant", "labseq.project", "labseq.report", "gseapy", "anthropic", "cloudpickle"]
+    for name in names:
+        try:
+            importlib.import_module(name)
+            print(f"ok   import {name}")
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL import {name}: {type(e).__name__}: {e}")
+            failed += 1
+    try:
+        from labseq.analysis import coexpression as CX
+
+        rng = np.random.default_rng(0)
+        base = rng.normal(0, 1, (12, 4))
+        genes = [f"g{i}" for i in range(80)]
+        values = pd.DataFrame(np.hstack([base[:, [i % 4]] + rng.normal(0, 0.3, (12, 1)) for i in range(80)]).T,
+                              index=genes, columns=[f"s{j}" for j in range(12)])
+        res = CX.find_modules(values, pd.Series(genes, index=genes), n_genes=80, power=6, min_size=5)
+        print(f"ok   WGCNA (PyWGCNA): {len(res.sizes)} module(s)")
+    except Exception as e:  # noqa: BLE001
+        print(f"FAIL WGCNA (PyWGCNA): {type(e).__name__}: {e}")
+        failed += 1
+    print("All modules load." if not failed else f"{failed} check(s) failed.")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> None:
     frozen = getattr(sys, "frozen", False)
     log_path = None
@@ -156,10 +199,14 @@ def _main(argv: list[str] | None = None) -> None:
     p.add_argument("--version", action="version", version=f"IBlabSeq {__version__}")
     p.add_argument("--check-export", metavar="FOLDER",
                    help="write test figures in every export format to FOLDER and exit (checks an installation)")
+    p.add_argument("--check-modules", action="store_true",
+                   help="load every analysis page and its libraries, then exit (checks an installation)")
     # parse_known_args: macOS can pass extra arguments (e.g. -psn_0_12345) to apps opened from Finder.
     args, _unknown = p.parse_known_args(argv)
     if args.check_export:
         sys.exit(check_export(args.check_export))
+    if args.check_modules:
+        sys.exit(check_modules())
 
     port = _free_port(args.port)
     url = f"http://localhost:{port}"

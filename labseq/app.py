@@ -52,8 +52,8 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
             "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
             "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
-            "report": "Figures & report", "ask_claude": "Figures & report"}
-NO_WORKFLOW = {"ask_claude", "modules"}
+            "report": "Figures & report", "ask_ai": "Figures & report"}
+NO_WORKFLOW = {"ask_ai", "modules"}
 
 # Colour-blind-safe status colours (Okabe & Ito) for the interface
 CB_SAFE = {"theme.redColor": "#D55E00", "theme.greenColor": "#009E73", "theme.blueColor": "#0072B2",
@@ -66,6 +66,9 @@ HIGH_CONTRAST = {
              "theme.secondaryBackgroundColor": "#1f1f1f", "theme.borderColor": "#ffffff",
              "theme.showWidgetBorder": True, "theme.linkUnderline": True},
 }
+# Navy dark theme, matching the lab inventory site (near-black navy page, navy panels, bright blue accent)
+NAVY = {"theme.backgroundColor": figure_style.NAVY_BG, "theme.secondaryBackgroundColor": "#111c31",
+        "theme.textColor": "#e6ecf5", "theme.borderColor": "#24324d", "theme.showWidgetBorder": True}
 UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.backgroundColor",
            "theme.secondaryBackgroundColor", "theme.borderColor", "theme.showWidgetBorder", "theme.linkUnderline",
            *CB_SAFE)
@@ -74,13 +77,15 @@ UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.ba
 def ui_options(name: str, accent: str = "", contrast: bool = False, cb_safe: bool = False) -> dict:
     """Streamlit theme options for the app theme, accent colour and accessibility modes."""
     base = "light" if name == "light" else "dark"
-    primary = accent or (PRIMARY if base == "light" else "#6aa5e6")
+    primary = accent or (PRIMARY if base == "light" else "#2e6fdc" if name == "navy" else "#6aa5e6")
     if cb_safe and not accent:
         primary = "#0072B2" if base == "light" else "#56B4E9"
     opts: dict = {k: None for k in UI_KEYS}
     opts["theme.base"] = base
     opts["theme.primaryColor"] = primary
     opts["theme.linkColor"] = primary
+    if name == "navy":
+        opts.update(NAVY)
     if contrast:
         opts.update(HIGH_CONTRAST[base])
     if cb_safe:
@@ -122,10 +127,10 @@ def theme_picker() -> None:
         ui._sync("app_theme", figure_style.theme())
         st.segmented_control("Theme", list(figure_style.THEMES), key="app_theme",
                              format_func=lambda t: {"light": "Light", "dark_white_plots": "Dark · white plots",
-                                                    "dark": "Dark"}[t],
+                                                    "dark": "Dark", "navy": "Navy"}[t],
                              on_change=_save_prefs,
                              help="Dark · white plots keeps plots and heatmaps on white, as they will be "
-                                  "published. Exports are always on white.")
+                                  "published. Navy is a blue-grey dark theme. Exports are always on white.")
         ui._sync("ui_accent_pick", p["accent"] or PRIMARY)
         c = st.columns([2, 1])
         c[0].color_picker("Accent colour (buttons, links, selected tabs)", key="ui_accent_pick",
@@ -148,6 +153,12 @@ def main() -> None:
     p = _prefs()
     if apply_theme(p["name"], p["accent"], p["contrast"], p["cb_safe"]):
         st.rerun()
+    from streamlit import config
+
+    dark = p["name"] != "light"
+    ui.tab_css(config.get_option("theme.primaryColor") or PRIMARY,
+               config.get_option("theme.secondaryBackgroundColor") or ("#262730" if dark else "#f0f2f6"),
+               config.get_option("theme.textColor") or "")
     ws = workspace()
     mods = modules()
     figure_style.use(ws.style)
@@ -186,7 +197,7 @@ def main() -> None:
             ui.glossary()
         st.caption(f"{APP_NAME} {__version__}")
     page_id = nav.url_path or "overview"
-    if page_id not in ("ask_claude",):
+    if page_id not in ("ask_ai",):
         ws.ui["last_page"] = nav.title
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True

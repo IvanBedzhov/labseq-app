@@ -63,7 +63,7 @@ class CompareDE(Module):
             return
         names_all = pd.concat([r.table["gene_name"] for r in store.values()])
         names_all = names_all[~names_all.index.duplicated()]
-        tabs = st.tabs(["Overlaps (UpSet / Venn)", "Fold change vs fold change", "Across comparisons",
+        tabs = ui.tabs(["Overlaps (UpSet / Venn)", "Fold change vs fold change", "Across comparisons",
                         "Enrichment across comparisons", "Interaction test"])
         with tabs[0]:
             self._overlaps(ws, store, names_all)
