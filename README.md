@@ -2,10 +2,11 @@
 
 Point-and-click analysis of **processed** sequencing data for wet-lab scientists.
 It covers **bulk RNA-seq**: from a count table to quality control, differential expression,
-GO / pathway enrichment, GSEA, TF and pathway activity, gene-set scores, cell-type composition,
-co-expression modules, protein interaction networks, publication figures and an HTML report with a methods section.
-Everything runs on your own computer; no data leaves it (except downloads of gene-set libraries,
-regulatory networks and STRING interactions, see below).
+GO / pathway enrichment, GSEA, TF and pathway activity, gene-set scores, and
+co-expression modules (WGCNA), publication figures and an HTML report with a methods section.
+Everything runs on your own computer; no data leaves it (except downloads of gene-set libraries and
+regulatory networks, see below, and the optional *Ask Claude* page, which sends a text summary of your results
+to Claude with your own API key).
 
 ## Start the app
 
@@ -47,6 +48,7 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 
 | Step | What you get |
 | --- | --- |
+| **Overview** | Home page: samples and groups, every comparison with its up / down counts, other results, recent figures and the next step to take. A tracker bar on every page shows Import → QC → DE → Enrichment. |
 | **Import data** | nf-core/rnaseq results folder, featureCounts, Salmon (`quant.sf`), or any CSV/TSV/Excel count table. Sample sheet from a file or typed into the app. Gene symbols added from a GTF if the table only has IDs. A bundled public example (mouse, 24 samples) to try everything. |
 | **Quality control** | Library size, detected genes, % mitochondrial and rRNA reads; outlier flags (PCA distance, Cook's distances) and a one-click *exclude samples and re-run*; PCA on PC1–PC10 with scree plot, top loadings, colour/shape by any column and batch removal for display; correlation heatmap with clustering; count distributions before/after normalisation and mean–SD plot; sex check (XIST vs Y genes). |
 | **Differential expression** | DESeq2 via [PyDESeq2](https://github.com/owkin/PyDESeq2) or limma-voom. Design builder (covariates such as batch, interaction of two factors, likelihood ratio test for any change across 3+ groups), all pairwise comparisons in one click, apeGLM or normal shrinkage, lfcThreshold test, independent filtering. A progress bar for long runs. Summary bar chart, p-value histogram, dispersion plot and Cook's distances. |
@@ -57,16 +59,18 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | **GSEA** | Preranked GSEA ([gseapy](https://github.com/zqfang/GSEApy)): NES bar and dot plots, enrichment plots (several gene sets overlaid, with the ranked metric), ridge plots, enrichment map, leading-edge heatmap. |
 | **TF & pathway activity** | Transcription factor activity (CollecTRI) and 14 signalling pathways (PROGENy) per comparison and per sample, decoupler-style; mouse and rat through human orthologs. Target genes behind each score. |
 | **Gene-set scores** | GSVA, ssGSEA or mean z-score per sample for any pathway, GO term or your own list, compared between groups. |
-| **Cell-type composition** | Immune and stromal marker scores, or proportions from your own signature matrix (NNLS). |
-| **Co-expression modules** | WGCNA-style modules, module–trait correlation, hub genes; save any module and test it for GO. |
-| **Protein interactions** | STRING network of DE genes or a saved list, with hub genes. |
+| **Co-expression modules** | WGCNA via [PyWGCNA](https://github.com/mortazavilab/PyWGCNA): soft-threshold picker, gene dendrogram with dynamic tree cut and merged module colours, module sizes, TOM heatmap, module–trait correlation (clusterable), eigengene network, eigengenes by group, module membership vs gene significance, hub gene network and table (kME, kWithin); save any module and test it for GO. |
 | **Figure studio** | Pick any figure and change it right there: colours, sizes, fonts, legend, grid, journal widths (Nature, Cell, Science…), one fixed colour per group across all plots; combine several figures into panels A, B, C… (no letter when there is only one); editable SVG / PDF, or PNG / TIFF. Every plot also has an *Appearance* button for quick changes to that kind of plot. |
-| **Light and dark modes** | Sidebar switch: light, dark with white plots (what you will publish), or fully dark. |
+| **Appearance** | Sidebar *Appearance*: light, dark with white plots (what you will publish), or fully dark; your own accent colour; high-contrast and colour-blind-safe modes. Plot presets in the Figure studio: Classic, Minimal, Presentation, Poster, Dark slides. Settings a plot does not use are greyed out, and *Reset to defaults* is everywhere. 30 colour scales (viridis, magma, mako, cividis, red–blue, Spectral…), each reversible. |
+| **Find a gene** | Type a gene in the sidebar from any page: its card shows links, every comparison, its module, the lists it is in and its expression. |
+| **Projects** | Sidebar *Project*: save everything (data, results, gene lists, figures, settings) in one `.iblabseq` file and open it later to continue. |
+| **Ask Claude** | Ask about your results in plain words (what a plot shows, which genes to validate, what the pathways suggest). Uses your own Anthropic API key, entered in the app; only a text summary of the results is sent. |
+| **References** | The bottom of every page lists the papers behind its tools, with DOI links; the Methods text cites them too. |
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
 | **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. |
 
-Gene-set libraries (Enrichr), regulatory networks (CollecTRI from Zenodo, PROGENy from OmniPath, HCOP orthologs from HGNC)
-and STRING interactions are downloaded the first time they are used and then kept in `~/.labseq/cache`,
+Gene-set libraries (Enrichr), and regulatory networks (CollecTRI from Zenodo, PROGENy from OmniPath, HCOP orthologs from HGNC)
+are downloaded the first time they are used and then kept in `~/.labseq/cache`,
 so later runs work offline. Mouse genes are
 matched to the upper-case symbols most libraries use.
 
@@ -90,7 +94,7 @@ Layout:
 ```
 labseq/
   core/       io (readers), workspace (session state), registry (module discovery)
-  analysis/   qc, deseq, limma, enrichment, activity, scoring, coexpression, ppi: plain functions, no UI, fully tested
+  analysis/   qc, deseq, limma, enrichment, activity, scoring, coexpression: plain functions, no UI, fully tested
   modules/    one file per page (Streamlit)
   plots.py / static_plots.py   interactive (Plotly) and export (matplotlib) figures
   report.py   HTML report and zip export

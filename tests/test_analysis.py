@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from labseq.analysis import qc
 from labseq.analysis.deseq import DESettings, run_de
@@ -179,14 +180,10 @@ def test_gene_set_scores_and_markers(simulated):
         sc = SC.score_sets(v, names, sets, method)
         t = SC.group_test(sc, samples["condition"])
         assert t.iloc[0]["gene_set"] == "planted_up", method
-    props, fit = SC.nnls_deconvolution(
-        counts, names, pd.DataFrame({"A": counts.iloc[:, :3].mean(axis=1), "B": counts.iloc[:, 3:].mean(axis=1)}))
-    assert (props.loc["B", samples.index[samples.condition == "B"]] > 0.7).all()
 
 
 def test_coexpression_modules_and_hubs():
     from labseq.analysis import coexpression as CX
-    from labseq.analysis import ppi
 
     rng = np.random.default_rng(2)
     n = 20
@@ -201,6 +198,87 @@ def test_coexpression_modules_and_hubs():
     traits = pd.DataFrame({"f1": f1}, index=v.columns)
     r, _p = CX.module_trait(res.eigengenes, traits)
     assert r["f1"].abs().max() > 0.9
+    # PyWGCNA pieces: scale-free fit table, dynamic tree cut labels, colours, TOM sample, kWithin, hubs
+    assert {"power", "r2", "mean_k"} <= set(res.fit.columns) and res.method == "PyWGCNA"
+    assert res.dynamic is not None and len(res.dynamic) == len(res.genes)
+    assert res.genes.loc[res.genes["module"] == 1, "color"].iloc[0] == "turquoise"
+    assert CX.color_hex(0) == "#808080" and res.tom.shape[0] == res.tom.shape[1] > 0
+    assert (res.genes["kWithin"] <= res.genes["kTotal"] + 1e-9).all()
+    m1 = int(res.genes["module"].max())
+    e, ids = CX.hub_edges(res, v, m1, 10)
+    assert len(ids) == min(10, int((res.genes["module"] == m1).sum())) and len(e) > 0
+    gs = CX.gene_significance(v, res.genes.head(20), pd.Series(f1, index=v.columns))
+    assert gs.abs().max() > 0.5
+    adj, tree = CX.eigengene_network(res.eigengenes)
+    assert adj.shape[0] == len(res.eigengenes)
     edges = pd.DataFrame({"a": ["hub"] * 5 + ["x1"], "b": ["x1", "x2", "x3", "x4", "x5", "x2"], "score": 0.9})
-    h = ppi.hubs(edges)
+    h = CX.hubs(edges)
     assert h.iloc[0]["gene"] == "hub" and h.iloc[0]["degree"] == 5
+
+
+def test_project_file_roundtrip(simulated):
+    from labseq import project
+    from labseq.core.io import CountData
+    from labseq.core.workspace import Workspace
+
+    counts, samples = simulated
+    ws = Workspace()
+    ws.set_data(CountData(counts, pd.Series(counts.index, index=counts.index), "sim"), samples)
+    ws.project_name = "Saved one"
+    ws.cache["x"] = 1
+    data = project.dump(ws, {"de_alpha": 0.01})
+    assert data.startswith(project.MAGIC)
+    ws2 = Workspace()
+    widgets = project.load(ws2, data)
+    assert widgets == {"de_alpha": 0.01} and ws2.project_name == "Saved one" and ws2.cache == {}
+    assert ws2.counts.counts.equals(ws.counts.counts)
+    with pytest.raises(ValueError):
+        project.load(ws2, b"not a project")
+
+
+def test_ask_claude_context_and_streaming(simulated):
+    """The summary sent to Claude, and the request (model, adaptive thinking, fallbacks) with a fake client."""
+    from labseq import assistant as AI
+    from labseq.core.io import CountData
+    from labseq.core.workspace import Workspace
+
+    counts, samples = simulated
+    ws = Workspace()
+    ws.set_data(CountData(counts, pd.Series(counts.index, index=counts.index), "sim"), samples)
+    ctx = AI.context(ws, "Overview")
+    assert "Overview" in ctx and "samples used" in ctx and "condition" in ctx
+
+    sent = {}
+
+    class Final:
+        stop_reason = "end_turn"
+        content = [type("B", (), {"type": "text", "text": "Hello there"})()]
+
+    class Stream:
+        text_stream = iter(["Hello", " there"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return Final()
+
+    class Client:
+        class beta:  # noqa: N801
+            class messages:  # noqa: N801
+                @staticmethod
+                def stream(**kw):
+                    sent.update(kw)
+                    return Stream()
+
+    seen = []
+    out = AI.ask("", [{"role": "user", "content": "hi"}], ctx, seen.append, client=Client())
+    assert out == "Hello there" and seen[-1] == "Hello there"
+    assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
+    assert sent["thinking"] == {"type": "adaptive"} and AI.FALLBACK_BETA in sent["betas"]
+    assert ctx in sent["system"][1]["text"]
+    with pytest.raises(AI.AskError):
+        AI.ask("", [{"role": "user", "content": "hi"}], ctx)

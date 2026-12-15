@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from labseq import __version__, settings, ui, views
+from labseq import __version__, project, settings, ui, views
 from labseq import style as figure_style
 from labseq.core.registry import CATEGORIES, Module, discover_modules
 from labseq.core.workspace import Workspace
@@ -44,44 +44,110 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
                     "analysis once salmon transcript or rMATS outputs are part of your runs.")
 
 
-def apply_theme(name: str) -> bool:
+# Sidebar groups (module id -> group). Plugins without an entry go to their own category.
+GROUPS = ["Home", "Data", "Quality control", "Differential expression", "Comparisons & modules",
+          "Enrichment & pathways", "Figures & report"]
+GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_qc": "Quality control",
+            "rnaseq_de": "Differential expression", "compare_de": "Comparisons & modules",
+            "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
+            "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
+            "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
+            "report": "Figures & report", "ask_claude": "Figures & report"}
+NO_WORKFLOW = {"ask_claude", "modules"}
+
+# Colour-blind-safe status colours (Okabe & Ito) for the interface
+CB_SAFE = {"theme.redColor": "#D55E00", "theme.greenColor": "#009E73", "theme.blueColor": "#0072B2",
+           "theme.orangeColor": "#E69F00", "theme.yellowColor": "#F0E442", "theme.violetColor": "#CC79A7"}
+HIGH_CONTRAST = {
+    "light": {"theme.textColor": "#000000", "theme.backgroundColor": "#ffffff",
+              "theme.secondaryBackgroundColor": "#e6e6e6", "theme.borderColor": "#000000",
+              "theme.showWidgetBorder": True, "theme.linkUnderline": True},
+    "dark": {"theme.textColor": "#ffffff", "theme.backgroundColor": "#000000",
+             "theme.secondaryBackgroundColor": "#1f1f1f", "theme.borderColor": "#ffffff",
+             "theme.showWidgetBorder": True, "theme.linkUnderline": True},
+}
+UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.backgroundColor",
+           "theme.secondaryBackgroundColor", "theme.borderColor", "theme.showWidgetBorder", "theme.linkUnderline",
+           *CB_SAFE)
+
+
+def ui_options(name: str, accent: str = "", contrast: bool = False, cb_safe: bool = False) -> dict:
+    """Streamlit theme options for the app theme, accent colour and accessibility modes."""
+    base = "light" if name == "light" else "dark"
+    primary = accent or (PRIMARY if base == "light" else "#6aa5e6")
+    if cb_safe and not accent:
+        primary = "#0072B2" if base == "light" else "#56B4E9"
+    opts: dict = {k: None for k in UI_KEYS}
+    opts["theme.base"] = base
+    opts["theme.primaryColor"] = primary
+    opts["theme.linkColor"] = primary
+    if contrast:
+        opts.update(HIGH_CONTRAST[base])
+    if cb_safe:
+        opts.update(CB_SAFE)
+    return opts
+
+
+def apply_theme(name: str, accent: str = "", contrast: bool = False, cb_safe: bool = False) -> bool:
     """Set Streamlit's colours for the chosen theme. Returns True if they changed (the page must reload)."""
     from streamlit import config
 
     figure_style.set_theme(name)
-    base = "light" if name == "light" else "dark"
-    if config.get_option("theme.base") != base:
-        config.set_option("theme.base", base)
-        config.set_option("theme.primaryColor", PRIMARY if base == "light" else "#6aa5e6")
-        return True
-    return False
+    changed = False
+    for k, v in ui_options(name, accent, contrast, cb_safe).items():
+        if config.get_option(k) != v:
+            config.set_option(k, v)
+            changed = True
+    return changed
+
+
+def _prefs() -> dict:
+    """Interface settings: the widgets' values when present, else the saved ones."""
+    saved = settings.load()
+    ss = st.session_state
+    return {"name": ss.get("app_theme") or saved.get("theme", "light"),
+            "accent": ss.get("ui_accent", saved.get("accent", "")) or "",
+            "contrast": bool(ss.get("ui_contrast", saved.get("contrast", False))),
+            "cb_safe": bool(ss.get("ui_cbsafe", saved.get("cb_safe", False)))}
+
+
+def _save_prefs() -> None:
+    p = _prefs()
+    settings.save(theme=p["name"], accent=p["accent"], contrast=p["contrast"], cb_safe=p["cb_safe"])
 
 
 def theme_picker() -> None:
-    cur = figure_style.theme()
-    pick = st.segmented_control("Theme", list(figure_style.THEMES), default=cur, key="app_theme",
-                                format_func=lambda t: {"light": "Light", "dark_white_plots": "Dark · white plots",
-                                                       "dark": "Dark"}[t],
-                                help="Dark · white plots keeps plots and heatmaps on white, as they will be "
-                                     "published. Exports are always on white.")
-    if pick and pick != cur:
-        settings.save(theme=pick)
-        apply_theme(pick)
-        st.rerun()
+    with st.popover("Appearance", icon=":material/contrast:", width="stretch"):
+        p = _prefs()
+        ui._sync("app_theme", figure_style.theme())
+        st.segmented_control("Theme", list(figure_style.THEMES), key="app_theme",
+                             format_func=lambda t: {"light": "Light", "dark_white_plots": "Dark · white plots",
+                                                    "dark": "Dark"}[t],
+                             on_change=_save_prefs,
+                             help="Dark · white plots keeps plots and heatmaps on white, as they will be "
+                                  "published. Exports are always on white.")
+        ui._sync("ui_accent_pick", p["accent"] or PRIMARY)
+        c = st.columns([2, 1])
+        c[0].color_picker("Accent colour (buttons, links, selected tabs)", key="ui_accent_pick",
+                          on_change=lambda: (st.session_state.__setitem__("ui_accent",
+                                                                          st.session_state["ui_accent_pick"]),
+                                             _save_prefs()))
+        c[1].button("Default", key="ui_accent_reset", help="Back to the theme's own accent colour",
+                    on_click=lambda: (st.session_state.__setitem__("ui_accent", ""), _save_prefs()))
+        ui._sync("ui_contrast", p["contrast"])
+        st.toggle("High contrast", key="ui_contrast", on_change=_save_prefs,
+                  help="Black and white text and backgrounds, visible borders around every field, underlined links.")
+        ui._sync("ui_cbsafe", p["cb_safe"])
+        st.toggle("Colour-blind-safe interface", key="ui_cbsafe", on_change=_save_prefs,
+                  help="Messages, badges and the accent use the Okabe-Ito colours, which stay distinct with red-"
+                       "green colour blindness. (Plot colours are set in the Figure studio.)")
 
 
 def main() -> None:
-    st.set_page_config(page_title=APP_NAME, page_icon=":material/biotech:", layout="wide")
-    if "app_theme_loaded" not in st.session_state:
-        st.session_state["app_theme_loaded"] = True
-        if apply_theme(settings.load().get("theme", "light")):
-            st.rerun()
-    else:
-        # the picker's new value is already in session_state when this run starts
-        name = st.session_state.get("app_theme") or figure_style.theme()
-        if apply_theme(name):
-            settings.save(theme=name)
-            st.rerun()
+    st.set_page_config(page_title=APP_NAME, page_icon=str(paths_data("logo_icon.svg")), layout="wide")
+    p = _prefs()
+    if apply_theme(p["name"], p["accent"], p["contrast"], p["cb_safe"]):
+        st.rerun()
     ws = workspace()
     mods = modules()
     figure_style.use(ws.style)
@@ -90,20 +156,21 @@ def main() -> None:
 
     def page_for(m: Module):
         page = st.Page(lambda m=m: m.render(ws), title=m.name, icon=m.icon, url_path=m.id,
-                       default=m.id == "import")
+                       default=m.id == "overview")
         ui.PAGES[m.id] = page
         return page
 
-    sections: dict[str, list] = {}
+    sections: dict[str, list] = {g: [] for g in GROUPS}
     for m in mods:
-        sections.setdefault(m.category, []).append(page_for(m))
-    sections.setdefault("Output", []).append(
+        sections.setdefault(GROUP_OF.get(m.id, m.category), []).append(page_for(m))
+    sections["Figures & report"].append(
         st.Page(lambda: library_page(mods, ws), title="Module library", icon=":material/extension:",
                 url_path="modules"))
-    nav = st.navigation(sections)
+    nav = st.navigation({("" if g == "Home" else g): v for g, v in sections.items() if v})
 
+    st.logo(str(paths_data("logo.svg")), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
-        st.markdown(f"### :material/biotech: {APP_NAME}")
+        ui.gene_search(ws)
         if ws.counts is not None:
             n = ws.counts.counts.shape[1]
             ex = len(ws.excluded)
@@ -112,9 +179,26 @@ def main() -> None:
             n_de = len(ws.store("de"))
             if n_de:
                 st.caption(f"**Comparisons:** {n_de}")
+        project.sidebar(ws)
         views.sidebar(ws)
         theme_picker()
+        with st.popover("Glossary", icon=":material/help:", width="stretch"):
+            ui.glossary()
         st.caption(f"{APP_NAME} {__version__}")
+    page_id = nav.url_path or "overview"
+    if page_id not in ("ask_claude",):
+        ws.ui["last_page"] = nav.title
+    if page_id == "rnaseq_qc" and ws.counts is not None:
+        ws.ui["visited_rnaseq_qc"] = True
+    if page_id not in NO_WORKFLOW:
+        ui.workflow_bar(ws, page_id)
     ui.remember_widgets(restore=True)
     nav.run()
     ui.remember_widgets(restore=False)
+    ui.references(page=page_id)
+
+
+def paths_data(name: str):
+    from labseq.paths import data_dir
+
+    return data_dir() / name

@@ -1,0 +1,109 @@
+"""Project dashboard: what is loaded, what has been run, and what to do next."""
+
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from labseq import ui
+from labseq.core.registry import Module
+from labseq.core.workspace import Workspace
+
+NEXT = {
+    "import": ("Load your counts and sample sheet", "import"),
+    "rnaseq_qc": ("Check sample quality (PCA, correlation, outliers)", "rnaseq_qc"),
+    "rnaseq_de": ("Run a differential expression comparison", "rnaseq_de"),
+    "enrich_ora": ("Find GO terms and pathways in your gene lists", "enrich_ora"),
+}
+
+
+class Overview(Module):
+    def render(self, ws: Workspace) -> None:
+        st.title(ws.project_name if ws.counts is not None else "Welcome to IBlabSeq")
+        done = ui.workflow_done(ws)
+        todo = [k for k, v in done.items() if not v]
+        if todo:
+            text, page = NEXT[todo[0]]
+            c = st.columns([4, 1])
+            c[0].info(f"**Next step:** {text}.", icon=":material/assistant_navigation:")
+            if page in ui.PAGES:
+                c[1].page_link(ui.PAGES[page], label="Go", icon=":material/arrow_forward:")
+        if ws.counts is None:
+            st.write("Analyse bulk RNA-seq: quality control, differential expression, enrichment, co-expression "
+                     "modules and publication figures. Start by importing your counts (or try the example data), "
+                     "or open a saved project from **Project** in the sidebar.")
+            return
+        n = ws.counts.counts.shape[1]
+        ex = len(ws.excluded)
+        de = ws.store("de")
+        c = st.columns(5)
+        c[0].metric("Samples", n - ex, help=f"{ex} excluded" if ex else None)
+        c[1].metric("Genes", f"{ws.counts.counts.shape[0]:,}")
+        c[2].metric("Comparisons", len(de))
+        c[3].metric("Enrichment results", len(ws.store("ora")) + len(ws.store("gsea")))
+        c[4].metric("Figures in report", len(ws.report))
+        st.caption(f"Data: {ws.counts.source}")
+
+        left, right = st.columns(2, gap="large")
+        with left:
+            st.subheader("Samples")
+            samples = ws.active_samples()
+            facs = ws.factor_columns()
+            if facs:
+                for f in facs[:3]:
+                    vc = samples[f].astype(str).value_counts()
+                    st.markdown(f"**{f}**: " + ", ".join(f"{k} ({v})" for k, v in vc.items()))
+            with st.expander("Sample sheet"):
+                st.dataframe(samples, width="stretch")
+        with right:
+            st.subheader("Comparisons")
+            if not de:
+                st.caption("No comparison yet.")
+            else:
+                rows = []
+                for name, r in de.items():
+                    s = r.summary()
+                    rows.append({"Comparison": name, "Engine": getattr(r.settings, "engine", ""),
+                                 "Tested": s["tested"], "Up": s["up"], "Down": s["down"]})
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+                    "Up": st.column_config.NumberColumn(help="padj and fold change past the cut-offs, higher in "
+                                                             "the target group"),
+                    "Down": st.column_config.NumberColumn(help="Lower in the target group")})
+                if "rnaseq_de" in ui.PAGES:
+                    st.page_link(ui.PAGES["rnaseq_de"], label="Open differential expression",
+                                 icon=":material/compare_arrows:")
+
+        other = []
+        for kind, label in (("ora", "GO & pathway enrichment"), ("gsea", "GSEA"), ("activity", "TF / pathway "
+                            "activity"), ("scores", "Gene-set scores"), ("modules", "Co-expression modules"),
+                            ("genelists", "Gene lists")):
+            items = ws.store(kind)
+            if items:
+                other.append(f"**{label}** ({len(items)}): " + ", ".join(list(items)[-4:]))
+        if other:
+            st.subheader("Other results")
+            for o in other:
+                st.markdown(o)
+        if ws.report:
+            st.subheader("Recent figures")
+            recent = list(ws.report.items())[-6:][::-1]
+            cols = st.columns(3)
+            for i, (_k, item) in enumerate(recent):
+                with cols[i % 3].container(border=True):
+                    st.markdown(f"**{item.title}**")
+                    st.caption(item.section)
+            if "figure_studio" in ui.PAGES:
+                st.page_link(ui.PAGES["figure_studio"], label="Open the Figure studio", icon=":material/palette:")
+        if ws.log:
+            with st.expander("What happened so far"):
+                st.markdown("\n".join(f"- {x}" for x in ws.log[-20:]))
+
+
+MODULE = Overview(
+    id="overview",
+    name="Overview",
+    category="Home",
+    description="Project dashboard: samples, comparisons and their gene counts, results and recent figures.",
+    icon=":material/dashboard:",
+    order=0,
+)

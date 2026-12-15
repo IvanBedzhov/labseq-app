@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="64" viewBox="0 0 240 64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#2f6fb0"/>
+  <g stroke="#ffffff" stroke-width="5" stroke-linecap="round">
+    <line x1="17" y1="40" x2="17" y2="48"/>
+    <line x1="27" y1="30" x2="27" y2="48"/>
+    <line x1="37" y1="20" x2="37" y2="48"/>
+    <line x1="47" y1="14" x2="47" y2="48"/>
+  </g>
+  <circle cx="47" cy="14" r="4.5" fill="#f0b400"/>
+  <text x="76" y="43" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="32" font-weight="700"
+        fill="#3b7dc4">IB<tspan fill="#8a929c" font-weight="600">lab</tspan>Seq</text>
+</svg>

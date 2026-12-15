@@ -130,10 +130,18 @@ def appearance_controls(ws: Workspace, kind: str | None, key: str) -> None:
         st.caption(f"Settings for **{ST.PLOT_KINDS.get(kind, kind)}** only. Everything else follows the "
                    "Figure studio.")
 
+    unused = [n for n in ST.OVERRIDABLE if not ST.uses(kind, n)]
+
     def widget(fn, label, name, *args, transform=None, **kw):
         k = f"{key}_{name}"
         _sync(k, kw.pop("value"))
-        return fn(label, *args, key=k, on_change=_set_kind, args=(ws, kind, name, k, transform), **kw)
+        off = not ST.uses(kind, name)
+        if off:
+            kw["help"] = "Not used by this kind of plot."
+        return fn(label, *args, key=k, on_change=_set_kind, args=(ws, kind, name, k, transform), disabled=off, **kw)
+
+    if unused:
+        st.caption("Greyed-out settings do not apply to this kind of plot.")
 
     c = st.columns(2)
     widget(c[0].selectbox, "Group colours (palette)", "palette", list(ST.PALETTES), value=eff.palette)
@@ -145,8 +153,12 @@ def appearance_controls(ws: Workspace, kind: str | None, key: str) -> None:
     widget(c[2].color_picker, "Not significant", "ns_color", value=eff.ns_color)
     widget(c[3].color_picker, "Highlight", "highlight_color", value=eff.highlight_color)
     c = st.columns(2)
-    widget(c[0].selectbox, "Heatmap colours (z-score, fold change)", "diverging", ST.DIVERGING, value=eff.diverging)
-    widget(c[1].selectbox, "Colour scale (counts, p-values)", "sequential", ST.SEQUENTIAL, value=eff.sequential)
+    widget(c[0].selectbox, "Heatmap colours (z-score, fold change)", "diverging", list(ST.DIVERGING),
+           value=eff.diverging if eff.diverging in ST.DIVERGING else "RdBu_r", format_func=ST.DIVERGING.get)
+    widget(c[0].toggle, "Reverse heatmap colours", "reverse_diverging", value=bool(eff.reverse_diverging))
+    widget(c[1].selectbox, "Colour scale (counts, p-values)", "sequential", list(ST.SEQUENTIAL),
+           value=eff.sequential if eff.sequential in ST.SEQUENTIAL else "viridis", format_func=ST.SEQUENTIAL.get)
+    widget(c[1].toggle, "Reverse colour scale", "reverse_sequential", value=bool(eff.reverse_sequential))
     c = st.columns(3)
     widget(c[0].slider, "Point size", "point_size", 0.3, 3.0, step=0.1, value=float(eff.point_size))
     widget(c[1].slider, "Point opacity", "opacity", 0.1, 1.0, step=0.05, value=float(min(eff.opacity, 1.0)))
@@ -163,8 +175,20 @@ def appearance_controls(ws: Workspace, kind: str | None, key: str) -> None:
     widget(c[2].slider, "Height on screen", "height_scale", 0.5, 2.5, step=0.1, value=float(eff.height_scale))
     widget(c[3].slider, "Height in exports", "export_scale", 0.5, 2.5, step=0.1, value=float(eff.export_scale))
     widget(st.toggle, "Grid lines", "grid", value=bool(eff.grid))
+    c = st.columns(2)
+    if c[0].button("Reset to defaults", key=f"{key}_defaults", icon=":material/settings_backup_restore:",
+                   help=f"The app's original settings for {scope}" + ("" if kind else
+                                                                       " (plot kinds lose their own settings; "
+                                                                       "journal width and group colours are kept)")):
+        if kind:
+            ws.style.reset_kind_defaults(kind)
+        else:
+            ws.style.reset_defaults()
+        st.toast(f"Settings for {scope} are back to the defaults.", icon=":material/restart_alt:")
+        st.rerun()
     if kind and own:
-        if st.button(f"Use the settings of all figures for {scope}", key=f"{key}_reset", icon=":material/restart_alt:"):
+        if c[1].button(f"Use the settings of all figures for {scope}", key=f"{key}_reset",
+                       icon=":material/restart_alt:"):
             ws.style.reset_kind(kind)
             st.rerun()
 
@@ -492,12 +516,18 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
         bar.progress(frac, text=f"{label} {prog.text and '· ' + prog.text}  ({el:.0f} s)")
     bar.empty()
     if "error" in box:
+        st.toast(f"{label} failed.", icon=":material/error:")
         raise box["error"]
+    el = time.time() - start
+    if el > 3:  # notify when a long job finishes (the user may have looked away)
+        st.toast(f"{label}: done in {el:.0f} s.", icon=":material/check_circle:")
     return box.get("result")
 
 
 # --------------------------------------------------------------------------- widget memory
 
+# Selection state of plots and tables is read-only in Streamlit: never remember or restore it.
+_READ_ONLY = re.compile(r"^plot_|_df\d+$|^claude_|^gene_search$|^gene_card_")
 _KEEP_TYPES = {"bool_value", "string_value", "double_value", "int_value", "string_array_value",
                "double_array_value", "int_array_value"}
 
@@ -513,7 +543,7 @@ def widget_values() -> dict[str, Any]:
         state = get_session_state()._state
         meta = state._new_widget_state.widget_metadata
         for k in list(ss.keys()):
-            if not isinstance(k, str) or k.startswith("_"):
+            if not isinstance(k, str) or k.startswith("_") or _READ_ONLY.search(k):
                 continue
             wid = state._key_id_mapper.get_id_from_key(k)
             md = meta.get(wid) if wid else None
@@ -532,7 +562,10 @@ def remember_widgets(restore: bool) -> None:
     ss = st.session_state
     kept = ss.setdefault("_kept_widgets", {})
     if restore:
-        for k, v in kept.items():
+        for k, v in list(kept.items()):
+            if _READ_ONLY.search(k):
+                kept.pop(k, None)
+                continue
             if k not in ss:
                 try:
                     ss[k] = v
@@ -545,7 +578,7 @@ def remember_widgets(restore: bool) -> None:
         state = get_session_state()._state
         meta = state._new_widget_state.widget_metadata
         for k in list(ss.keys()):
-            if not isinstance(k, str) or k.startswith("_"):
+            if not isinstance(k, str) or k.startswith("_") or _READ_ONLY.search(k):
                 continue
             wid = state._key_id_mapper.get_id_from_key(k)
             md = meta.get(wid) if wid else None
@@ -553,3 +586,197 @@ def remember_widgets(restore: bool) -> None:
                 kept[k] = ss[k]
     except Exception:  # noqa: BLE001 - Streamlit internals changed: just don't remember
         pass
+
+
+# --------------------------------------------------------------------------- help, references, workflow
+
+HELP: dict[str, str] = {
+    "padj": "Adjusted p-value (Benjamini-Hochberg false discovery rate). padj < 0.05 means that, among all genes "
+            "called at this cut-off, about 5% are expected to be false positives.",
+    "pvalue": "Raw p-value of the test for this gene, before correcting for testing thousands of genes. Use padj "
+              "to call genes.",
+    "log2FC": "log2 fold change: 1 = twice as much, -1 = half, 0 = no change. Positive means higher in the "
+              "target group than in the reference.",
+    "shrinkage": "LFC shrinkage pulls noisy fold changes of low-count genes towards 0 (apeglm or a normal prior), "
+                 "so they rank sensibly. p-values do not change.",
+    "baseMean": "Mean of the normalised counts over all samples: how strongly the gene is expressed.",
+    "lfcSE": "Standard error of the log2 fold change: its uncertainty.",
+    "stat": "Test statistic (Wald z, likelihood-ratio chi-square, or moderated t for limma).",
+    "VST": "Variance-stabilising transformation: log2-like counts whose spread no longer depends on expression "
+           "level. Used for PCA, heatmaps, clustering and WGCNA, never for the DE test itself.",
+    "NES": "Normalised enrichment score (GSEA): positive when the set's genes sit at the up-regulated end of the "
+           "ranked list, negative at the down-regulated end.",
+    "FDR": "False discovery rate: the expected share of false positives among the results called significant.",
+    "z-score": "Each gene's values minus its mean, divided by its standard deviation: shows the pattern across "
+               "samples, not the expression level.",
+    "kME": "Module membership: correlation of a gene with its module eigengene. Genes near 1 are hub genes.",
+    "eigengene": "First principal component of a module's genes: one value per sample summarising the module.",
+    "TOM": "Topological overlap: how many neighbours two genes share in the co-expression network (0 to 1).",
+    "soft power": "WGCNA raises correlations to this power so strong links dominate and the network becomes close "
+                  "to scale-free. 0 picks the lowest power with a scale-free fit R² of at least 0.8.",
+    "Cook's distance": "How much a single count pulls a gene's fit. Very high values flag outlier counts.",
+    "dispersion": "Biological variability of a gene between replicates, beyond counting noise.",
+    "independent filtering": "DESeq2 drops genes with too few reads to ever reach significance before adjusting "
+                             "p-values, which gains power for the others.",
+    "GSVA": "Gene set variation analysis: a per-sample score of how active a gene set is relative to the other "
+            "samples.",
+}
+
+
+def glossary() -> None:
+    """Short explanations of the statistics shown in the app."""
+    for term, text in HELP.items():
+        st.markdown(f"**{term}**: {text}")
+
+
+def references(keys: list[str] | None = None, page: str | None = None) -> None:
+    """The papers behind the tools used on a page, with DOI links, at the bottom of the page."""
+    from labseq import references as R
+
+    keys = keys if keys is not None else R.PAGE_REFS.get(page or "", [])
+    if not keys:
+        return
+    st.divider()
+    with st.expander("References for the tools on this page", icon=":material/menu_book:"):
+        st.markdown(R.markdown(keys))
+
+
+WORKFLOW = (("import", "Import data", ":material/upload_file:"), ("rnaseq_qc", "Quality control", ":material/fact_check:"),
+            ("rnaseq_de", "Differential expression", ":material/compare_arrows:"),
+            ("enrich_ora", "Enrichment", ":material/category:"))
+
+
+def workflow_done(ws: Workspace) -> dict[str, bool]:
+    return {"import": ws.counts is not None, "rnaseq_qc": bool(ws.ui.get("visited_rnaseq_qc")),
+            "rnaseq_de": bool(ws.store("de")), "enrich_ora": bool(ws.store("ora") or ws.store("gsea"))}
+
+
+def workflow_bar(ws: Workspace, current: str) -> None:
+    """Import → QC → DE → Enrichment, with what is done ticked; each step opens its page."""
+    done = workflow_done(ws)
+    cols = st.columns(len(WORKFLOW))
+    for col, (mid, label, icon) in zip(cols, WORKFLOW, strict=True):
+        mark = "✓ " if done[mid] else ""
+        page = PAGES.get(mid)
+        if page is None:
+            continue
+        col.page_link(page, label=f"{mark}{label}", icon=icon, disabled=mid == current,
+                      help="Done" if done[mid] else "Not done yet", width="stretch")
+
+
+# --------------------------------------------------------------------------- gene card / search
+
+def gene_links(gid: str, sym: str) -> str:
+    links = [f"[NCBI Gene](https://www.ncbi.nlm.nih.gov/gene/?term={sym})",
+             f"[GeneCards](https://www.genecards.org/cgi-bin/carddisp.pl?gene={sym})",
+             f"[UniProt](https://www.uniprot.org/uniprotkb?query=gene:{sym})"]
+    if str(gid).upper().startswith("ENS"):
+        links.insert(1, f"[Ensembl](https://www.ensembl.org/id/{str(gid).split('.')[0]})")
+    else:
+        links.insert(1, f"[Ensembl](https://www.ensembl.org/Multi/Search/Results?q={sym})")
+    return " · ".join(links)
+
+
+def gene_de_rows(ws: Workspace, gid: str) -> pd.DataFrame:
+    rows = []
+    for name, other in ws.store("de").items():
+        if gid not in other.table.index:
+            continue
+        o = other.table.loc[gid]
+        sig = gid in other.significant().index
+        rows.append({"Comparison": name, "log2FC": o["log2FoldChange"], "padj": o["padj"],
+                     "Mean count": o["baseMean"],
+                     "Call": ("Up" if o["log2FoldChange"] > 0 else "Down") if sig else "n.s."})
+    return pd.DataFrame(rows)
+
+
+def gene_card(ws: Workspace, gid: str, plot: bool = True) -> None:
+    """Everything the app knows about one gene: links, every comparison, its module and lists, its expression."""
+    names = ws.counts.gene_names if ws.counts is not None else pd.Series(dtype=str)
+    sym = str(names.get(gid, gid))
+    c = st.columns([2, 3])
+    c[0].markdown(f"### *{sym}*")
+    if gid != sym:
+        c[0].caption(gid)
+    c[0].markdown(gene_links(gid, sym))
+    rows = gene_de_rows(ws, gid)
+    if not rows.empty:
+        c[1].dataframe(rows, hide_index=True, width="stretch", column_config={
+            "log2FC": st.column_config.NumberColumn(format="%.2f", help=HELP["log2FC"]),
+            "padj": st.column_config.NumberColumn(format="%.2e", help=HELP["padj"]),
+            "Mean count": st.column_config.NumberColumn(format="%.0f", help=HELP["baseMean"])})
+    else:
+        c[1].caption("No comparison run yet.")
+    extra = []
+    for name, res in ws.store("modules").items():
+        g = res.genes.set_index("gene_id")
+        if gid in g.index and g.loc[gid, "module"] > 0:
+            extra.append(f"Co-expression module **{res.label(int(g.loc[gid, 'module']))}** (kME "
+                         f"{g.loc[gid, 'kME']:.2f}; WGCNA run: {name})")
+    lists = [n for n, gl in ws.store("genelists").items() if gid in set(gl.genes)]
+    if lists:
+        extra.append("In gene lists: " + ", ".join(f"**{n}**" for n in lists))
+    for e in extra:
+        st.markdown(e)
+    if plot and ws.counts is not None and gid in ws.counts.counts.index and ws.factor_columns():
+        from labseq import plots as P
+
+        samples = ws.active_samples()
+        by = st.selectbox("Group by", ws.factor_columns(), key="gene_card_by")
+        norm = ws.active_counts()
+        lib = norm.sum(axis=0)
+        cpm = norm.loc[[gid]].div(lib, axis=1) * 1e6
+        st.plotly_chart(P.gene_panel(cpm, [gid], {gid: sym}, samples, by, ncols=1, ylab="CPM"),
+                        key=f"gene_card_plot_{gid}", theme=None, config={"displaylogo": False})
+
+
+def _pick_gene() -> None:
+    gid = st.session_state.get("gene_search")
+    if gid:
+        st.session_state["gene_card_gid"] = gid
+    st.session_state["gene_search"] = None
+
+
+def gene_search(ws: Workspace) -> None:
+    """Sidebar box: type a gene anywhere in the app to open its card."""
+    if ws.counts is None:
+        return
+    names = ws.counts.gene_names
+    ids = list(ws.counts.counts.index)
+    st.selectbox("Find a gene", ids, index=None, key="gene_search", placeholder="Type a gene name…",
+                 format_func=lambda g: f"{names.get(g, g)}" + (f"  ·  {g}" if str(names.get(g, g)) != g else ""),
+                 on_change=_pick_gene, label_visibility="collapsed")
+    gid = st.session_state.pop("gene_card_gid", None)
+    if gid:
+        gene_dialog(ws, gid)
+
+
+@st.dialog("Gene", width="large")
+def gene_dialog(ws: Workspace, gid: str) -> None:
+    gene_card(ws, gid)
+
+
+# --------------------------------------------------------------------------- layout
+
+def plot_with_settings(key: str, ratio: tuple[int, int] = (5, 2)):
+    """A large plot with its settings in a panel beside it (default), or above it in a collapsible box.
+
+    Returns (plot container, settings container, side). Use :func:`opt_cols` for rows of settings so they
+    stack when they sit in the narrow side panel."""
+    side = st.toggle("Settings beside the plot", True, key=f"{key}_side",
+                     help="Off: settings sit above the plot in a box you can collapse, and the plot gets the full "
+                          "width.")
+    if side:
+        left, right = st.columns(list(ratio), gap="medium")
+        box = right.container(border=True, height=720)
+        return left, box, True
+    box = st.expander("Plot settings", expanded=True, icon=":material/tune:")
+    return st.container(), box, False
+
+
+def opt_cols(spec, side: bool) -> list:
+    """``st.columns(spec)`` normally; in the side panel, one full-width row per item."""
+    if side:
+        n = spec if isinstance(spec, int) else len(spec)
+        return [st.container() for _ in range(n)]
+    return st.columns(spec)

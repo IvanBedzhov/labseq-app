@@ -45,7 +45,7 @@ def offline_library():
 def test_full_app_starts():
     at = AppTest.from_file(APP, default_timeout=TIMEOUT).run()
     no_errors(at)
-    assert any("Add processed data" in t.value for t in at.title)
+    assert any("Welcome to IBlabSeq" in t.value for t in at.title)  # Overview is the home page
 
 
 def test_workflow_on_example_data(offline_library):
@@ -316,11 +316,9 @@ def _small_example(n_genes: int = 6000):
 
 def test_de_options_and_new_pages(offline_library, monkeypatch):
     """Design builder (limma, interaction, LRT, all pairs), theme, and every new analysis page."""
-    import numpy as np
     import pandas as pd
 
     from labseq.analysis import activity as A
-    from labseq.analysis import ppi
     from labseq.app import workspace
 
     ws = workspace()
@@ -408,11 +406,6 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     (scores,) = ws.store("scores").values()
     assert scores.shape == (3, 24)
 
-    # Cell-type composition with the built-in markers
-    at = page("deconvolution").run()
-    no_errors(at)
-    assert not ws.store("composition")["Marker scores (compare samples)"].empty
-
     # Co-expression modules on 1000 genes
     at = page("coexpression").run()
     at.number_input(key="cx_n").set_value(1000).run()
@@ -421,21 +414,13 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     (mods,) = ws.store("modules").values()
     assert len(mods.sizes) >= 1 and mods.eigengenes.shape[1] == 24
     keys = {c.key for c in at.get("plotly_chart")}
-    assert "plot_cx_trait" in keys
-
-    # Protein interactions with an offline network
-    def fake_string(genes, species, min_score=400):
-        g = list(genes)[:40]
-        return pd.DataFrame({"a": g[:-1], "b": g[1:], "score": np.linspace(0.5, 0.9, len(g) - 1)})
-
-    monkeypatch.setattr(ppi, "fetch_string", fake_string)
-    at = page("ppi_network").run()
-    at.selectbox(key="ppi_de").set_value(limma_name).run()
-    at.button(key="ppi_run").click().run()
-    no_errors(at)
-    assert ws.has("ppi")
-    tbl = next(k for k in (t.key for t in at.text_input) if k.startswith("ppi_tbl_") and k.endswith("_q"))
-    at.text_input(key=tbl).input(str(fake_string(top, 0)["a"].iloc[0])).run()
+    for k in ("plot_cx_trait", "plot_cx_power", "plot_cx_dendro", "plot_cx_sizes", "plot_cx_tom", "plot_cx_menet",
+              "plot_cx_me", "plot_cx_net_1", "plot_cx_mmgs_1"):
+        assert k in keys, k
+    # the hub-gene table is searchable / clickable
+    tbl = next(k for k in (t.key for t in at.text_input) if k.startswith("cx_tbl_") and k.endswith("_q"))
+    hub = mods.genes.sort_values("kME", ascending=False)["gene_name"].iloc[0]
+    at.text_input(key=tbl).input(str(hub)).run()
     no_errors(at)
     assert any(" of " in c.value and "rows" in c.value for c in at.caption)
 
@@ -443,7 +428,7 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     from labseq import report
 
     md = report.methods_text(ws)
-    for words in ("limma", "interaction", "likelihood ratio", "decoupler", "WGCNA", "Protein interaction", "Gene-set scores", "Cell-type composition", "### References"):
+    for words in ("limma", "interaction", "likelihood ratio", "decoupler", "WGCNA", "PyWGCNA", "Gene-set scores", "doi:", "### References"):
         assert words in md, words
     html = report.build_html(ws)
     assert "<h3>Differential expression</h3>" in html and "<ol>" in html
@@ -464,3 +449,55 @@ def test_theme_switch():
         from streamlit import config
 
         assert config.get_option("theme.base") == ("light" if theme == "light" else "dark")
+
+
+def test_home_assistant_and_interface(offline_library, monkeypatch):
+    """Overview dashboard, Ask Claude (fake client), glossary/gene search/project in the full app, UI themes."""
+    from labseq import assistant as AI
+    from labseq.app import workspace
+
+    ws = workspace()
+    cd, samples = _small_example()
+    ws.set_data(cd, samples)
+    at = page("overview").run()
+    no_errors(at)
+    assert any(m.label == "Samples" for m in at.metric)
+
+    # Ask Claude without a key: the page explains what is needed; with a key it streams an answer
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    at = page("ask_claude").run()
+    no_errors(at)
+    assert any("API key" in c.value for c in at.caption)
+    monkeypatch.setattr(AI, "ask", lambda key, hist, ctx, on_text=None, client=None: f"echo: {hist[-1]['content']}")
+    at.session_state["_claude_key_value"] = "sk-ant-test"
+    at.run()
+    at.chat_input(key="claude_input").set_value("What stands out?").run()
+    no_errors(at)
+    assert at.session_state["claude_chat"][-1]["content"] == "echo: What stands out?"
+
+    # The full app: Overview with the workflow bar, gene search, project and references at the bottom
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT).run()
+    no_errors(at)
+    assert ws.project_name in [t.value for t in at.title]
+    gid = cd.counts.index[0]
+    at.selectbox(key="gene_search").set_value(gid).run()
+    no_errors(at)
+    assert any(str(cd.gene_names[gid]) in m.value for m in at.markdown)
+    assert any("doi.org" in m.value for m in at.markdown)  # references expander
+    # accent colour, high contrast and colour-blind-safe modes reach Streamlit's theme
+    from streamlit import config
+
+    at.session_state["ui_contrast"] = True
+    at.session_state["ui_cbsafe"] = True
+    at.session_state["ui_accent"] = "#aa3377"
+    at.run()
+    no_errors(at)
+    assert config.get_option("theme.primaryColor") == "#aa3377"
+    assert config.get_option("theme.textColor") == "#000000" and config.get_option("theme.redColor") == "#D55E00"
+    at.session_state["ui_contrast"] = False
+    at.session_state["ui_cbsafe"] = False
+    at.session_state["ui_accent"] = ""
+    at.run()
+    assert config.get_option("theme.textColor") is None

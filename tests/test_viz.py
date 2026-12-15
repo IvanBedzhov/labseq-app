@@ -335,3 +335,51 @@ def test_per_plot_overrides_and_themes(de_table):
         assert P.volcano(de_table).layout.paper_bgcolor in ("white", "#ffffff", "#fff")
     finally:
         ST.set_theme("light")
+
+
+def test_colour_scales_render_everywhere():
+    """Every listed scale (incl. matplotlib/seaborn-only ones like coolwarm, mako) works in plotly and matplotlib,
+    reversed too."""
+    import plotly.graph_objects as go
+
+    s = ST.get()
+    for name in [*ST.DIVERGING, *ST.SEQUENTIAL]:
+        for rev in (False, True):
+            scale = ST.cscale(ST.cmap_name(name, rev))
+            go.Heatmap(z=[[0, 1]], colorscale=scale)  # raised "not a valid colorscale" for 'coolwarm' before
+            assert scale[0][0] == 0 and scale[-1][0] == 1
+    s.diverging, s.reverse_diverging = "coolwarm", True
+    s.sequential, s.reverse_sequential = "mako", True
+    assert s.div_cmap.endswith("_r") and s.seq_cmap.endswith("_r")
+    m = pd.DataFrame(np.arange(12.0).reshape(3, 4) - 6, index=list("abc"), columns=list("wxyz"))
+    P.matrix_heatmap(m, "t", True, "r")
+    S.matrix_heatmap(m, "t", True, "r")
+    P.module_heatmap(m, "t", False, "x")
+
+
+def test_presets_resets_and_unused_settings():
+    s = ST.FigureStyle()
+    ST.use(s)
+    s.apply_preset("Presentation")
+    assert s.font_size == 18 and s.line_scale > 1
+    s.apply_preset("Dark slides")
+    assert s.background == "dark" and ST.dark_plots()
+    assert S.plt.rcParams is not None and s.mpl_rc()["savefig.facecolor"] != "white"
+    s.set_kind("volcano", "point_size", 2.5)
+    s.reset_defaults()
+    assert s.background == "white" and s.font_size == ST.FigureStyle().font_size and not s.kinds
+    s.point_size = 2.0
+    s.reset_kind_defaults("heatmap")
+    assert s.for_kind("heatmap").point_size == 1.0 and s.point_size == 2.0
+    assert ST.uses("volcano", "up_color") and not ST.uses("volcano", "diverging")
+    assert not ST.uses("heatmap", "point_size") and ST.uses("heatmap", "font_size") and ST.uses(None, "palette")
+
+
+def test_references_have_dois():
+    from labseq import references as R
+
+    for page, keys in R.PAGE_REFS.items():
+        assert keys and all(k in R.REFS for k in keys), page
+    md = R.markdown(R.PAGE_REFS["coexpression"])
+    assert "doi.org/10.1093/bioinformatics/btad415" in md and "WGCNA" in md
+    assert all(r.doi.startswith("10.") or r.url for r in R.REFS.values())

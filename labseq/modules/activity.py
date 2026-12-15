@@ -89,10 +89,16 @@ class Activity(Module):
             srcs = [x for x in srcs if x in smp.index][:60]
             m = smp.loc[srcs]
             ann = [res.settings.factor]
+            cc = st.columns(2)
+            cr = cc[0].toggle("Cluster rows (TFs / pathways)", True, key=f"act_heat_cr_{k}",
+                              help="Hierarchical clustering (average linkage, correlation) puts similar rows together.")
+            cs = cc[1].toggle("Cluster samples", False, key=f"act_heat_cc_{k}",
+                              help="Off: samples stay in sample-sheet order, grouped as in your design.")
             ui.figure(ws, f"act_heat_{k}", P.matrix_heatmap(m, f"Activity per sample: {res.name}", True, "score",
-                                                            samples=res.samples, annotate=ann),
+                                                            samples=res.samples, annotate=ann, cluster_rows=cr,
+                                                            cluster_cols=cs),
                       lambda: S.matrix_heatmap(m, f"Activity per sample: {res.name}", True, "score",
-                                               samples=res.samples, annotate=ann),
+                                               samples=res.samples, annotate=ann, cluster_rows=cr, cluster_cols=cs),
                       section=SECTION, title=f"Activity per sample: {res.name}",
                       caption="Per-sample scores from each gene's z-score across samples.")
         for src in picks[:3]:

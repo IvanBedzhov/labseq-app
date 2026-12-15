@@ -59,10 +59,16 @@ class SignatureScores(Module):
         tk = f"sc_tbl_{k}"
         picks = ui.table_picks(tk)
         ann = [g_by] if g_by else []
+        cc = st.columns(2)
+        cr = cc[0].toggle("Cluster gene sets", True, key=f"sc_heat_cr_{k}",
+                          help="Hierarchical clustering puts gene sets with similar scores together.")
+        cs = cc[1].toggle("Cluster samples", False, key=f"sc_heat_cc_{k}",
+                          help="Off: samples stay in sample-sheet order.")
         ui.figure(ws, f"sc_heat_{k}", P.matrix_heatmap(scores, f"{SC.METHODS[method].split(' (')[0]} scores", True,
-                                                         "score", samples=samples, annotate=ann),
+                                                         "score", samples=samples, annotate=ann, cluster_rows=cr,
+                                                         cluster_cols=cs),
                   lambda: S.matrix_heatmap(scores, f"{SC.METHODS[method].split(' (')[0]} scores", True, "score",
-                                           samples=samples, annotate=ann),
+                                           samples=samples, annotate=ann, cluster_rows=cr, cluster_cols=cs),
                   section=SECTION, title=f"Gene-set scores ({method})")
         if g_by:
             test = SC.group_test(scores, samples[g_by])

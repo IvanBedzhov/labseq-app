@@ -261,7 +261,7 @@ def heatmap(hm: HeatmapData, samples=None, annotate=None, title="", clip=2.5, sh
     mc = len(widths) - (3 if show else 2)  # main column
     mr = len(heights) - 1  # main row
     ax = fig.add_subplot(gs[mr, mc])
-    zmin, zmax, zmid, cmap = P.heat_range(hm, clip)
+    zmin, zmax, zmid, cmap = P.heat_range(hm, clip, mpl=True)
     norm = TwoSlopeNorm(vmin=zmin, vcenter=zmid, vmax=zmax) if zmid is not None else None
     im = ax.imshow(hm.values.values, cmap=cmap, norm=norm, vmin=None if norm else zmin, vmax=None if norm else zmax,
                    aspect="auto", interpolation="nearest")
@@ -537,7 +537,7 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60):
     d = P._ora_prepare(table).head(top).iloc[::-1]
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
     _cmap_scatter(ax, fig, d[x], range(len(d)), np.clip(d["n_overlap"], 3, None) * 6 * ST.get().point_size,
-                  d["neg_log10_padj"], ST.get().sequential, "-log10 padj")
+                  d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))
     _title(ax, title or "Enriched terms")
@@ -548,7 +548,7 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60):
 def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
     d = P._ora_prepare(table).head(top).iloc[::-1]
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
-    cm = plt.get_cmap(ST.get().sequential)
+    cm = plt.get_cmap(ST.get().seq_cmap)
     v = d["neg_log10_padj"].values
     norm = plt.Normalize(v.min(), v.max() if v.max() > v.min() else v.min() + 1)
     ax.barh(range(len(d)), d[x], color=cm(norm(v)))
@@ -584,7 +584,7 @@ def ora_compare(tables, top=8, title="", label_len=55):
             ss.append(max(float(r["gene_ratio"]), 0.005) * 400 * ST.get().point_size)
             cs.append(-np.log10(max(float(r["padj"]), 1e-300)))
     if xs:
-        _cmap_scatter(ax, fig, xs, ys, ss, cs, ST.get().sequential, "-log10 padj")
+        _cmap_scatter(ax, fig, xs, ys, ss, cs, ST.get().seq_cmap, "-log10 padj")
     ax.set_xticks(range(len(names)), names, rotation=30, ha="right")
     ax.set_yticks(range(len(terms)), [P._short(t, label_len) for t in terms][::-1])
     ax.set_xlim(-0.6, len(names) - 0.4)
@@ -605,13 +605,13 @@ def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_l
     if color == "NES":
         cvals = t["NES"].values
         lim = float(np.nanmax(np.abs(cvals))) or 1
-        sc = ax.scatter(pos[:, 0], pos[:, 1], s=sizes, c=cvals, cmap=ST.get().diverging, vmin=-lim, vmax=lim,
+        sc = ax.scatter(pos[:, 0], pos[:, 1], s=sizes, c=cvals, cmap=ST.get().div_cmap, vmin=-lim, vmax=lim,
                         edgecolor="#333", linewidth=0.4, zorder=2)
         label = "NES"
     else:
         pcol = "padj" if "padj" in t.columns else "fdr"
         cvals = -np.log10(t[pcol].astype(float).clip(lower=1e-300)).values
-        sc = ax.scatter(pos[:, 0], pos[:, 1], s=sizes, c=cvals, cmap=ST.get().sequential, edgecolor="#333",
+        sc = ax.scatter(pos[:, 0], pos[:, 1], s=sizes, c=cvals, cmap=ST.get().seq_cmap, edgecolor="#333",
                         linewidth=0.4, zorder=2)
         label = f"-log10 {pcol}"
     fig.colorbar(sc, ax=ax, label=label, shrink=0.6)
@@ -634,7 +634,7 @@ def gene_concept_heatmap(m, title="", label_len=50):
     vals = np.ma.masked_invalid(m.values)
     lim = float(np.nanmax(np.abs(m.values))) if np.isfinite(m.values).any() else 1
     ax.set_facecolor("#f4f5f7")
-    im = ax.imshow(vals, cmap=ST.get().diverging, vmin=-lim, vmax=lim, aspect="auto", interpolation="nearest")
+    im = ax.imshow(vals, cmap=ST.get().div_cmap, vmin=-lim, vmax=lim, aspect="auto", interpolation="nearest")
     ax.set_xticks(range(m.shape[1]), list(m.columns), rotation=90, fontsize=5.5, style="italic")
     ax.set_yticks(range(m.shape[0]), [P._short(t, label_len) for t in m.index])
     fig.colorbar(im, ax=ax, label="log2FC", shrink=0.6)
@@ -667,7 +667,7 @@ def gsea_dotplot(table, top=10, title="", label_len=60):
     le = P._le_count(d)
     fig, ax = _subplots((6, 0.26 * len(d) + 1.2))
     _cmap_scatter(ax, fig, d["NES"], range(len(d)), np.clip(le, 1, None) * 4 * ST.get().point_size,
-                  -np.log10(d["fdr"].clip(lower=1e-4)), ST.get().sequential, "-log10 FDR")
+                  -np.log10(d["fdr"].clip(lower=1e-4)), ST.get().seq_cmap, "-log10 FDR")
     ax.axvline(0, color="#999", lw=0.8)
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel("NES")
@@ -797,7 +797,7 @@ def _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, 
     s = ST.get()
     lim = zmax or (float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0) or 1.0
     norm = TwoSlopeNorm(vmin=-lim, vcenter=0, vmax=lim) if center else None
-    im = ax.imshow(m.values, cmap=s.diverging if center else s.sequential, norm=norm, aspect="auto",
+    im = ax.imshow(m.values, cmap=s.div_cmap if center else s.seq_cmap, norm=norm, aspect="auto",
                    interpolation="nearest")
     ax.set_xticks(range(k), [P._short(str(c), 30) for c in m.columns], rotation=60, ha="right")
     ax.set_yticks(range(n), [P._short(str(r), label_len) for r in m.index])
@@ -834,6 +834,9 @@ def matrix_heatmap(m, title="", center=True, cbar="score", text=None, samples=No
                    cluster_rows=True, cluster_cols=False):
     return _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, cluster_rows, cluster_cols,
                            1.0 if cbar == "r" else None)
+
+
+module_heatmap = ST.styled("modules", after=_finish)(matrix_heatmap.__wrapped__)
 
 
 @ST.styled("compare", after=_finish)
@@ -989,7 +992,7 @@ def de_summary(summ, title=""):
 @ST.styled("compare", after=_finish)
 def rrho_map(mat, edges, name_a, name_b, title=""):
     fig, ax = _subplots((3.8, 3.4))
-    im = ax.imshow(mat, origin="lower", cmap=ST.get().sequential, aspect="auto",
+    im = ax.imshow(mat, origin="lower", cmap=ST.get().seq_cmap, aspect="auto",
                    extent=[edges[0], edges[-1], edges[0], edges[-1]])
     fig.colorbar(im, ax=ax, label="-log10 p", shrink=0.8)
     ax.set_xlabel(f"{name_a}: up → down")
@@ -1044,7 +1047,7 @@ def gsea_compare(tables, top=8, title="", label_len=55):
             cs.append(r["NES"])
             ss.append(max(-np.log10(max(float(r["fdr"]), 1e-4)), 0.3) * 18 * ST.get().point_size)
     lim = max(np.abs(cs)) if cs else 2
-    sc = ax.scatter(xs, ys, s=ss, c=cs, cmap=ST.get().diverging, vmin=-lim, vmax=lim, edgecolor="#333", linewidth=0.4)
+    sc = ax.scatter(xs, ys, s=ss, c=cs, cmap=ST.get().div_cmap, vmin=-lim, vmax=lim, edgecolor="#333", linewidth=0.4)
     fig.colorbar(sc, ax=ax, label="NES", shrink=0.6)
     ax.set_xticks(range(len(names)), names, rotation=45, ha="right")
     ax.set_yticks(range(len(terms)), [P._short(t, label_len) for t in terms][::-1])
@@ -1089,32 +1092,7 @@ def target_scatter(tt, source):
     return fig
 
 
-@ST.styled("activity", after=_finish)
-def ppi_network(edges, nodes, pos, lfc, degree, hubs, title=""):
-    fig, ax = _subplots((5, 4.6))
-    idx = {n: i for i, n in enumerate(nodes)}
-    for a, b in edges[["a", "b"]].itertuples(index=False):
-        if a in idx and b in idx:
-            ax.plot([pos[idx[a], 0], pos[idx[b], 0]], [pos[idx[a], 1], pos[idx[b], 1]], color="#c9ccd1", lw=0.5,
-                    zorder=1)
-    vals = np.array([lfc.get(n, 0.0) for n in nodes], dtype=float)
-    lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
-    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
-    hub = set(hubs)
-    sc = ax.scatter(pos[:, 0], pos[:, 1], s=(10 + sizes * 6) * ST.get().point_size, c=vals, cmap=ST.get().diverging,
-                    vmin=-lim, vmax=lim, edgecolor=["#222" if n in hub else "#666" for n in nodes],
-                    linewidth=[1.4 if n in hub else 0.3 for n in nodes], zorder=2)
-    for i, n in enumerate(nodes):
-        if n in hub or len(nodes) <= 60:
-            ax.text(pos[i, 0], pos[i, 1], n, fontsize=_label_fs() * (1 if n in hub else 0.75), ha="center",
-                    va="bottom", style="italic", zorder=3)
-    fig.colorbar(sc, ax=ax, label="log2FC", shrink=0.6)
-    ax.axis("off")
-    _title(ax, title or "Protein interactions (STRING)")
-    return fig
-
-
-@ST.styled("activity", after=_finish)
+@ST.styled("modules", after=_finish)
 def soft_threshold(fit, power):
     fig, axes = _subplots((6, 2.6), 1, 2)
     axes[0].plot(fit["power"], fit["r2"], marker="o", ms=3, color=ST.get().colors[0])
@@ -1130,18 +1108,137 @@ def soft_threshold(fit, power):
     return fig
 
 
-@ST.styled("activity", after=_finish)
-def stacked_props(props, title=""):
-    fig, ax = _subplots((max(4, 0.3 * props.shape[1] + 2.5), 3))
-    bottom = np.zeros(props.shape[1])
-    pal = ST.get().colors
-    for i, ct in enumerate(props.index):
-        vals = props.loc[ct].values * 100
-        ax.bar(range(props.shape[1]), vals, bottom=bottom, label=str(ct),
-               color=pal[i % len(pal)] if i < len(pal) else P.CLUSTER_COLORS[i % len(P.CLUSTER_COLORS)])
-        bottom += vals
-    ax.set_xticks(range(props.shape[1]), props.columns, rotation=90)
-    ax.set_ylabel("% of sample")
-    ax.legend(frameon=False, bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=ST.get().export_font_size * 0.8)
-    _title(ax, title or "Estimated cell-type proportions")
+# --------------------------------------------------------------------------- WGCNA
+
+@ST.styled("modules", after=_finish)
+def network(edges, nodes, pos, values, degree, hubs, title="", cbar="kME", labels=None, center=False,
+            size_label="connectivity"):
+    fig, ax = _subplots((5, 4.6))
+    labels = labels or {}
+    idx = {n: i for i, n in enumerate(nodes)}
+    for a, b in edges[["a", "b"]].itertuples(index=False):
+        if a in idx and b in idx:
+            ax.plot([pos[idx[a], 0], pos[idx[b], 0]], [pos[idx[a], 1], pos[idx[b], 1]], color="#c9ccd1", lw=0.5,
+                    zorder=1)
+    vals = np.array([values.get(n, 0.0) for n in nodes], dtype=float)
+    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
+    rel = sizes / (sizes.max() or 1)
+    hub = set(hubs)
+    if center:
+        lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
+        kw = dict(cmap=ST.get().div_cmap, vmin=-lim, vmax=lim)
+    else:
+        kw = dict(cmap=ST.get().seq_cmap)
+    sc = ax.scatter(pos[:, 0], pos[:, 1], s=(12 + rel * 70) * ST.get().point_size, c=vals,
+                    edgecolor=["#222" if n in hub else "#666" for n in nodes],
+                    linewidth=[1.4 if n in hub else 0.3 for n in nodes], zorder=2, **kw)
+    for i, n in enumerate(nodes):
+        if n in hub or len(nodes) <= 60:
+            ax.text(pos[i, 0], pos[i, 1], labels.get(n, n), fontsize=_label_fs() * (1 if n in hub else 0.75),
+                    ha="center", va="bottom", style="italic", zorder=3)
+    fig.colorbar(sc, ax=ax, label=cbar, shrink=0.6)
+    ax.axis("off")
+    _title(ax, title or "Gene network")
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def module_dendrogram(z, bars, title=""):
+    from scipy.cluster.hierarchy import dendrogram
+
+    from labseq.analysis.coexpression import color_hex
+
+    nb = len(bars)
+    fig = _figure((7, 3.2))
+    axes = fig.subplots(1 + nb, 1, gridspec_kw={"height_ratios": [6] + [0.5] * nb, "hspace": 0.06})
+    axes = np.atleast_1d(axes)
+    d = dendrogram(z, ax=axes[0], no_labels=True, color_threshold=0, above_threshold_color="#333333",
+                   link_color_func=lambda _k: "#333333")
+    for coll in axes[0].collections:
+        coll.set_linewidth(0.4)
+    leaves = d["leaves"]
+    axes[0].set_ylabel("1 - TOM")
+    axes[0].spines["bottom"].set_visible(False)
+    axes[0].set_xticks([])
+    for ax, (name, mods) in zip(axes[1:], bars.items(), strict=True):
+        m = np.asarray(mods)[leaves]
+        levels = sorted({int(x) for x in m})
+        ax.imshow([[levels.index(int(x)) for x in m]], aspect="auto",
+                  cmap=ListedColormap([color_hex(x) for x in levels]), vmin=0, vmax=max(len(levels) - 1, 1),
+                  interpolation="nearest")
+        ax.set_xticks([])
+        ax.set_yticks([0])
+        ax.set_yticklabels([name])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    _title(axes[0], title or "Gene dendrogram and module colours")
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def module_sizes(sizes, title=""):
+    from labseq.analysis.coexpression import color_hex, color_name
+
+    s = sizes.sort_values()
+    fig, ax = _subplots((3.4, 0.6 + 0.22 * len(s)))
+    ax.barh([f"M{m} {color_name(m)}" for m in s.index], s.values, color=[color_hex(m) for m in s.index],
+            edgecolor="#333", linewidth=0.4)
+    ax.set_xlabel("Genes")
+    _title(ax, title or "Module sizes")
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def mm_vs_gs(df, module, trait, color, n_labels=10, title=""):
+    from scipy.stats import pearsonr
+
+    x, y = df["kME"].abs(), df["GS"].abs()
+    r, p = pearsonr(x, y) if len(df) > 2 else (np.nan, np.nan)
+    fig, ax = _subplots((3.4, 3.2))
+    ax.scatter(x, y, s=_ps(12), color=color, alpha=0.8 * ST.get().opacity, edgecolor="#333", linewidth=0.3)
+    top = df.assign(s=x * y).sort_values("s", ascending=False).head(n_labels)
+    for g, xx, yy in zip(top["gene_name"], top["kME"].abs(), top["GS"].abs(), strict=True):
+        ax.text(xx, yy, g, fontsize=_label_fs(), style="italic", ha="center", va="bottom")
+    ax.set_xlim(0, 1.02)
+    ax.set_ylim(0, 1.02)
+    ax.set_xlabel(f"Module membership in {module} (|kME|)")
+    ax.set_ylabel(f"Gene significance for {trait} (|r|)")
+    _title(ax, title or f"{module}: r = {r:.2f}, {P._pfmt(p)}")
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def tom_heatmap(tom, modules, title=""):
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+
+    from labseq.analysis.coexpression import color_hex
+
+    d = np.clip(1 - tom.values.astype(float), 0, 1)
+    np.fill_diagonal(d, 0)
+    order = leaves_list(linkage(squareform((d + d.T) / 2, checks=False), method="average")) if len(tom) > 2 \
+        else np.arange(len(tom))
+    t = tom.values.astype(float)[np.ix_(order, order)]
+    np.fill_diagonal(t, np.nan)
+    m = modules.reindex(tom.index).values[order]
+    levels = sorted({int(x) for x in m})
+    cmap = ListedColormap([color_hex(x) for x in levels])
+    codes = np.array([levels.index(int(x)) for x in m])
+    fig = _figure((4.6, 4.4))
+    gs = fig.add_gridspec(2, 3, width_ratios=[0.04, 1, 0.05], height_ratios=[0.04, 1], wspace=0.02, hspace=0.02)
+    top, left, main, cb = fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1]), \
+        fig.add_subplot(gs[1, 2])
+    vmax = float(np.nanquantile(t, 0.99)) if np.isfinite(t).any() else 1
+    im = main.imshow(t, cmap=ST.get().seq_cmap, vmin=0, vmax=vmax, aspect="auto", interpolation="nearest")
+    top.imshow(codes[None, :], cmap=cmap, vmin=0, vmax=max(len(levels) - 1, 1), aspect="auto",
+               interpolation="nearest")
+    left.imshow(codes[:, None], cmap=cmap, vmin=0, vmax=max(len(levels) - 1, 1), aspect="auto",
+                interpolation="nearest")
+    for ax in (top, left, main):
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    fig.colorbar(im, cax=cb, label="TOM")
+    _title(top, title or f"Topological overlap ({len(tom)} sampled module genes)")
     return fig

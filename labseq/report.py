@@ -12,6 +12,7 @@ import pandas as pd
 
 from labseq import __version__
 from labseq.core.workspace import Workspace
+from labseq.references import REFS
 
 
 def _ver(pkg: str) -> str:
@@ -21,45 +22,7 @@ def _ver(pkg: str) -> str:
         return "?"
 
 
-REFERENCES = {
-    "deseq2": "Love MI, Huber W, Anders S. Moderated estimation of fold change and dispersion for RNA-seq data with "
-              "DESeq2. Genome Biol 15, 550 (2014).",
-    "pydeseq2": "Muzellec B, Teleńczuk M, Cabeli V, Andreux M. PyDESeq2: a python package for bulk RNA-seq "
-                "differential expression analysis. Bioinformatics 39, btad547 (2023).",
-    "apeglm": "Zhu A, Ibrahim JG, Love MI. Heavy-tailed prior distributions for sequence count data: removing the "
-              "noise and preserving large differences. Bioinformatics 35, 2084-2092 (2019).",
-    "limma": "Ritchie ME et al. limma powers differential expression analyses for RNA-sequencing and microarray "
-             "studies. Nucleic Acids Res 43, e47 (2015).",
-    "voom": "Law CW, Chen Y, Shi W, Smyth GK. voom: precision weights unlock linear model analysis tools for RNA-seq "
-            "read counts. Genome Biol 15, R29 (2014).",
-    "bh": "Benjamini Y, Hochberg Y. Controlling the false discovery rate: a practical and powerful approach to "
-          "multiple testing. J R Stat Soc B 57, 289-300 (1995).",
-    "gseapy": "Fang Z, Liu X, Peltz G. GSEApy: a comprehensive package for performing gene set enrichment analysis "
-              "in Python. Bioinformatics 39, btac757 (2023).",
-    "gsea": "Subramanian A et al. Gene set enrichment analysis: a knowledge-based approach for interpreting "
-            "genome-wide expression profiles. PNAS 102, 15545-15550 (2005).",
-    "gsva": "Hänzelmann S, Castelo R, Guinney J. GSVA: gene set variation analysis for microarray and RNA-seq data. "
-            "BMC Bioinformatics 14, 7 (2013).",
-    "ssgsea": "Barbie DA et al. Systematic RNA interference reveals that oncogenic KRAS-driven cancers require TBK1. "
-              "Nature 462, 108-112 (2009).",
-    "decoupler": "Badia-i-Mompel P et al. decoupleR: ensemble of computational methods to infer biological "
-                 "activities from omics data. Bioinform Adv 2, vbac016 (2022).",
-    "collectri": "Müller-Dott S et al. Expanding the coverage of regulons from high-confidence prior knowledge for "
-                 "accurate estimation of transcription factor activities. Nucleic Acids Res 51, 10934-10949 (2023).",
-    "progeny": "Schubert M et al. Perturbation-response genes reveal signaling footprints in cancer gene expression. "
-               "Nat Commun 9, 20 (2018).",
-    "hcop": "Yates B et al. HCOP: the HGNC comparison of orthology predictions search tool. Mamm Genome 32, "
-            "467-476 (2021).",
-    "wgcna": "Langfelder P, Horvath S. WGCNA: an R package for weighted correlation network analysis. "
-             "BMC Bioinformatics 9, 559 (2008).",
-    "string": "Szklarczyk D et al. The STRING database in 2023: protein-protein association networks and functional "
-              "enrichment analyses for any sequenced genome of interest. Nucleic Acids Res 51, D638-D646 (2023).",
-    "mcp": "Becht E et al. Estimating the population abundance of tissue-infiltrating immune and stromal cell "
-           "populations using gene expression. Genome Biol 17, 218 (2016).",
-    "rrho": "Cahill KM, Huo Z, Tseng GC, Logan RW, Seney ML. Improved identification of concordant and discordant "
-            "gene expression signatures using an updated rank-rank hypergeometric overlap approach. Sci Rep 8, "
-            "9588 (2018).",
-}
+REFERENCES = {k: f"{r.text} doi:{r.doi}" if r.doi else r.text for k, r in REFS.items()}
 
 
 def _de_paragraph(name: str, r, refs: list[str]) -> str:
@@ -228,47 +191,24 @@ def methods_text(ws: Workspace) -> str:
                 "Benjamini-Hochberg adjusted.", ""]
         refs.append("bh")
 
-    comp = ws.store("composition")
-    if comp:
-        out += ["### Cell-type composition", ""]
-        if any("Marker" in k for k in comp):
-            refs.append("mcp")
-            out += ["Cell-type abundance scores were the mean z-score (across samples, VST expression) of marker "
-                    "genes per cell type, in the spirit of MCP-counter; they rank samples within a cell type and are "
-                    "not proportions.", ""]
-        if any("NNLS" in k for k in comp):
-            out += ["Cell-type proportions were estimated per sample by non-negative least squares regression of "
-                    "CPM-normalised expression on a user-provided signature matrix, normalised to sum to one.", ""]
-
     mods = ws.store("modules")
     if mods:
-        refs.append("wgcna")
+        refs += ["wgcna", "pywgcna", "dynamictreecut"]
         r = list(mods.values())[-1]
         out += ["### Co-expression modules", "",
-                "A weighted gene co-expression network was built following the WGCNA approach (re-implemented in "
-                f"Python): {' '.join(r.log)} Topological overlap dissimilarity was clustered with average linkage. "
-                "Module eigengenes (first principal component of the scaled expression of each module) were "
-                "correlated with sample traits (Pearson); module membership (kME) is each gene's correlation with "
-                "its module eigengene.", ""]
-
-    net = ws.store("ppi")
-    if net:
-        v = list(net.values())[-1]
-        if v.get("source") == "string":
-            refs.append("string")
-            out += ["### Protein interaction network", "",
-                    f"Interactions among the selected genes were retrieved from STRING v12 ({v['species']}, combined "
-                    f"score ≥ {v['min_score'] / 1000:.2f}). Hub genes were ranked by degree and betweenness "
-                    "centrality (Brandes' algorithm).", ""]
-        else:
-            out += ["### Protein interaction network", "",
-                    "A user-provided interaction table was restricted to the selected genes; hub genes were ranked "
-                    "by degree and betweenness centrality.", ""]
+                f"A weighted gene co-expression network was built with WGCNA using PyWGCNA {_ver('PyWGCNA')} "
+                f"(soft threshold with pickSoftThreshold, adjacency, topological overlap with TOMsimilarity, and the "
+                f"dynamic hybrid tree cut with cutreeHybrid) on VST expression: {' '.join(r.log)} Topological "
+                "overlap dissimilarity was clustered with average linkage. Module eigengenes (first principal "
+                "component of the scaled expression of each module) were correlated with sample traits (Pearson); "
+                "module membership (kME) is each gene's correlation with its module eigengene, and intramodular "
+                "connectivity (kWithin) the sum of its adjacencies to the other genes of the module.", ""]
 
     out += ["### Software", "",
             f"IBlabSeq {__version__} (Python), PyDESeq2 {_ver('pydeseq2')}, gseapy {_ver('gseapy')}, "
             f"scipy {_ver('scipy')}, scikit-learn {_ver('scikit-learn')}, pandas {_ver('pandas')}, "
-            f"plotly {_ver('plotly')} and matplotlib {_ver('matplotlib')}.", ""]
+            f"plotly {_ver('plotly')}, matplotlib {_ver('matplotlib')}"
+            + (f" and PyWGCNA {_ver('PyWGCNA')}" if mods else "") + ".", ""]
     refs = list(dict.fromkeys(refs))
     if refs:
         out += ["### References", ""]

@@ -41,9 +41,47 @@ UP_DOWN: dict[str, tuple[str, str]] = {
     "Black / grey": ("#222222", "#888888"),
 }
 
-# Continuous colour maps: names valid in both Plotly and matplotlib.
-DIVERGING = ["RdBu_r", "PuOr_r", "PiYG_r", "BrBG_r", "coolwarm", "bwr"]
-SEQUENTIAL = ["viridis", "magma", "plasma", "cividis", "Blues", "Reds", "YlOrRd", "Greys"]
+# Continuous colour maps (matplotlib names). Plotly figures get the same colours through cscale(), so
+# any matplotlib map works on screen and in exports.
+DIVERGING = {"RdBu_r": "Blue – white – red", "PuOr_r": "Purple – white – orange", "PiYG_r": "Green – white – pink",
+             "BrBG_r": "Teal – white – brown", "PRGn_r": "Green – white – purple", "RdYlBu_r": "Blue – yellow – red",
+             "RdYlGn_r": "Green – yellow – red", "Spectral_r": "Spectral", "coolwarm": "Cool – warm (soft)",
+             "bwr": "Blue – white – red (bright)", "vlag": "Vlag (muted blue – red)", "icefire": "Ice – fire (dark centre)",
+             "seismic": "Seismic (dark ends)"}
+SEQUENTIAL = {"viridis": "Viridis", "magma": "Magma", "inferno": "Inferno", "plasma": "Plasma", "cividis": "Cividis",
+              "mako": "Mako", "rocket": "Rocket", "turbo": "Turbo (rainbow)", "Blues": "Blues", "Reds": "Reds",
+              "Greens": "Greens", "Purples": "Purples", "Oranges": "Oranges", "YlOrRd": "Yellow – orange – red",
+              "YlGnBu": "Yellow – green – blue", "Greys": "Greys"}
+
+
+def _cmap(name: str):
+    import matplotlib
+
+    try:
+        return matplotlib.colormaps[name]
+    except KeyError:
+        try:
+            import seaborn.cm  # noqa: F401 - registers mako, rocket, vlag, icefire
+            return matplotlib.colormaps[name]
+        except Exception:  # noqa: BLE001
+            return matplotlib.colormaps["RdBu_r" if name in DIVERGING else "viridis"]
+
+
+def cmap_name(name: str, reverse: bool = False) -> str:
+    """A colour map name that matplotlib knows (registering seaborn's maps if needed), reversed if asked."""
+    name = name or "viridis"
+    if reverse:
+        name = name[:-2] if name.endswith("_r") else name + "_r"
+    _cmap(name)
+    return name
+
+
+def cscale(name: str, n: int = 11) -> list[list]:
+    """The colour map as a Plotly colorscale ([[0, '#..'], ..., [1, '#..']])."""
+    from matplotlib.colors import to_hex
+
+    cm = _cmap(name)
+    return [[i / (n - 1), to_hex(cm(i / (n - 1)))] for i in range(n)]
 
 # Width of one / two journal columns in mm. Heights follow the plot's own aspect ratio.
 JOURNALS: dict[str, dict[str, float] | None] = {
@@ -71,12 +109,13 @@ PLOT_KINDS: dict[str, str] = {
     "compare": "Compare comparisons (UpSet, Venn, fold change)",
     "ora": "GO & pathway plots",
     "gsea": "GSEA plots",
-    "activity": "TF / pathway activity, scores, modules, networks",
+    "activity": "TF / pathway activity and gene-set scores",
+    "modules": "Co-expression modules (WGCNA)",
 }
 
 # Fields a plot kind may override; everything else is shared by all plots.
 OVERRIDABLE = ("palette", "up_down", "up_color", "down_color", "ns_color", "highlight_color", "diverging",
-               "sequential", "font_size", "export_font_size", "title_scale", "label_size", "point_size",
+               "sequential", "reverse_diverging", "reverse_sequential", "font_size", "export_font_size", "title_scale", "label_size", "point_size",
                "opacity", "grid", "legend", "height_scale", "export_scale", "outline")
 LEGENDS = ["auto", "right", "bottom", "top", "none"]
 
@@ -91,6 +130,8 @@ class FigureStyle:
     up_down: str = "Red / blue"
     diverging: str = "RdBu_r"
     sequential: str = "viridis"
+    reverse_diverging: bool = False
+    reverse_sequential: bool = False
     font: str = "Arial"
     font_size: float = 13.0  # interactive (screen) base size, px
     export_font_size: float = 8.0  # static export base size, pt
@@ -112,6 +153,8 @@ class FigureStyle:
     height_scale: float = 1.0  # screen plot height multiplier
     export_scale: float = 1.0  # export height multiplier (width follows the journal preset)
     outline: bool = False  # thin dark outline around points
+    line_scale: float = 1.0  # axis and line widths (thicker for slides and posters)
+    background: str = "white"  # "white", or "dark" for dark slides (screen and exports)
     kinds: dict[str, dict[str, Any]] = field(default_factory=dict)  # plot kind -> overridden fields
 
     # --------------------------------------------------------------- colours
@@ -157,6 +200,24 @@ class FigureStyle:
         self.group_colors = {}
         if levels:
             self.group_order = [str(x) for x in levels]
+
+    @property
+    def div_cmap(self) -> str:
+        """Diverging map name with the reverse switch applied (matplotlib)."""
+        return cmap_name(self.diverging, self.reverse_diverging)
+
+    @property
+    def seq_cmap(self) -> str:
+        return cmap_name(self.sequential, self.reverse_sequential)
+
+    @property
+    def div_scale(self) -> list[list]:
+        """Diverging colours for Plotly."""
+        return cscale(self.div_cmap)
+
+    @property
+    def seq_scale(self) -> list[list]:
+        return cscale(self.seq_cmap)
 
     # ------------------------------------------------------- plot kinds
     def for_kind(self, kind: str | None) -> FigureStyle:
@@ -211,18 +272,104 @@ class FigureStyle:
             "figure.dpi": 100,
             "savefig.dpi": self.dpi,
             "axes.prop_cycle": __import__("cycler").cycler(color=self.colors),
-            "image.cmap": self.sequential,
+            "image.cmap": self.seq_cmap,
             "axes.grid": bool(self.grid),
             "grid.color": "#e3e5e8",
             "grid.linewidth": 0.5,
             "axes.axisbelow": True,
+            "axes.linewidth": 0.8 * self.line_scale,
+            "lines.linewidth": 1.5 * self.line_scale,
+            "xtick.major.width": 0.8 * self.line_scale,
+            "ytick.major.width": 0.8 * self.line_scale,
+            **(_DARK_RC if self.background == "dark" else {"savefig.facecolor": "white"}),
         }
+
+    # ------------------------------------------------------------------ resets and presets
+    def reset_defaults(self) -> None:
+        """Every look setting back to the app's defaults, for all figures (plot kinds lose their own settings).
+        Journal width, resolution and hand-picked group colours are kept."""
+        d = FigureStyle()
+        for f in (*OVERRIDABLE, "font", "line_scale", "background"):
+            setattr(self, f, getattr(d, f))
+        self.kinds = {}
+
+    def reset_kind_defaults(self, kind: str) -> None:
+        """One plot kind back to the app's defaults, whatever the settings of all figures are."""
+        d = FigureStyle()
+        self.kinds[kind] = {f: getattr(d, f) for f in OVERRIDABLE if getattr(self, f) != getattr(d, f)}
+        if not self.kinds[kind]:
+            self.kinds.pop(kind)
+
+    def apply_preset(self, name: str) -> None:
+        """A plot theme preset (Classic, Minimal, Presentation, Poster, Dark slides) on top of the defaults."""
+        keep = (self.journal, self.custom_width_mm, self.dpi, self.palette, self.diverging, self.sequential,
+                self.reverse_diverging, self.reverse_sequential, self.up_down, self.up_color, self.down_color)
+        self.reset_defaults()
+        (self.journal, self.custom_width_mm, self.dpi, self.palette, self.diverging, self.sequential,
+         self.reverse_diverging, self.reverse_sequential, self.up_down, self.up_color, self.down_color) = keep
+        for k, v in PLOT_PRESETS[name].items():
+            setattr(self, k, v)
 
     def apply_journal(self) -> None:
         """Pick the text size a journal preset expects."""
         j = JOURNALS.get(self.journal)
         if j:
             self.export_font_size = float(j["font"])
+
+
+_DARK_RC = {"figure.facecolor": "#1b1d22", "axes.facecolor": "#1b1d22", "savefig.facecolor": "#1b1d22",
+            "text.color": "#f2f3f5", "axes.labelcolor": "#f2f3f5", "axes.edgecolor": "#c9ccd1",
+            "xtick.color": "#c9ccd1", "ytick.color": "#c9ccd1", "grid.color": "#3a3f47",
+            "legend.labelcolor": "#f2f3f5"}
+
+# Plot theme presets: a starting point; every setting can still be changed afterwards.
+PLOT_PRESETS: dict[str, dict[str, Any]] = {
+    "Classic": {"grid": True, "outline": True, "legend": "auto"},
+    "Minimal": {"grid": False, "outline": False, "line_scale": 0.8, "title_scale": 1.0},
+    "Presentation": {"font_size": 18.0, "export_font_size": 14.0, "title_scale": 1.25, "label_size": 1.0,
+                     "point_size": 1.6, "line_scale": 1.8, "height_scale": 1.2},
+    "Poster": {"font_size": 22.0, "export_font_size": 20.0, "title_scale": 1.3, "label_size": 1.0,
+               "point_size": 2.0, "line_scale": 2.2, "height_scale": 1.3, "journal": "Poster / slides (240 mm)"},
+    "Dark slides": {"font_size": 18.0, "export_font_size": 14.0, "title_scale": 1.25, "label_size": 1.0,
+                    "point_size": 1.6, "line_scale": 1.8, "height_scale": 1.2, "background": "dark"},
+}
+PRESET_HELP = {
+    "Classic": "White background, light grid, outlined points.",
+    "Minimal": "No grid, thin lines, smaller titles.",
+    "Presentation": "Bigger text, points and thicker lines for slides.",
+    "Poster": "Large text and points, 240 mm wide exports.",
+    "Dark slides": "Like Presentation, on a dark background on screen and in exports.",
+}
+
+# Settings each plot kind actually uses. The others are shown greyed out under that plot.
+ALWAYS = {"font_size", "export_font_size", "title_scale", "height_scale", "export_scale"}
+USES: dict[str, set[str]] = {
+    "volcano": {"up_down", "up_color", "down_color", "ns_color", "highlight_color", "point_size", "opacity",
+                "outline", "label_size", "legend", "grid"},
+    "ma": {"up_down", "up_color", "down_color", "ns_color", "highlight_color", "point_size", "opacity",
+           "outline", "label_size", "legend", "grid"},
+    "heatmap": {"palette", "diverging", "reverse_diverging", "sequential", "reverse_sequential", "label_size",
+                "legend"},
+    "gene": {"palette", "point_size", "opacity", "outline", "legend", "grid", "highlight_color"},
+    "qc": {"palette", "point_size", "opacity", "outline", "label_size", "legend", "grid", "sequential",
+           "reverse_sequential", "diverging", "reverse_diverging"},
+    "compare": {"palette", "up_down", "up_color", "down_color", "ns_color", "highlight_color", "point_size",
+                "opacity", "outline", "label_size", "legend", "grid", "diverging", "reverse_diverging",
+                "sequential", "reverse_sequential"},
+    "ora": {"sequential", "reverse_sequential", "diverging", "reverse_diverging", "point_size", "label_size",
+            "legend", "grid", "palette"},
+    "gsea": {"up_down", "up_color", "down_color", "diverging", "reverse_diverging", "sequential",
+             "reverse_sequential", "point_size", "label_size", "legend", "grid"},
+    "activity": {"palette", "up_down", "up_color", "down_color", "diverging", "reverse_diverging", "sequential",
+                 "reverse_sequential", "point_size", "opacity", "outline", "legend", "grid", "label_size"},
+    "modules": {"palette", "diverging", "reverse_diverging", "sequential", "reverse_sequential", "point_size",
+                "opacity", "outline", "label_size", "legend", "grid"},
+}
+
+
+def uses(kind: str | None, name: str) -> bool:
+    """Whether plots of ``kind`` use setting ``name`` (all settings apply when no kind is given)."""
+    return kind is None or kind not in USES or name in ALWAYS or name in USES[kind]
 
 
 _ACTIVE = FigureStyle()
@@ -285,8 +432,8 @@ def theme() -> str:
 
 
 def dark_plots() -> bool:
-    """Interactive plots on a dark background (only in the full dark theme)."""
-    return _THEME == "dark"
+    """Interactive plots on a dark background (the full dark theme, or the Dark slides plot preset)."""
+    return _THEME == "dark" or _ACTIVE.background == "dark"
 
 
 def ink() -> str:

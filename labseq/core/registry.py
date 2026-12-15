@@ -20,7 +20,7 @@ from importlib.metadata import entry_points
 from labseq.core.workspace import Workspace
 
 # Navigation sections, in display order.
-CATEGORIES = ["Data", "Bulk RNA-seq", "Gene sets & pathways", "Output"]
+CATEGORIES = ["Home", "Data", "Bulk RNA-seq", "Gene sets & pathways", "Output"]
 
 DATA_KINDS = {
     "counts": "a count matrix (Import data)",

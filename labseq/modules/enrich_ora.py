@@ -94,7 +94,7 @@ def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, labe
 
 class EnrichORA(Module):
     def render(self, ws: Workspace) -> None:
-        st.title("What do these genes have in common?")
+        st.title("GO & pathway enrichment")
         st.write("Over-representation of GO terms, pathways or your own gene sets among up- and "
                  "down-regulated genes, or among any saved gene list (for example heatmap clusters). "
                  "The background is every gene that was tested.")

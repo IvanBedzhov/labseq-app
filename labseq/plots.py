@@ -88,8 +88,11 @@ def _layout(fig: go.Figure, title: str = "", height: int = 460, **kw) -> go.Figu
         legend=legend, colorway=s.colors, paper_bgcolor=ST.paper(), plot_bgcolor=ST.paper(),
         showlegend=False if s.legend == "none" else show, **kw,
     )
-    fig.update_xaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False)
-    fig.update_yaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False)
+    lw = max(0.5, float(s.line_scale))
+    fig.update_xaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False,
+                     linewidth=lw, tickwidth=lw)
+    fig.update_yaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False,
+                     linewidth=lw, tickwidth=lw)
     return fig
 
 
@@ -343,15 +346,16 @@ def _annotation_codes(samples: pd.DataFrame | None, cols: list[str], annotate: l
     return out
 
 
-def heat_range(hm: HeatmapData, clip: float = 2.5) -> tuple[float | None, float | None, float | None, str]:
-    """(zmin, zmax, zmid, colormap) for a heatmap scale."""
+def heat_range(hm: HeatmapData, clip: float = 2.5, mpl: bool = False) -> tuple:
+    """(zmin, zmax, zmid, colours) for a heatmap scale: a Plotly colourscale, or a matplotlib colormap name."""
     s = ST.get()
+    div, seq = (s.div_cmap, s.seq_cmap) if mpl else (s.div_scale, s.seq_scale)
     if hm.scale == "zscore":
-        return -clip, clip, 0.0, s.diverging
+        return -clip, clip, 0.0, div
     if hm.scale == "centered":
         m = float(np.nanquantile(np.abs(hm.values.values), 0.98)) or 1.0
-        return -m, m, 0.0, s.diverging
-    return None, float(np.nanquantile(hm.values.values, 0.99)), None, s.sequential
+        return -m, m, 0.0, div
+    return None, float(np.nanquantile(hm.values.values, 0.99)), None, seq
 
 
 @ST.styled("heatmap", after=_tag)
@@ -677,7 +681,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
     fig = go.Figure(go.Scatter(
         x=d[x], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(d["n_overlap"], 3, None) ** 0.5 * 5 * ST.get().point_size,
-                    color=d["neg_log10_padj"], colorscale=ST.get().sequential,
+                    color=d["neg_log10_padj"], colorscale=ST.get().seq_scale,
                     colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["overlap"], d["padj"], d["genes"]], axis=-1),
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
@@ -692,7 +696,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
     d = _ora_prepare(table).head(top).iloc[::-1]
     fig = go.Figure(go.Bar(
         x=d[x], y=[_short(t, label_len) for t in d["term"]], orientation="h",
-        marker=dict(color=d["neg_log10_padj"], colorscale=ST.get().sequential, colorbar=dict(title="-log10 padj")),
+        marker=dict(color=d["neg_log10_padj"], colorscale=ST.get().seq_scale, colorbar=dict(title="-log10 padj")),
         text=d["n_overlap"], textposition="inside",
         customdata=np.stack([d["overlap"], d["padj"]], axis=-1),
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
@@ -719,7 +723,7 @@ def ora_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "
     fig = go.Figure(go.Scatter(
         x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(d["gene_ratio"].astype(float), 0.005, None) ** 0.5 * 60 * ST.get().point_size,
-                    color=-np.log10(d["padj"].astype(float).clip(lower=1e-300)), colorscale=ST.get().sequential,
+                    color=-np.log10(d["padj"].astype(float).clip(lower=1e-300)), colorscale=ST.get().seq_scale,
                     colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["padj"], d["n"]], axis=-1) if len(d) else None,
         hovertemplate="%{y}<br>%{x}<br>padj %{customdata[0]:.2e} · %{customdata[1]} genes<extra></extra>",
@@ -747,11 +751,11 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
     sizes = np.clip(pd.to_numeric(t[size_col], errors="coerce").fillna(5).values, 3, None) ** 0.5 * 4 * ST.get().point_size
     if color == "NES":
         cvals = t["NES"].values
-        cs, cmid, ctitle = ST.get().diverging, 0, "NES"
+        cs, cmid, ctitle = ST.get().div_scale, 0, "NES"
     else:
         pcol = "padj" if "padj" in t.columns else "fdr"
         cvals = -np.log10(t[pcol].astype(float).clip(lower=1e-300)).values
-        cs, cmid, ctitle = ST.get().sequential, None, f"-log10 {pcol}"
+        cs, cmid, ctitle = ST.get().seq_scale, None, f"-log10 {pcol}"
     fig.add_trace(go.Scatter(
         x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=[_short(x, label_len) for x in sim.index],
         textposition="top center", textfont=dict(size=ST.get().font_size * 0.7),
@@ -768,7 +772,7 @@ def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) 
     """Terms x genes; cell colour = log2FC of the gene where it belongs to the term."""
     lim = float(np.nanmax(np.abs(m.values))) if np.isfinite(m.values).any() else 1
     fig = go.Figure(go.Heatmap(z=m.values, x=list(m.columns), y=[_short(t, label_len) for t in m.index],
-                               colorscale=ST.get().diverging, zmid=0, zmin=-lim, zmax=lim,
+                               colorscale=ST.get().div_scale, zmid=0, zmin=-lim, zmax=lim,
                                colorbar=dict(title="log2FC"), hoverongaps=False,
                                hovertemplate="%{x}<br>%{y}<br>log2FC %{z:.2f}<extra></extra>"))
     fig.update_yaxes(autorange="reversed")
@@ -809,7 +813,7 @@ def gsea_dotplot(table: pd.DataFrame, top: int = 10, title: str = "", label_len:
     fig = go.Figure(go.Scatter(
         x=d["NES"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(le, 1, None) ** 0.5 * 4 * ST.get().point_size,
-                    color=-np.log10(d["fdr"].clip(lower=1e-4)), colorscale=ST.get().sequential,
+                    color=-np.log10(d["fdr"].clip(lower=1e-4)), colorscale=ST.get().seq_scale,
                     colorbar=dict(title="-log10 FDR"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["fdr"], le], axis=-1),
         hovertemplate="%{y}<br>NES %{x:.2f}<br>FDR %{customdata[0]:.3f}<br>%{customdata[1]} leading-edge genes"
@@ -915,7 +919,7 @@ def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: 
     fig.add_trace(go.Heatmap(
         z=m.values, x=[_short(str(c), 30) for c in m.columns] if not annot else list(m.columns),
         y=[_short(str(r), label_len) for r in m.index],
-        colorscale=s.diverging if center else s.sequential, zmid=0 if center else None,
+        colorscale=s.div_scale if center else s.seq_scale, zmid=0 if center else None,
         zmin=-lim if center else None, zmax=lim if center else None, colorbar=dict(title=cbar),
         text=text.values if text is not None else None, texttemplate="%{text}" if text is not None else None,
         hovertemplate="%{y}<br>%{x}<br>%{z:.2f}<extra></extra>"), row=rows, col=1)
@@ -936,6 +940,10 @@ def matrix_heatmap(m: pd.DataFrame, title: str = "", center: bool = True, cbar: 
     """Rows x columns of scores (TF activity per sample, gene-set scores, module-trait correlations…)."""
     return _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, cluster_rows, cluster_cols,
                            1.0 if cbar == "r" else None)
+
+
+# the same heatmap drawn with the settings of co-expression module plots
+module_heatmap = ST.styled("modules", after=_tag)(matrix_heatmap.__wrapped__)
 
 
 @ST.styled("compare", after=_tag)
@@ -1078,7 +1086,7 @@ def de_summary(summ: pd.DataFrame, title: str = "") -> go.Figure:
 
 @ST.styled("compare", after=_tag)
 def rrho_map(mat: np.ndarray, edges: np.ndarray, name_a: str, name_b: str, title: str = "") -> go.Figure:
-    fig = go.Figure(go.Heatmap(z=mat, x=list(edges), y=list(edges), colorscale=ST.get().sequential,
+    fig = go.Figure(go.Heatmap(z=mat, x=list(edges), y=list(edges), colorscale=ST.get().seq_scale,
                                colorbar=dict(title="-log10 p"),
                                hovertemplate="first %{x} genes · second %{y} genes<br>-log10 p %{z:.1f}<extra></extra>"))
     n = int(edges[-1] + edges[0]) if len(edges) else 0
@@ -1138,7 +1146,7 @@ def gsea_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = 
     fig = go.Figure(go.Scatter(
         x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(-np.log10(d["fdr"].astype(float).clip(lower=1e-4)), 0.3, None) * 7 * ST.get().point_size,
-                    color=d["NES"], colorscale=ST.get().diverging, cmid=0, cmin=-lim, cmax=lim,
+                    color=d["NES"], colorscale=ST.get().div_scale, cmid=0, cmin=-lim, cmax=lim,
                     colorbar=dict(title="NES"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["NES"], d["fdr"]], axis=-1) if len(d) else None,
         hovertemplate="%{y}<br>%{x}<br>NES %{customdata[0]:.2f} · FDR %{customdata[1]:.3f}<extra></extra>"))
@@ -1180,36 +1188,7 @@ def target_scatter(tt: pd.DataFrame, source: str) -> go.Figure:
     return _layout(fig, f"Targets of {source}", height=440)
 
 
-@ST.styled("activity", after=_tag)
-def ppi_network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, lfc: Mapping[str, float],
-                degree: Mapping[str, int], hubs: list[str], title: str = "") -> go.Figure:
-    idx = {n: i for i, n in enumerate(nodes)}
-    ex, ey = [], []
-    for a, b in edges[["a", "b"]].itertuples(index=False):
-        if a in idx and b in idx:
-            ex += [pos[idx[a], 0], pos[idx[b], 0], None]
-            ey += [pos[idx[a], 1], pos[idx[b], 1], None]
-    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#4a505a" if ST.dark_plots() else "#c9ccd1",
-                                                                  width=0.8), hoverinfo="skip", showlegend=False))
-    vals = np.array([lfc.get(n, 0.0) for n in nodes], dtype=float)
-    lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
-    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
-    hub = set(hubs)
-    fig.add_trace(go.Scatter(
-        x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=[n if (n in hub or len(nodes) <= 60) else "" for n in nodes],
-        textposition="top center", textfont=dict(size=ST.get().font_size * 0.75),
-        marker=dict(size=(6 + np.sqrt(sizes) * 4) * ST.get().point_size, color=vals, colorscale=ST.get().diverging,
-                    cmid=0, cmin=-lim, cmax=lim, colorbar=dict(title="log2FC"),
-                    line=dict(width=[2.5 if n in hub else 0.5 for n in nodes], color=ST.ink())),
-        customdata=np.stack([nodes, sizes, vals], axis=-1),
-        hovertemplate="%{customdata[0]}<br>%{customdata[1]} partners<br>log2FC %{customdata[2]:.2f}<extra></extra>",
-        showlegend=False))
-    fig.update_xaxes(visible=False)
-    fig.update_yaxes(visible=False)
-    return _layout(fig, title or "Protein interactions (STRING)", height=640)
-
-
-@ST.styled("activity", after=_tag)
+@ST.styled("modules", after=_tag)
 def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
     fig = make_subplots(rows=1, cols=2, subplot_titles=["Scale-free fit (R²)", "Mean connectivity"])
     fig.add_trace(go.Scatter(x=fit["power"], y=fit["r2"], mode="lines+markers+text", text=fit["power"],
@@ -1225,15 +1204,154 @@ def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
     return _layout(fig, f"Choosing the power (picked: {power})", height=360)
 
 
-@ST.styled("activity", after=_tag)
-def stacked_props(props: pd.DataFrame, title: str = "") -> go.Figure:
-    """Cell-type proportions (cell types x samples) as stacked bars."""
-    fig = go.Figure()
-    pal = ST.get().colors
-    for i, ct in enumerate(props.index):
-        fig.add_trace(go.Bar(x=list(props.columns), y=props.loc[ct] * 100, name=str(ct),
-                             marker_color=pal[i % len(pal)] if i < len(pal) else CLUSTER_COLORS[i % len(CLUSTER_COLORS)],
-                             hovertemplate=f"{ct}<br>%{{x}}<br>%{{y:.1f}}%<extra></extra>"))
-    fig.update_layout(barmode="stack")
-    fig.update_yaxes(title="% of sample", range=[0, 100])
-    return _layout(fig, title or "Estimated cell-type proportions", height=440)
+# --------------------------------------------------------------------------- WGCNA
+
+def _pfmt(p: float) -> str:
+    return "p = n/a" if not np.isfinite(p) else (f"p = {p:.1g}" if p > 1e-300 else "p < 1e-300")
+
+
+def _module_colors(mods) -> tuple[list[int], list[str]]:
+    from labseq.analysis.coexpression import color_hex
+
+    levels = sorted({int(m) for m in mods})
+    return levels, [color_hex(m) for m in levels]
+
+
+@ST.styled("modules", after=_tag)
+def network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, values: Mapping[str, float],
+            degree: Mapping[str, float], hubs: list[str], title: str = "", cbar: str = "kME",
+            labels: Mapping[str, str] | None = None, center: bool = False, size_label: str = "connectivity") \
+        -> go.Figure:
+    """Gene network: node colour = ``values`` (e.g. kME), node size = ``degree``, hubs outlined and labelled."""
+    idx = {n: i for i, n in enumerate(nodes)}
+    labels = labels or {}
+    ex, ey = [], []
+    for a, b in edges[["a", "b"]].itertuples(index=False):
+        if a in idx and b in idx:
+            ex += [pos[idx[a], 0], pos[idx[b], 0], None]
+            ey += [pos[idx[a], 1], pos[idx[b], 1], None]
+    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#4a505a" if ST.dark_plots() else "#c9ccd1",
+                                                                  width=0.8), hoverinfo="skip", showlegend=False))
+    vals = np.array([values.get(n, 0.0) for n in nodes], dtype=float)
+    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
+    rel = sizes / (sizes.max() or 1)
+    hub = set(hubs)
+    names = [labels.get(n, n) for n in nodes]
+    if center:
+        lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
+        crange = dict(cmid=0, cmin=-lim, cmax=lim, colorscale=ST.get().div_scale)
+    else:
+        crange = dict(colorscale=ST.get().seq_scale)
+    fig.add_trace(go.Scatter(
+        x=pos[:, 0], y=pos[:, 1], mode="markers+text",
+        text=[nm if (n in hub or len(nodes) <= 60) else "" for n, nm in zip(nodes, names, strict=True)],
+        textposition="top center", textfont=dict(size=ST.get().font_size * 0.75 * ST.get().label_size / 0.85),
+        marker=dict(size=(8 + rel * 22) * ST.get().point_size, color=vals, colorbar=dict(title=cbar),
+                    line=dict(width=[2.5 if n in hub else 0.5 for n in nodes], color=ST.ink()), **crange),
+        customdata=np.stack([names, np.round(sizes, 2), np.round(vals, 3)], axis=-1),
+        hovertemplate="%{customdata[0]}<br>" + size_label + " %{customdata[1]}<br>" + cbar
+                      + " %{customdata[2]}<extra></extra>", showlegend=False))
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    return _layout(fig, title or "Gene network", height=640)
+
+
+@ST.styled("modules", after=_tag)
+def module_dendrogram(z: np.ndarray, bars: Mapping[str, np.ndarray], title: str = "") -> go.Figure:
+    """Gene tree (1 - TOM) with one colour bar per module assignment (e.g. dynamic tree cut, merged)."""
+    from scipy.cluster.hierarchy import dendrogram
+
+    d = dendrogram(z, no_plot=True)
+    leaves = d["leaves"]
+    xs, ys = [], []
+    for ic, dc in zip(d["icoord"], d["dcoord"], strict=True):
+        xs += [*ic, None]
+        ys += [*dc, None]
+    nb = len(bars)
+    fig = make_subplots(rows=1 + nb, cols=1, shared_xaxes=True, vertical_spacing=0.01,
+                        row_heights=[0.78] + [0.22 / max(nb, 1)] * nb)
+    fig.add_trace(go.Scattergl(x=xs, y=ys, mode="lines", line=dict(color=ST.ink(), width=0.6), hoverinfo="skip",
+                               showlegend=False), row=1, col=1)
+    xpos = [5 + 10 * i for i in range(len(leaves))]
+    for r, (name, mods) in enumerate(bars.items(), start=2):
+        m = np.asarray(mods)[leaves]
+        levels, cols = _module_colors(m)
+        codes = [levels.index(int(x)) for x in m]
+        from labseq.analysis.coexpression import color_name
+
+        fig.add_trace(go.Heatmap(z=[codes], x=xpos, y=[name], colorscale=_discrete_scale(cols), showscale=False,
+                                 zmin=-0.5, zmax=len(levels) - 0.5,
+                                 customdata=[[f"M{int(x)} {color_name(int(x))}" if x > 0 else "grey (no module)"
+                                              for x in m]],
+                                 hovertemplate="%{customdata}<extra></extra>"), row=r, col=1)
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(title="1 - TOM", row=1, col=1)
+    return _layout(fig, title or "Gene dendrogram and module colours", height=480)
+
+
+@ST.styled("modules", after=_tag)
+def module_sizes(sizes: pd.Series, title: str = "") -> go.Figure:
+    """Genes per module (index: module number), bars in module colours."""
+    from labseq.analysis.coexpression import color_hex, color_name
+
+    s = sizes.sort_values()
+    fig = go.Figure(go.Bar(x=s.values, y=[f"M{m} {color_name(m)}" for m in s.index], orientation="h",
+                           marker=dict(color=[color_hex(m) for m in s.index], line=dict(color=ST.ink(), width=0.5)),
+                           hovertemplate="%{y}: %{x} genes<extra></extra>", showlegend=False))
+    fig.update_xaxes(title="Genes")
+    return _layout(fig, title or "Module sizes", height=max(260, 28 * len(s) + 120))
+
+
+@ST.styled("modules", after=_tag)
+def mm_vs_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: int = 10,
+             title: str = "") -> go.Figure:
+    """Module membership (|kME|) vs gene significance (|r| with a trait) for the genes of one module.
+
+    ``df``: gene_name, kME, GS."""
+    from scipy.stats import pearsonr
+
+    x, y = df["kME"].abs(), df["GS"].abs()
+    r, p = pearsonr(x, y) if len(df) > 2 else (np.nan, np.nan)
+    top = set(df.assign(s=x * y).sort_values("s", ascending=False)["gene_name"].head(n_labels))
+    fig = go.Figure(go.Scatter(
+        x=x, y=y, mode="markers+text", text=[g if g in top else "" for g in df["gene_name"]],
+        textposition="top center", textfont=dict(size=ST.get().font_size * ST.get().label_size),
+        marker=dict(color=color, size=7 * ST.get().point_size, opacity=0.8 * ST.get().opacity,
+                    line=dict(color=ST.ink(), width=0.5)),
+        customdata=df["gene_name"], hovertemplate="%{customdata}<br>|kME| %{x:.2f}<br>|GS| %{y:.2f}<extra></extra>",
+        showlegend=False))
+    fig.update_xaxes(title=f"Module membership in {module} (|kME|)", range=[0, 1.02])
+    fig.update_yaxes(title=f"Gene significance for {trait} (|r|)", range=[0, 1.02])
+    return _layout(fig, title or f"{module}: membership vs significance (r = {r:.2f}, {_pfmt(p)})", height=480)
+
+
+@ST.styled("modules", after=_tag)
+def tom_heatmap(tom: pd.DataFrame, modules: pd.Series, title: str = "") -> go.Figure:
+    """Topological overlap of a sample of module genes, clustered, with module colour bars."""
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+
+    d = np.clip(1 - tom.values.astype(float), 0, 1)
+    np.fill_diagonal(d, 0)
+    order = leaves_list(linkage(squareform((d + d.T) / 2, checks=False), method="average")) if len(tom) > 2 \
+        else np.arange(len(tom))
+    t = tom.values.astype(float)[np.ix_(order, order)]
+    np.fill_diagonal(t, np.nan)
+    m = modules.reindex(tom.index).values[order]
+    levels, cols = _module_colors(m)
+    codes = [levels.index(int(x)) for x in m]
+    fig = make_subplots(rows=2, cols=2, row_heights=[0.04, 0.96], column_widths=[0.04, 0.96],
+                        horizontal_spacing=0.005, vertical_spacing=0.005, shared_xaxes=True, shared_yaxes=True)
+    idx = list(range(len(order)))
+    fig.add_trace(go.Heatmap(z=[codes], x=idx, colorscale=_discrete_scale(cols), showscale=False, zmin=-0.5,
+                             zmax=len(levels) - 0.5, hoverinfo="skip"), row=1, col=2)
+    fig.add_trace(go.Heatmap(z=[[c] for c in codes], y=idx, colorscale=_discrete_scale(cols), showscale=False,
+                             zmin=-0.5, zmax=len(levels) - 0.5, hoverinfo="skip"), row=2, col=1)
+    names = np.array(tom.index)[order]
+    fig.add_trace(go.Heatmap(z=t, x=idx, y=idx, colorscale=ST.get().seq_scale, zmin=0,
+                             zmax=float(np.nanquantile(t, 0.99)) if np.isfinite(t).any() else 1,
+                             colorbar=dict(title="TOM"), customdata=np.broadcast_to(names, t.shape),
+                             hovertemplate="%{customdata}<br>TOM %{z:.3f}<extra></extra>"), row=2, col=2)
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False, autorange="reversed")
+    return _layout(fig, title or f"Topological overlap ({len(tom)} sampled module genes)", height=620)

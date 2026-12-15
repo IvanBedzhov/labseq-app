@@ -19,13 +19,14 @@ CONTROL_WORDS = ("wt", "wildtype", "wild_type", "wild-type", "control", "ctrl", 
                  "veh", "dmso", "pbs", "mock", "naive", "baseline", "sham", "scr", "scramble", "sgnt", "shctrl", "day0")
 TABLE_COLS = ["gene_name", "baseMean", "log2FoldChange", "log2FoldChange_shrunk", "lfcSE", "stat", "pvalue", "padj"]
 NUM = {
-    "pvalue": st.column_config.NumberColumn(format="%.2e"),
-    "padj": st.column_config.NumberColumn(format="%.2e"),
-    "baseMean": st.column_config.NumberColumn("mean count", format="%.1f"),
-    "log2FoldChange": st.column_config.NumberColumn("log2FC", format="%.2f"),
-    "log2FoldChange_shrunk": st.column_config.NumberColumn("log2FC shrunk", format="%.2f"),
-    "lfcSE": st.column_config.NumberColumn(format="%.3f"),
-    "stat": st.column_config.NumberColumn(format="%.2f"),
+    "pvalue": st.column_config.NumberColumn(format="%.2e", help=ui.HELP["pvalue"]),
+    "padj": st.column_config.NumberColumn(format="%.2e", help=ui.HELP["padj"]),
+    "baseMean": st.column_config.NumberColumn("mean count", format="%.1f", help=ui.HELP["baseMean"]),
+    "log2FoldChange": st.column_config.NumberColumn("log2FC", format="%.2f", help=ui.HELP["log2FC"]),
+    "log2FoldChange_shrunk": st.column_config.NumberColumn("log2FC shrunk", format="%.2f",
+                                                           help=ui.HELP["shrinkage"]),
+    "lfcSE": st.column_config.NumberColumn(format="%.3f", help=ui.HELP["lfcSE"]),
+    "stat": st.column_config.NumberColumn(format="%.2f", help=ui.HELP["stat"]),
 }
 
 
@@ -126,7 +127,7 @@ class RnaseqDE(Module):
                                        "Use it for batches, sequencing runs, donors or litters.")
             c = st.columns(4)
             alpha = c[0].number_input("Adjusted p-value cut-off", 0.0001, 0.5, 0.05, step=0.01, format="%.4f",
-                                      key="de_alpha")
+                                      key="de_alpha", help=ui.HELP["padj"])
             lfc = c[1].number_input("|log2 fold change| at least", 0.0, 10.0, 1.0, step=0.25, key="de_lfc",
                                     help="Used to call genes up/down in plots and lists.")
             minc = c[2].number_input("Min. reads per gene", 0, 1000, 10, key="de_minc",
@@ -134,8 +135,8 @@ class RnaseqDE(Module):
                                           "are removed before testing.")
             shrink = c[3].selectbox("Fold-change shrinkage", list(SHRINK_METHODS), format_func=SHRINK_METHODS.get,
                                     key="de_shrink_m", disabled=test == "lrt" or engine == "limma",
-                                    help="Adds a log2FoldChange_shrunk column: more reliable for ranking low-count "
-                                         "genes. p-values do not change. (ashr is not available in Python.)")
+                                    help=ui.HELP["shrinkage"] + " Adds a log2FoldChange_shrunk column. (ashr is not "
+                                         "available in Python.)")
             c = st.columns(2)
             lfc_test = c[0].toggle("Test against the fold-change cut-off (lfcThreshold)", False, key="de_lfctest",
                                    disabled=test != "wald" or lfc <= 0,
@@ -245,8 +246,9 @@ class RnaseqDE(Module):
         names = res.table["gene_name"]
         tk = f"{k}_tbl"
         picks = ui.table_picks(tk)
-        with st.container(border=True):
-            c = st.columns([1, 3, 1])
+        plot_area, box, side = ui.plot_with_settings(k)
+        with box:
+            c = ui.opt_cols([1, 3, 1], side)
             n_lab = c[0].number_input("Label top genes", 0, 200, 10 if kind == "volcano" else 0, key=f"{k}_nlab",
                                       help="The most significant genes (by p-value).")
             lab_key = f"{k}_labels"
@@ -258,7 +260,7 @@ class RnaseqDE(Module):
                                  else ["log2FoldChange"], key=f"{k}_col",
                                  format_func=lambda x: "Shrunk" if x.endswith("shrunk") else "Raw (MLE)")
             highlight = ui.gene_list_input(ws, f"{k}_hl", names, "Highlight")
-            c = st.columns(3)
+            c = ui.opt_cols(3, side)
             lab_hl = c[0].toggle("Label highlighted genes", True, key=f"{k}_labhl",
                                  help="Up to 200 genes are labelled.")
             dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim")
@@ -270,8 +272,9 @@ class RnaseqDE(Module):
                     n_labels=int(n_lab), labels=labels, highlight=highlight or None, label_highlight=lab_hl,
                     dim_others=dim, column=col)
         fn_i, fn_s = (P.volcano, S.volcano) if kind == "volcano" else (P.ma_plot, S.ma_plot)
-        event = ui.figure(ws, k, fn_i(res.table, **args), lambda: fn_s(res.table, **args), section=SECTION,
-                          title=f"{'Volcano' if kind == 'volcano' else 'MA plot'}: {title}", select=True)
+        with plot_area:
+            event = ui.figure(ws, k, fn_i(res.table, **args), lambda: fn_s(res.table, **args), section=SECTION,
+                              title=f"{'Volcano' if kind == 'volcano' else 'MA plot'}: {title}", select=True)
         ui.selection_actions(ws, P.selected_gene_ids(event), k, names, lab_key)
         ui.gene_table(de_table(res), tk, title="Genes", column_config=NUM,
                       download_name=f"DE {res.name}")
@@ -286,11 +289,12 @@ class RnaseqDE(Module):
         names = res.table["gene_name"]
         tk = f"{k}_tbl"
         picks = ui.table_picks(tk)
-        with st.container(border=True):
+        plot_area, box, side = ui.plot_with_settings(k)
+        with box:
             src = st.radio("Genes", ["Top DE genes", "My gene list / pathway"], horizontal=True, key=f"{k}_src")
             ids: list[str] = []
             if src == "Top DE genes":
-                c = st.columns(3)
+                c = ui.opt_cols(3, side)
                 n = c[0].number_input("Number of genes", 5, 2000, 50, key=f"{k}_n")
                 direction = c[1].selectbox("Direction", ["Up and down", "Up only", "Down only"], key=f"{k}_dir")
                 rank = c[2].selectbox("Rank by", ["p-value", "|log2 fold change|"], key=f"{k}_rank")
@@ -305,7 +309,7 @@ class RnaseqDE(Module):
             else:
                 lists = ui.gene_list_input(ws, f"{k}_gl", names, "Genes")
                 ids = list(dict.fromkeys(g for v in lists.values() for g in v))
-            c = st.columns(4)
+            c = ui.opt_cols(4, side)
             scale = c[0].selectbox("Values", list(H.SCALES), format_func=H.SCALES.get, key=f"{k}_scale",
                                    help="Normalised counts are DESeq2 median-of-ratios normalised.")
             which = c[1].selectbox("Samples", ["The two compared groups", "All samples in this comparison",
@@ -313,7 +317,7 @@ class RnaseqDE(Module):
             annotate = c[2].multiselect("Annotation bars", factors, default=[s.factor], key=f"{k}_ann")
             order_by = c[3].multiselect("Order samples by", factors, default=[s.factor], key=f"{k}_order",
                                         help="Used when samples are not clustered.")
-            c = st.columns(5)
+            c = ui.opt_cols(5, side)
             crow = c[0].toggle("Cluster genes", True, key=f"{k}_crow")
             ccol = c[1].toggle("Cluster samples", False, key=f"{k}_ccol")
             method = c[2].selectbox("Linkage", H.LINKAGES, key=f"{k}_method", disabled=not (crow or ccol),
@@ -324,15 +328,15 @@ class RnaseqDE(Module):
                                     help="Correlation groups genes with the same pattern regardless of level.")
             kcut = c[4].number_input("Gene clusters", 0, 20, 0, key=f"{k}_k", disabled=not crow,
                                      help="Cut the gene tree into this many clusters (0 = no cut).")
-            c = st.columns(3)
+            c = ui.opt_cols(3, side)
             clip = c[0].slider("Colour limit (z)", 1.0, 4.0, 2.5, 0.5, key=f"{k}_clip",
                                disabled=scale != "zscore")
             names_opt = c[1].selectbox("Gene names", ["Auto (≤ 100 genes)", "Show", "Hide"], key=f"{k}_names")
             dend = c[2].toggle("Dendrograms in export", True, key=f"{k}_dend")
         ids = list(dict.fromkeys([*ids, *picks]))
         if not ids:
-            st.info("No genes to show: pick a gene list, paste genes, click genes in the table below or lower the "
-                    "cut-offs.")
+            plot_area.info("No genes to show: pick a gene list, paste genes, click genes in the table below or lower "
+                           "the cut-offs.")
         else:
             if which == "All samples":
                 ck = f"norm_all_{len(ws.excluded)}_{hash(frozenset(ws.excluded))}"
@@ -353,9 +357,10 @@ class RnaseqDE(Module):
                                cluster_cols=ccol, method=method, metric=metric, k=int(kcut) if crow else 0,
                                order_by=order_by)
                 title = f"{res.name}: {len(hm.values)} genes" if src == "Top DE genes" else f"{len(hm.values)} genes"
-                ui.figure(ws, f"{k}_fig", P.heatmap(hm, samples, annotate, title, clip, show_names, picks),
-                          lambda: S.heatmap(hm, samples, annotate, title, clip, show_names, dend, picks),
-                          section=SECTION, title=f"Heatmap: {title}", caption=H.SCALES[scale] + ".")
+                with plot_area:
+                    ui.figure(ws, f"{k}_fig", P.heatmap(hm, samples, annotate, title, clip, show_names, picks),
+                              lambda: S.heatmap(hm, samples, annotate, title, clip, show_names, dend, picks),
+                              section=SECTION, title=f"Heatmap: {title}", caption=H.SCALES[scale] + ".")
                 if hm.clusters is not None:
                     self._heat_clusters(ws, res, hm, k)
             except ValueError as e:
@@ -479,35 +484,9 @@ class RnaseqDE(Module):
                       show_label="Plot the genes I click")
 
     def _gene_card(self, ws: Workspace, res: DEResult, gid: str) -> None:
-        r = res.table.loc[gid]
-        sym = r["gene_name"]
         with st.container(border=True):
-            c = st.columns([2, 3])
-            c[0].markdown(f"### *{sym}*")
-            c[0].caption(gid if gid != sym else "")
-            links = [f"[NCBI Gene](https://www.ncbi.nlm.nih.gov/gene/?term={sym})",
-                     f"[GeneCards](https://www.genecards.org/cgi-bin/carddisp.pl?gene={sym})",
-                     f"[UniProt](https://www.uniprot.org/uniprotkb?query=gene:{sym})"]
-            if str(gid).upper().startswith("ENS"):
-                links.insert(1, f"[Ensembl](https://www.ensembl.org/id/{str(gid).split('.')[0]})")
-            else:
-                links.insert(1, f"[Ensembl](https://www.ensembl.org/Multi/Search/Results?q={sym})")
-            c[0].markdown(" · ".join(links))
-            rows = []
-            for name, other in ws.store("de").items():
-                if gid not in other.table.index:
-                    continue
-                o = other.table.loc[gid]
-                rows.append({"Comparison": name, "log2FC": o["log2FoldChange"], "padj": o["padj"],
-                             "Mean count": o["baseMean"],
-                             "Call": "Up" if gid in other.significant().index and o["log2FoldChange"] > 0
-                             else "Down" if gid in other.significant().index else "n.s."})
-            if rows:
-                c[1].dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
-                    "log2FC": st.column_config.NumberColumn(format="%.2f"),
-                    "padj": st.column_config.NumberColumn(format="%.2e"),
-                    "Mean count": st.column_config.NumberColumn(format="%.0f")})
-            if not np.isfinite(r["padj"]):
+            ui.gene_card(ws, gid, plot=False)
+            if not np.isfinite(res.table.loc[gid, "padj"]):
                 st.caption("padj not computed in this comparison (filtered as low count or outlier).")
 
     # -------------------------------------------------------- diagnostics

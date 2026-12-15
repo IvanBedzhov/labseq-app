@@ -1,54 +1,21 @@
-"""Co-expression modules, WGCNA-style (Langfelder & Horvath 2008), in NumPy / SciPy.
+"""Co-expression modules with WGCNA (Langfelder & Horvath 2008) via PyWGCNA (Rezaie et al. 2023).
 
 1. The most variable genes (log scale) are correlated with each other.
-2. A soft-threshold power is picked so the network is close to scale-free.
+2. A soft-threshold power is picked so the network is close to scale-free (pickSoftThreshold).
 3. Topological overlap (TOM) measures shared neighbours; genes are clustered on 1 - TOM.
-4. The tree is cut into modules (minimum size), similar modules are merged by eigengene correlation.
-5. Each module's eigengene (first principal component) is correlated with the sample sheet.
+4. The tree is cut into modules with the dynamic hybrid tree cut; similar modules are merged by eigengene correlation.
+5. Each module's eigengene (first principal component) is correlated with the sample sheet; hub genes have high kME.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-
-MODULE_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#bcbd22",
-                 "#17becf", "#393b79", "#637939", "#8c6d31", "#843c39", "#7b4173", "#3182bd", "#e6550d",
-                 "#31a354", "#756bb1", "#636363", "#9c9ede"]
-
-
-def _adjacency(cor: np.ndarray, power: float, signed: bool) -> np.ndarray:
-    a = ((1 + cor) / 2) ** power if signed else np.abs(cor) ** power
-    np.fill_diagonal(a, 0)
-    return a
-
-
-def scale_free_fit(cor: np.ndarray, powers: list[int], signed: bool = True, bins: int = 10) -> pd.DataFrame:
-    """R² of log10 p(k) vs log10 k (scale-free topology fit) and mean connectivity for each power."""
-    rows = []
-    for p in powers:
-        k = _adjacency(cor, p, signed).sum(axis=1)
-        hist, edges = np.histogram(k, bins=bins)
-        mids = (edges[:-1] + edges[1:]) / 2
-        ok = (hist > 0) & (mids > 0)
-        if ok.sum() < 3:
-            rows.append({"power": p, "r2": np.nan, "slope": np.nan, "mean_k": float(k.mean())})
-            continue
-        x, y = np.log10(mids[ok]), np.log10(hist[ok] / hist.sum())
-        slope, intercept = np.polyfit(x, y, 1)
-        pred = slope * x + intercept
-        r2 = 1 - ((y - pred) ** 2).sum() / max(((y - y.mean()) ** 2).sum(), 1e-12)
-        rows.append({"power": p, "r2": float(-np.sign(slope) * r2), "slope": float(slope), "mean_k": float(k.mean())})
-    return pd.DataFrame(rows)
-
-
-def pick_power(fit: pd.DataFrame, target: float = 0.8) -> int:
-    ok = fit[fit["r2"] >= target]
-    if len(ok):
-        return int(ok["power"].iloc[0])
-    return int(fit.loc[fit["r2"].idxmax(), "power"]) if fit["r2"].notna().any() else 6
 
 
 def eigengenes(values: pd.DataFrame, modules: pd.Series) -> pd.DataFrame:
@@ -68,27 +35,113 @@ def eigengenes(values: pd.DataFrame, modules: pd.Series) -> pd.DataFrame:
     return pd.DataFrame(out, index=values.columns).T
 
 
+# WGCNA's standard module colours (module 1 = turquoise, 2 = blue, ...); grey = no module
+WGCNA_COLORS = ["turquoise", "blue", "brown", "yellow", "green", "red", "black", "pink", "magenta", "purple",
+                "greenyellow", "tan", "salmon", "cyan", "midnightblue", "lightcyan", "grey60", "lightgreen",
+                "lightyellow", "royalblue", "darkred", "darkgreen", "darkturquoise", "darkgrey", "orange",
+                "darkorange", "skyblue", "saddlebrown", "steelblue", "paleturquoise", "violet", "darkolivegreen",
+                "darkmagenta", "sienna", "yellowgreen", "skyblue3", "plum1", "orangered4", "mediumpurple3",
+                "lightsteelblue1", "lightcyan1", "ivory", "floralwhite", "darkorange2", "brown4", "bisque4",
+                "darkslateblue", "plum2", "thistle2", "thistle1", "salmon4", "palevioletred3", "navajowhite2",
+                "maroon", "lightpink4", "lavenderblush3", "honeydew1", "darkseagreen4", "coral1", "antiquewhite4"]
+_X11 = {"grey60": "#999999", "skyblue3": "#6ca6cd", "plum1": "#ffbbff", "orangered4": "#8b2500",
+        "mediumpurple3": "#8968cd", "lightsteelblue1": "#cae1ff", "lightcyan1": "#e0ffff", "darkorange2": "#ee7600",
+        "brown4": "#8b2323", "bisque4": "#8b7d6b", "plum2": "#eeaeee", "thistle2": "#eed2ee", "thistle1": "#ffe1ff",
+        "salmon4": "#8b4c39", "palevioletred3": "#cd6889", "navajowhite2": "#eecfa1", "lightpink4": "#8b5f65",
+        "lavenderblush3": "#cdc1c5", "honeydew1": "#f0fff0", "darkseagreen4": "#698b69", "coral1": "#ff7256",
+        "antiquewhite4": "#8b8378"}
+
+
+def color_name(m: int) -> str:
+    return "grey" if m <= 0 else WGCNA_COLORS[(m - 1) % len(WGCNA_COLORS)]
+
+
+def color_hex(m: int) -> str:
+    from matplotlib.colors import to_hex
+
+    name = color_name(m)
+    return _X11.get(name) or to_hex(name)
+
+
 @dataclass
 class ModuleResult:
-    genes: pd.DataFrame  # gene_id, gene_name, module, kME
+    genes: pd.DataFrame  # gene_id, gene_name, module, color, kME, kWithin, kTotal
     eigengenes: pd.DataFrame  # modules x samples
     power: int
-    fit: pd.DataFrame
+    fit: pd.DataFrame  # power, r2, slope, mean_k, median_k, max_k
     signed: bool
-    linkage: np.ndarray | None = None
-    order: list[int] = field(default_factory=list)
+    linkage: np.ndarray | None = None  # gene tree on 1 - TOM
+    order: list[int] = field(default_factory=list)  # leaf order of the gene tree
     log: list[str] = field(default_factory=list)
+    dynamic: pd.Series | None = None  # modules from the dynamic tree cut, before merging
+    tom: pd.DataFrame | None = None  # TOM for a subset of module genes (for the TOM plot)
+    method: str = "PyWGCNA"
 
     @property
     def sizes(self) -> pd.Series:
         return self.genes[self.genes["module"] > 0]["module"].value_counts().sort_index()
 
+    def label(self, m: int) -> str:
+        return f"M{m} {color_name(m)}"
+
+
+@contextlib.contextmanager
+def _quiet():
+    """PyWGCNA prints progress and calls sys.exit() on bad input: keep the console clean, turn exits into errors."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield buf
+    except SystemExit as e:
+        raise ValueError(f"WGCNA stopped: {e}") from None
+
+
+def _pywgcna():
+    """PyWGCNA's WGCNA class, with two small fixes for current SciPy / platforms."""
+    import sys
+    import types
+
+    try:
+        import resource  # noqa: F401
+    except ImportError:  # Windows: PyWGCNA only uses it to report memory
+        try:
+            import rsrc  # noqa: F401
+        except ImportError:
+            sys.modules["resource"] = types.ModuleType("resource")
+    with _quiet():
+        import PyWGCNA.wgcna as WM
+        from scipy.stats import rankdata
+    if not getattr(WM, "_labseq_patched", False):
+        # cutreeHybrid indexes arrays with rankdata(), which returns floats in current SciPy
+        WM.rankdata = lambda *a, **k: rankdata(*a, **k).astype(int)
+        WM._labseq_patched = True
+    np.seterr(divide="warn", invalid="warn")  # PyWGCNA silences these globally on import
+    return WM.WGCNA
+
+
+def _kwithin(adj: np.ndarray, mods: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    ktot = adj.sum(axis=1)
+    kin = np.zeros(len(mods))
+    for m in np.unique(mods):
+        if m == 0:
+            continue
+        idx = np.where(mods == m)[0]
+        kin[idx] = adj[np.ix_(idx, idx)].sum(axis=1)
+    return kin, ktot
+
 
 def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 2000, power: int | None = None,
                  signed: bool = True, min_size: int = 30, cut_height: float = 0.99, merge: float = 0.25,
-                 progress=None) -> ModuleResult:
-    """Co-expression modules from log-scale expression (genes x samples)."""
-    from scipy.cluster.hierarchy import fcluster, leaves_list, linkage
+                 progress=None, deep_split: int = 2) -> ModuleResult:
+    """WGCNA co-expression modules (PyWGCNA) from log-scale expression (genes x samples).
+
+    Soft threshold (pickSoftThreshold), signed/unsigned adjacency, topological overlap (TOMsimilarity), average
+    linkage on 1 - TOM and the dynamic hybrid tree cut (cutreeHybrid) come from PyWGCNA. Module eigengenes,
+    merging of close modules, kME and kWithin are computed here, as in R WGCNA's moduleEigengenes,
+    mergeCloseModules and signedKME.
+    """
+    from scipy.cluster.hierarchy import leaves_list, linkage
     from scipy.spatial.distance import squareform
 
     def step(f, t):
@@ -99,40 +152,45 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
         raise ValueError("Co-expression modules need at least 6 samples (15 or more is better).")
     var = values.var(axis=1).sort_values(ascending=False)
     v = values.loc[var.index[: min(n_genes, len(var))]]
-    step(0.1, "correlating genes")
-    cor = np.corrcoef(v.values)
-    cor = np.nan_to_num(cor)
-    step(0.25, "choosing the soft-threshold power")
-    fit = scale_free_fit(cor, list(range(1, 21)), signed)
-    pw = int(power) if power else pick_power(fit)
-    step(0.4, "topological overlap")
-    a = _adjacency(cor, pw, signed)
-    k = a.sum(axis=1)
-    num = a @ a + a
-    den = np.minimum.outer(k, k) + 1 - a
-    tom = num / den
-    np.fill_diagonal(tom, 1)
+    v = v[v.std(axis=1) > 0]
+    X = v.T  # samples x genes, as WGCNA wants
+    net = "signed" if signed else "unsigned"
+    step(0.05, "loading WGCNA")
+    W = _pywgcna()
+    step(0.15, "choosing the soft-threshold power")
+    powers = list(range(1, 11)) + list(range(12, 31, 2))
+    with _quiet():
+        auto, sft = W.pickSoftThreshold(X, RsquaredCut=0.8, MeanCut=100, powerVector=powers, networkType=net)
+    fit = pd.DataFrame({"power": sft["Power"].astype(int), "r2": sft["SFT.R.sq"].astype(float),
+                        "slope": sft["slope"].astype(float), "mean_k": sft["mean(k)"].astype(float),
+                        "median_k": sft["median(k)"].astype(float), "max_k": sft["max(k)"].astype(float)})
+    if power:
+        pw = int(power)
+    elif auto is not None and not (isinstance(auto, float) and np.isnan(auto)):
+        pw = int(auto)
+    else:  # no power reaches R² 0.8 (few samples or strong batch): WGCNA's recommended default
+        pw = 12 if signed else 6
+    step(0.35, "adjacency and topological overlap")
+    with _quiet():
+        adj = np.asarray(W.adjacency(X, power=pw, adjacencyType=net), dtype=float)
+        tom = np.asarray(W.TOMsimilarity(adj, TOMType=net), dtype=float)
+    np.fill_diagonal(adj, 0)
     diss = np.clip(1 - tom, 0, 1)
-    step(0.7, "clustering")
-    z = linkage(squareform(diss, checks=False), method="average")
-    raw = fcluster(z, t=cut_height, criterion="distance")
-    lab = pd.Series(raw, index=v.index)
-    counts = lab.value_counts()
-    big = [c for c in counts.index if counts[c] >= min_size]
-    remap = {c: i + 1 for i, c in enumerate(sorted(big, key=lambda c: -counts[c]))}
-    mods = lab.map(lambda c: remap.get(c, 0))
-    if (mods > 0).sum() == 0:
-        # tree too flat for the cut: cut into clusters of the minimum size instead
-        kk = max(2, len(v) // max(min_size * 3, 1))
-        raw = fcluster(z, t=kk, criterion="maxclust")
-        lab = pd.Series(raw, index=v.index)
-        counts = lab.value_counts()
-        big = [c for c in counts.index if counts[c] >= min_size]
-        remap = {c: i + 1 for i, c in enumerate(sorted(big, key=lambda c: -counts[c]))}
-        mods = lab.map(lambda c: remap.get(c, 0))
-    step(0.85, "merging similar modules")
+    np.fill_diagonal(diss, 0)
+    diss = (diss + diss.T) / 2
+    step(0.55, "gene tree and dynamic tree cut")
+    z = linkage(squareform(np.round(diss, 10), checks=False), method="average")
+    with _quiet():
+        cut = W.cutreeHybrid(dendro=z, distM=pd.DataFrame(diss), minClusterSize=int(min_size),
+                             deepSplit=int(deep_split), pamRespectsDendro=False)
+    if isinstance(cut, pd.DataFrame):  # labels are in "Name" ("labels" when nothing could be cut)
+        cut = cut["Name"] if "Name" in cut.columns else cut.iloc[:, 0]
+    lab = np.asarray(cut).astype(int).ravel()
+    dynamic = pd.Series(lab, index=v.index)
+    step(0.75, "merging close modules")
+    mods = dynamic.copy()
     if merge and (mods > 0).sum():
-        for _ in range(20):
+        for _ in range(50):
             me = eigengenes(v, mods)
             if len(me) < 2:
                 break
@@ -143,25 +201,84 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
                 break
             a_, b_ = me.index[i], me.index[j]
             mods[mods == b_] = a_
-        uniq = sorted(m for m in mods.unique() if m > 0)
-        sizes = {m: int((mods == m).sum()) for m in uniq}
-        order = sorted(uniq, key=lambda m: -sizes[m])
-        mods = mods.map({**{m: i + 1 for i, m in enumerate(order)}, 0: 0})
+    # number modules by size, largest = 1 (turquoise), as WGCNA does
+    sizes = mods[mods > 0].value_counts()
+    remap = {m: i + 1 for i, m in enumerate(sizes.index)}
+    mods = mods.map(lambda m: remap.get(m, 0)).astype(int)
+    dsz = dynamic[dynamic > 0].value_counts()
+    dynamic = dynamic.map({**{m: i + 1 for i, m in enumerate(dsz.index)}, 0: 0}).astype(int)
     me = eigengenes(v, mods)
-    step(0.95, "module membership")
+    step(0.9, "module membership and hub genes")
     kme = np.full(len(v), np.nan)
-    for i, g in enumerate(v.index):
-        m = mods[g]
-        if m > 0:
-            kme[i] = np.corrcoef(v.loc[g].values, me.loc[m].values)[0, 1]
+    zv = v.sub(v.mean(axis=1), axis=0)
+    for m in me.index:
+        idx = np.where(mods.values == m)[0]
+        e = me.loc[m].values - me.loc[m].values.mean()
+        x = zv.values[idx]
+        kme[idx] = (x @ e) / (np.sqrt((x ** 2).sum(axis=1)) * np.sqrt((e ** 2).sum()) + 1e-12)
+    kin, ktot = _kwithin(adj, mods.values)
     genes = pd.DataFrame({"gene_id": v.index, "gene_name": [str(gene_names.get(g, g)) for g in v.index],
-                          "module": mods.values.astype(int), "kME": kme})
-    log = [f"{len(v)} most variable genes; {'signed' if signed else 'unsigned'} network, soft-threshold power {pw} "
-           f"(scale-free fit R² {fit.set_index('power').loc[pw, 'r2']:.2f}); modules of at least {min_size} genes, "
-           f"merged when eigengenes correlate above {1 - merge:.2f}; {int((mods == 0).sum())} genes in no module "
-           "(module 0, grey)."]
+                          "module": mods.values.astype(int), "color": [color_name(m) for m in mods.values],
+                          "kME": kme, "kWithin": kin, "kTotal": ktot})
+    # TOM of up to 400 module genes (sampled evenly from each module) for the TOM heatmap
+    rng = np.random.default_rng(0)
+    in_mod = np.where(mods.values > 0)[0]
+    pick = np.sort(rng.choice(in_mod, size=min(400, len(in_mod)), replace=False)) if len(in_mod) else in_mod
+    tom_sub = pd.DataFrame(tom[np.ix_(pick, pick)].astype(np.float32), index=v.index[pick], columns=v.index[pick])
+    r2 = fit.set_index("power")["r2"].get(pw, np.nan)
+    log = [f"{len(v)} most variable genes; {net} network, soft-threshold power {pw} "
+           f"(scale-free fit R² {r2:.2f}{'' if power else ', picked automatically'}); dynamic hybrid tree cut "
+           f"(deepSplit {deep_split}, modules of at least {min_size} genes) found {int(dsz.size)} modules, "
+           f"merged to {int(sizes.size)} when eigengenes correlate above {1 - merge:.2f}; "
+           f"{int((mods == 0).sum())} genes in no module (grey)."]
     step(1.0, "done")
-    return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log)
+    return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log, dynamic, tom_sub)
+
+
+def eigengene_network(me: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray | None]:
+    """Eigengene adjacency (r + 1) / 2 and its clustering tree (for the eigengene dendrogram/heatmap)."""
+    from scipy.cluster.hierarchy import linkage
+    from scipy.spatial.distance import squareform
+
+    if len(me) < 2:
+        return pd.DataFrame(1.0, index=me.index, columns=me.index), None
+    c = pd.DataFrame(np.corrcoef(me.values), index=me.index, columns=me.index)
+    d = np.clip(1 - c.values, 0, 2)
+    np.fill_diagonal(d, 0)
+    return (c + 1) / 2, linkage(squareform((d + d.T) / 2, checks=False), method="average")
+
+
+def gene_significance(values: pd.DataFrame, genes: pd.DataFrame, trait: pd.Series) -> pd.Series:
+    """Gene significance: correlation of each module gene's expression with a trait."""
+    t = trait.reindex(values.columns).astype(float)
+    ok = t.notna().values
+    x = values.loc[genes["gene_id"]].values[:, ok]
+    tt = t.values[ok] - t.values[ok].mean()
+    x = x - x.mean(axis=1, keepdims=True)
+    r = (x @ tt) / (np.sqrt((x ** 2).sum(axis=1)) * np.sqrt((tt ** 2).sum()) + 1e-12)
+    return pd.Series(r, index=genes["gene_id"].values)
+
+
+def hub_edges(res: ModuleResult, values: pd.DataFrame, module: int, n: int = 30, threshold: float = 0.0) -> \
+        tuple[pd.DataFrame, list[str]]:
+    """Edges between the ``n`` highest-kME genes of a module, weighted by the soft-thresholded correlation."""
+    g = res.genes[res.genes["module"] == module].sort_values("kME", ascending=False).head(n)
+    ids = list(g["gene_id"])
+    if len(ids) < 2:
+        return pd.DataFrame(columns=["a", "b", "score"]), ids
+    c = np.corrcoef(values.loc[ids].values)
+    a = ((1 + c) / 2) ** res.power if res.signed else np.abs(c) ** res.power
+    np.fill_diagonal(a, 0)
+    if threshold > 0:
+        keep = a >= threshold
+    else:  # each gene keeps its 3 strongest links, so every hub is connected
+        keep = np.zeros_like(a, dtype=bool)
+        for i in range(len(ids)):
+            keep[i, np.argsort(a[i])[::-1][:3]] = True
+        keep = keep | keep.T
+    rows = [(ids[i], ids[j], float(a[i, j])) for i in range(len(ids)) for j in range(i + 1, len(ids)) if keep[i, j]]
+    e = pd.DataFrame(rows, columns=["a", "b", "score"])
+    return e.reset_index(drop=True), ids
 
 
 def trait_table(samples: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
@@ -193,3 +310,57 @@ def module_trait(me: pd.DataFrame, traits: pd.DataFrame) -> tuple[pd.DataFrame, 
                 rr, pp = pearsonr(me.loc[m, ok.values].values, t.loc[ok, c].values)
                 r.loc[m, c], p.loc[m, c] = rr, pp
     return r, p
+
+
+# --------------------------------------------------------------------------- networks
+
+def hubs(edges: pd.DataFrame) -> pd.DataFrame:
+    """Degree and a betweenness-like score per gene (shortest paths through it), most connected first."""
+    deg = pd.concat([edges["a"], edges["b"]]).value_counts()
+    nodes = list(deg.index)
+    idx = {n: i for i, n in enumerate(nodes)}
+    adj: list[list[int]] = [[] for _ in nodes]
+    for a, b in edges[["a", "b"]].itertuples(index=False):
+        adj[idx[a]].append(idx[b])
+        adj[idx[b]].append(idx[a])
+    between = np.zeros(len(nodes))
+    for s in range(len(nodes)):  # Brandes' algorithm, unweighted
+        stack, pred = [], [[] for _ in nodes]
+        sigma = np.zeros(len(nodes))
+        sigma[s] = 1
+        dist = np.full(len(nodes), -1)
+        dist[s] = 0
+        queue = [s]
+        while queue:
+            v = queue.pop(0)
+            stack.append(v)
+            for w in adj[v]:
+                if dist[w] < 0:
+                    dist[w] = dist[v] + 1
+                    queue.append(w)
+                if dist[w] == dist[v] + 1:
+                    sigma[w] += sigma[v]
+                    pred[w].append(v)
+        delta = np.zeros(len(nodes))
+        while stack:
+            w = stack.pop()
+            for v in pred[w]:
+                delta[v] += sigma[v] / sigma[w] * (1 + delta[w])
+            if w != s:
+                between[w] += delta[w]
+    n = len(nodes)
+    norm = (n - 1) * (n - 2) if n > 2 else 1
+    return pd.DataFrame({"gene": nodes, "degree": deg.values, "betweenness": between / norm}).sort_values(
+        ["degree", "betweenness"], ascending=False).reset_index(drop=True)
+
+
+def layout(edges: pd.DataFrame, nodes: list[str], seed: int = 1) -> np.ndarray:
+    """Spring layout positions (n x 2) for ``nodes`` (edges: a, b, score)."""
+    from labseq.analysis.terms import spring_layout
+
+    idx = {n: i for i, n in enumerate(nodes)}
+    sim = np.zeros((len(nodes), len(nodes)))
+    for a, b, s in edges[["a", "b", "score"]].itertuples(index=False):
+        if a in idx and b in idx:
+            sim[idx[a], idx[b]] = sim[idx[b], idx[a]] = max(float(s), 0.05)
+    return spring_layout(pd.DataFrame(sim, index=nodes, columns=nodes), threshold=0.0, seed=seed)

@@ -115,6 +115,24 @@ class FigureStudio(Module):
     # ------------------------------------------------------------- all figures
     def _global(self, ws: Workspace) -> None:
         s = ws.style
+        st.markdown("**Plot theme presets**")
+        cols = st.columns(len(ST.PLOT_PRESETS))
+        for col, name in zip(cols, ST.PLOT_PRESETS, strict=True):
+            if col.button(name, key=f"sty_preset_{ui.slug(name)}", help=ST.PRESET_HELP[name], width="stretch"):
+                s.apply_preset(name)
+                st.toast(f"{name} preset applied. Every setting below can still be changed.",
+                         icon=":material/style:")
+                st.rerun()
+        k = "sty_lines"
+        ui._sync(k, float(s.line_scale))
+        c = st.columns(2)
+        c[0].slider("Line and axis width", 0.5, 3.0, step=0.1, key=k, on_change=ui._set_kind,
+                    args=(ws, None, "line_scale", k))
+        k = "sty_bg"
+        ui._sync(k, s.background == "dark")
+        c[1].toggle("Dark background (slides)", key=k, on_change=ui._set_kind,
+                    args=(ws, None, "background", k, lambda v: "dark" if v else "white"),
+                    help="Plots and exports on a dark background, for dark slide decks.")
         ui.appearance_controls(ws, None, "studio_all")
         st.markdown("**Size and resolution**")
         k = "sty_journal"

@@ -21,6 +21,8 @@ dependencies = [
     "matplotlib>=3.8",
     "openpyxl>=3.1",
     "requests>=2.31",
+    "PyWGCNA>=2.2",
+    "anthropic>=2.0",
 ]
 
 [project.optional-dependencies]
