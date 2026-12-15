@@ -11,7 +11,11 @@ BUILTIN = [
     "gene_lists",
     "enrich_ora",
     "enrich_gsea",
-    "figure_style",
-    "figure_builder",
+    "activity",
+    "signature_scores",
+    "deconvolution",
+    "coexpression",
+    "ppi_network",
+    "figure_studio",
     "report_export",
 ]

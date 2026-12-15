@@ -74,12 +74,12 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
         try:
             with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
                 if r.status == 200:
-                    print(f"LabSeq is ready: {url}")
+                    print(f"IBlabSeq is ready: {url}")
                     webbrowser.open(url)
                     return
         except Exception:  # noqa: BLE001
             time.sleep(0.5)
-    print(f"LabSeq did not start within {timeout:.0f} s. See the log above.")
+    print(f"IBlabSeq did not start within {timeout:.0f} s. See the log above.")
 
 
 def check_export(folder: str) -> int:
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:
     except BaseException:
         traceback.print_exc()
         if frozen:
-            print(f"\nLabSeq could not start. Details were saved to {log_path}")
+            print(f"\nIBlabSeq could not start. Details were saved to {log_path}")
             if sys.platform == "win32" and sys.stdin is not None:
                 try:
                     input("Press Enter to close this window.")
@@ -150,10 +150,10 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="labseq", description="LabSeq: analysis of processed sequencing data.")
+    p = argparse.ArgumentParser(prog="iblabseq", description="IBlabSeq: analysis of processed sequencing data.")
     p.add_argument("--port", type=int, default=8501, help="port to serve on (default 8501, or the next free one)")
     p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
-    p.add_argument("--version", action="version", version=f"labseq {__version__}")
+    p.add_argument("--version", action="version", version=f"IBlabSeq {__version__}")
     p.add_argument("--check-export", metavar="FOLDER",
                    help="write test figures in every export format to FOLDER and exit (checks an installation)")
     # parse_known_args: macOS can pass extra arguments (e.g. -psn_0_12345) to apps opened from Finder.
@@ -165,12 +165,16 @@ def _main(argv: list[str] | None = None) -> None:
     url = f"http://localhost:{port}"
     app = str(package_dir() / "gui" / "streamlit_app.py")
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
-    print(f"LabSeq {__version__} is starting at {url}  (close this window to quit)")
+    print(f"IBlabSeq {__version__} is starting at {url}  (close this window to quit)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
     if not args.no_browser:
         threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
 
     from streamlit.web import cli as stcli
+
+    from labseq.settings import load as load_settings
+
+    theme = load_settings().get("theme", "light")
 
     sys.argv = [
         "streamlit", "run", app,
@@ -181,8 +185,8 @@ def _main(argv: list[str] | None = None) -> None:
         "--server.showEmailPrompt=false",  # the first-run email prompt would block a double-clicked app
         "--server.maxUploadSize=4000",
         "--browser.gatherUsageStats=false",
-        "--theme.base=light",
-        "--theme.primaryColor=#2f6fb0",
+        f"--theme.base={'light' if theme == 'light' else 'dark'}",
+        f"--theme.primaryColor={'#2f6fb0' if theme == 'light' else '#6aa5e6'}",
         "--client.toolbarMode=minimal",
     ]
     sys.exit(stcli.main())

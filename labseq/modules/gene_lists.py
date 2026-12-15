@@ -11,6 +11,27 @@ from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
 
+def read_gene_file(data: bytes, name: str) -> list[str]:
+    """Genes from an uploaded CSV / TXT / Excel file."""
+    import io
+
+    if name.lower().endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(data))
+    else:
+        text = data.decode("utf-8", errors="replace")
+        first = text.splitlines()[0] if text.strip() else ""
+        if not any(sep in first for sep in (",", "\t", ";")):
+            return parse_genes(text)
+        sep = "\t" if "\t" in first else (";" if ";" in first and "," not in first else ",")
+        df = pd.read_csv(io.StringIO(text), sep=sep)
+    if df.empty:
+        raise ValueError("The file is empty.")
+    cols = {str(c).lower().strip(): c for c in df.columns}
+    col = next((cols[c] for c in ("gene_name", "symbol", "gene", "gene_id", "genes", "name", "id") if c in cols),
+               df.columns[0])
+    return parse_genes("\n".join(df[col].dropna().astype(str)))
+
+
 class GeneLists(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Gene lists")
@@ -37,6 +58,28 @@ class GeneLists(Module):
                     used = ui.save_gene_list(ws, name, ids, "pasted")
                     st.toast(f"Saved '{used}'")
                     st.rerun()
+
+        with st.expander("Upload a list (CSV, TXT or Excel)", icon=":material/upload:"):
+            up = st.file_uploader("Gene list file", type=["csv", "txt", "tsv", "xlsx", "xls"], key="gl_upload",
+                                  help="For example a CSV downloaded from a GO term. The column named gene_name, "
+                                       "gene_id, symbol or gene is used, else the first column. One list per file.")
+            if up is not None:
+                try:
+                    genes = read_gene_file(up.getvalue(), up.name)
+                except ValueError as e:
+                    st.error(str(e))
+                    genes = []
+                if genes:
+                    ids, missing = match_genes(genes, names) if len(names) else (genes, [])
+                    st.caption(f"{len(genes)} genes in the file; {len(ids)} found in the data."
+                               + (" Not found: " + ", ".join(missing[:20]) if missing else ""))
+                    c = st.columns([2, 1])
+                    nm = c[0].text_input("Name", up.name.rsplit(".", 1)[0], key="gl_up_name")
+                    if c[1].button("Save list", key="gl_up_save", type="primary", icon=":material/bookmark_add:",
+                                   disabled=not ids):
+                        used = ui.save_gene_list(ws, nm, ids, f"file: {up.name}")
+                        st.toast(f"Saved '{used}' ({len(ids)} genes)")
+                        st.rerun()
 
         store = ws.store("genelists")
         if not store:

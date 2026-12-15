@@ -111,7 +111,7 @@ class EnrichORA(Module):
                         "the Gene lists page.", icon=":material/info:")
                 return
             chosen = st.multiselect("Lists", list(saved), key="ora_lists", default=list(saved)[-min(3, len(saved)):])
-        picked = ui.gene_set_picker("ora")
+        picked = ui.gene_set_picker("ora", ws)
         if picked is None:
             return
         lib, sets = picked
@@ -134,10 +134,15 @@ class EnrichORA(Module):
             st.caption(", ".join(f"{n[6:]}: {len(g)} genes" for n, g in lists.items()))
         if st.button("Run enrichment", type="primary", icon=":material/play_arrow:", key="ora_run",
                      disabled=not lists):
-            with st.spinner("Testing gene sets…"):
+            def job():
+                out = {}
                 for direction, genes in lists.items():
                     name = f"{res.name} · {direction} · {lib}"
-                    ws.put("ora", name, ora(genes, sets, background, lib, name, int(min_size), int(max_size)))
+                    out[name] = ora(genes, sets, background, lib, name, int(min_size), int(max_size))
+                return out
+
+            for name, r_ in ui.long_task("Testing gene sets", job, estimate=3 * len(lists)).items():
+                ws.put("ora", name, r_)
             st.rerun()
 
         store = ws.store("ora")
@@ -167,11 +172,21 @@ class EnrichORA(Module):
             st.write(f"**{len(sig)}** terms with adjusted p < 0.05.")
             k = ui.slug(name)
             enrichment_views(ws, name, r.table, f"ora_{k}", label, lfc=lfc)
-            with st.expander("Table"):
-                st.dataframe(r.table, width="stretch", height=360, column_config={
-                    "pvalue": st.column_config.NumberColumn(format="%.2e"),
-                    "padj": st.column_config.NumberColumn(format="%.2e")})
-                ui.table_download(r.table, name, f"ora_tbl_{k}", index=False)
+            tbl = r.table.set_index("term")
+            cols = [c for c in ("padj", "pvalue", "overlap", "gene_ratio", "odds_ratio", "combined_score", "genes")
+                    if c in tbl.columns]
+            picked_terms = ui.gene_table(
+                tbl[cols], f"ora_tbl_{k}", title="Terms (click a term to see, edit and save its genes)",
+                search_cols=("genes",), height=300, what="terms or genes", download_name=name,
+                show_label="Show the genes of the terms I click",
+                column_config={"pvalue": st.column_config.NumberColumn(format="%.2e"),
+                               "padj": st.column_config.NumberColumn(format="%.2e"),
+                               "gene_ratio": st.column_config.NumberColumn(format="%.3f"),
+                               "odds_ratio": st.column_config.NumberColumn(format="%.2f"),
+                               "combined_score": st.column_config.NumberColumn(format="%.1f")})
+            if picked_terms and st.session_state.get(f"ora_tbl_{k}_show", True):
+                ui.term_genes_editor(ws, f"ora_te_{k}", [t for t in picked_terms if t in sets], sets,
+                                     res.table["gene_name"])
 
 
 MODULE = EnrichORA(

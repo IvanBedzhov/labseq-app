@@ -303,3 +303,35 @@ def test_view_roundtrip():
     assert new_state["de_volcano_x_labels"] == "Ezh2" and n["gene_lists"] == 1
     with pytest.raises(ValueError):
         views.load(ws2, "{}", {})
+
+
+def test_palette_change_and_reset_reach_group_colours():
+    s = ST.get()
+    s.palette = "Okabe-Ito (colour-blind safe)"
+    s.reset_group_colors(["WT", "KO"])
+    assert P.group_colors(["WT", "KO"])["KO"] == ST.PALETTES["Okabe-Ito (colour-blind safe)"][1]
+    s.set_group_color("KO", "#123456")
+    s.palette = "Dark2"
+    assert P.group_colors(["WT", "KO"])["KO"] == "#123456"  # a hand-picked colour survives a palette change
+    assert P.group_colors(["WT", "KO"])["WT"] == ST.PALETTES["Dark2"][0]
+    s.reset_group_colors(["WT", "KO"])
+    assert P.group_colors(["WT", "KO"])["KO"] == ST.PALETTES["Dark2"][1]
+
+
+def test_per_plot_overrides_and_themes(de_table):
+    s = ST.get()
+    s.set_kind("volcano", "up_color", "#00ff00")
+    v = P.volcano(de_table)
+    m = P.ma_plot(de_table)
+    colours = lambda f: {str(t.marker.color) for t in f.data}  # noqa: E731
+    assert any("#00ff00" in c for c in colours(v)) and not any("#00ff00" in c for c in colours(m))
+    assert v.layout.meta["kind"] == "volcano"
+    s.reset_kind("volcano")
+    assert not any("#00ff00" in c for c in colours(P.volcano(de_table)))
+    try:
+        ST.set_theme("dark")
+        assert P.volcano(de_table).layout.paper_bgcolor not in (None, "white", "#ffffff")
+        ST.set_theme("dark_white_plots")
+        assert P.volcano(de_table).layout.paper_bgcolor in ("white", "#ffffff", "#fff")
+    finally:
+        ST.set_theme("light")

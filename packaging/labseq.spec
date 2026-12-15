@@ -1,8 +1,8 @@
-# PyInstaller spec for the portable LabSeq app.  Build with:
+# PyInstaller spec for the portable IBlabSeq app.  Build with:
 #   pyinstaller packaging/labseq.spec --noconfirm
-# Output: dist/LabSeq/ (folder app; on macOS also dist/LabSeq.app)
+# Output: dist/IBlabSeq/ (folder app; on macOS also dist/IBlabSeq.app)
 import sys
-from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
 datas, binaries, hiddenimports = [], [], []
 
@@ -22,6 +22,7 @@ for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "
     except Exception:
         pass
 
+hiddenimports += collect_submodules("labseq")  # every module, including ones added later
 hiddenimports += [
     "labseq.modules.data_import", "labseq.modules.rnaseq_qc", "labseq.modules.rnaseq_de",
     "labseq.modules.enrich_ora", "labseq.modules.enrich_gsea", "labseq.modules.report_export",
@@ -51,16 +52,16 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="LabSeq",
+    name="IBlabSeq",
     console=True,  # the window shows the address and closing it quits the app
     icon=icon,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="LabSeq")
+coll = COLLECT(exe, a.binaries, a.datas, name="IBlabSeq")
 
 if sys.platform == "darwin":
     app = BUNDLE(
         coll,
-        name="LabSeq.app",
-        bundle_identifier="org.labseq.app",
+        name="IBlabSeq.app",
+        bundle_identifier="org.iblabseq.app",
         info_plist={"NSHighResolutionCapable": True, "LSBackgroundOnly": False},
     )

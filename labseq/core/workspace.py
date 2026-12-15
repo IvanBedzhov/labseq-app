@@ -21,6 +21,7 @@ class ReportItem:
     static: Callable[[], Any] | None = None  # returns a matplotlib Figure
     table: pd.DataFrame | None = None
     text: str = ""
+    kind: str = ""  # plot kind (labseq.style.PLOT_KINDS), for its appearance settings
     added: datetime = field(default_factory=datetime.now)
 
 
@@ -40,6 +41,8 @@ class Workspace:
     cache: dict[str, Any] = field(default_factory=dict)
     log: list[str] = field(default_factory=list)
     style: FigureStyle = field(default_factory=FigureStyle)
+    excluded: set[str] = field(default_factory=set)  # samples left out of QC and new analyses
+    ui: dict[str, Any] = field(default_factory=dict)  # page state worth keeping (e.g. the open figure)
 
     # ------------------------------------------------------------- data kinds
     def has(self, kind: str) -> bool:
@@ -63,6 +66,7 @@ class Workspace:
         """New input data invalidates every downstream result."""
         self.counts = counts
         self.samples = samples
+        self.excluded = set()
         saved_lists = self.results.get("genelists", {})
         self.results.clear()
         if saved_lists:  # typed / pasted gene lists are still useful with new data
@@ -76,6 +80,28 @@ class Workspace:
         self.samples = samples
         for k in [k for k in self.cache if k.startswith("qc")]:
             del self.cache[k]
+
+    # ------------------------------------------------------------ samples in use
+    def active_counts(self) -> pd.DataFrame | None:
+        """Counts without the excluded samples."""
+        if self.counts is None:
+            return None
+        keep = [c for c in self.counts.counts.columns if c not in self.excluded]
+        return self.counts.counts[keep]
+
+    def active_samples(self) -> pd.DataFrame | None:
+        if self.samples is None:
+            return None
+        return self.samples.loc[[i for i in self.samples.index if i not in self.excluded]]
+
+    def set_excluded(self, samples: set[str]) -> None:
+        """Leave samples out of QC and of comparisons run from now on (earlier results are kept)."""
+        if set(samples) == self.excluded:
+            return
+        self.excluded = set(samples)
+        for k in [k for k in self.cache if k.startswith(("qc", "norm"))]:
+            del self.cache[k]
+        self.note("excluded samples: " + (", ".join(sorted(samples)) or "none"))
 
     def add_to_report(self, key: str, item: ReportItem) -> None:
         self.report[key] = item

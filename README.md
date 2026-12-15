@@ -1,21 +1,22 @@
-# LabSeq
+# IBlabSeq
 
 Point-and-click analysis of **processed** sequencing data for wet-lab scientists.
-Version 0.1 covers **bulk RNA-seq**: from a count table to differential expression,
-GO / pathway enrichment, GSEA, publication figures and an HTML report.
-Everything runs on your own computer; no data leaves it (except gene-set
-downloads from Enrichr, see below).
+It covers **bulk RNA-seq**: from a count table to quality control, differential expression,
+GO / pathway enrichment, GSEA, TF and pathway activity, gene-set scores, cell-type composition,
+co-expression modules, protein interaction networks, publication figures and an HTML report with a methods section.
+Everything runs on your own computer; no data leaves it (except downloads of gene-set libraries,
+regulatory networks and STRING interactions, see below).
 
 ## Start the app
 
 ### Option 1: portable app (no installation)
 
 1. Open the repository's **Releases** page and download the file for your computer:
-   - Windows: `LabSeq-…-windows-x64.zip`
-   - Mac with Apple chip (M1–M4): `LabSeq-…-macos-arm64.zip`, older Intel Macs: `LabSeq-…-macos-intel.zip`
-   - Linux: `LabSeq-…-linux-x64.tar.gz`
+   - Windows: `IBlabSeq-…-windows-x64.zip`
+   - Mac with Apple chip (M1–M4): `IBlabSeq-…-macos-arm64.zip`, older Intel Macs: `IBlabSeq-…-macos-intel.zip`
+   - Linux: `IBlabSeq-…-linux-x64.tar.gz`
 2. Unzip it anywhere (Desktop, a USB stick…).
-3. Double-click **LabSeq** (`LabSeq.exe` on Windows, `LabSeq.app` on Mac).
+3. Double-click **IBlabSeq** (`IBlabSeq.exe` on Windows, `IBlabSeq.app` on Mac).
    A small terminal window opens and your browser shows the app. Close that window to quit.
 
 First start takes 10–60 seconds. If nothing happens, the log is in `~/.labseq/labseq.log`
@@ -25,7 +26,7 @@ First start takes 10–60 seconds. If nothing happens, the log is in `~/.labseq/
 > **Mac:** the app is not signed by Apple yet, so macOS blocks it the first time. Either
 > double-click it once, close the warning, then go to **System Settings → Privacy & Security** and click
 > **Open Anyway**; or run once in Terminal:
-> `xattr -dr com.apple.quarantine ~/Downloads/LabSeq.app` (adjust the path).
+> `xattr -dr com.apple.quarantine ~/Downloads/IBlabSeq.app` (adjust the path).
 > The app has no window of its own: your browser opens when it is ready (up to a minute the first time).
 >
 > **Windows:** if SmartScreen warns, click **More info → Run anyway**.
@@ -35,7 +36,7 @@ First start takes 10–60 seconds. If nothing happens, the log is in `~/.labseq/
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then:
 
 ```bash
-uvx --from git+https://github.com/IvanBedzhov/labseq-app labseq
+uvx --from git+https://github.com/IvanBedzhov/labseq-app iblabseq
 ```
 
 The repository is private, so git must be signed in to GitHub on that computer
@@ -47,21 +48,26 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | Step | What you get |
 | --- | --- |
 | **Import data** | nf-core/rnaseq results folder, featureCounts, Salmon (`quant.sf`), or any CSV/TSV/Excel count table. Sample sheet from a file or typed into the app. Gene symbols added from a GTF if the table only has IDs. A bundled public example (mouse, 24 samples) to try everything. |
-| **Quality control** | Reads per sample, PCA (VST, colour/shape by any column), sample correlation heatmap. |
-| **Differential expression** | DESeq2 via [PyDESeq2](https://github.com/owkin/PyDESeq2), with covariates (e.g. batch). Volcano and MA plots with non-overlapping gene labels, highlighting of pasted gene lists, saved lists or whole pathways, and click / box / lasso selection that labels genes or saves them as a list. Searchable gene table. |
-| **Heatmaps** | Genes from top DE, a pasted or saved list, or a pathway. Row z-score, log2 or plain normalised counts; hierarchical clustering of genes and/or samples (linkage and distance of your choice), cut into clusters that can be saved and tested for GO; annotation bars for any sample-sheet column. |
-| **Gene plots** | A gene card (fold change and padj in every comparison, links to NCBI, Ensembl, GeneCards, UniProt) and multi-gene panels as box, violin, mean ± SE or bar plots with the DE p-value. |
-| **Compare comparisons** | UpSet and Venn plots of DE genes across comparisons (save any intersection as a list) and fold change vs fold change scatter. |
+| **Quality control** | Library size, detected genes, % mitochondrial and rRNA reads; outlier flags (PCA distance, Cook's distances) and a one-click *exclude samples and re-run*; PCA on PC1–PC10 with scree plot, top loadings, colour/shape by any column and batch removal for display; correlation heatmap with clustering; count distributions before/after normalisation and mean–SD plot; sex check (XIST vs Y genes). |
+| **Differential expression** | DESeq2 via [PyDESeq2](https://github.com/owkin/PyDESeq2) or limma-voom. Design builder (covariates such as batch, interaction of two factors, likelihood ratio test for any change across 3+ groups), all pairwise comparisons in one click, apeGLM or normal shrinkage, lfcThreshold test, independent filtering. A progress bar for long runs. Summary bar chart, p-value histogram, dispersion plot and Cook's distances. |
+| **Volcano, MA, heatmaps, gene plots** | Every page has a searchable table at the bottom: click genes to show and label them on the plot. Highlight pasted or saved lists or whole GO terms / pathways; open a term to see its genes A–Z, edit them, save as your own list or download a CSV. Heatmaps with clustering, cut into clusters you can save and test for GO. Gene cards with NCBI, Ensembl and GeneCards links. |
+| **Compare comparisons** | UpSet (click a bar to get its genes) and Venn plots, fold change vs fold change with quadrant counts, correlation, % same direction and RRHO; fold-change heatmap and trend clusters across comparisons; enrichment side by side; an interaction (difference of differences) test. Save any group of genes and send it straight to GO enrichment. |
 | **Gene lists** | Paste, save, combine (union / intersection / difference) and download gene lists; every plot page can use them. |
 | **GO & pathway enrichment** | Over-representation of GO, KEGG, Reactome, Hallmark (any Enrichr library) or your own GMT, for up and down genes or any saved gene list. Dot, bar, side-by-side, enrichment-map (network) and gene-by-term plots; merge redundant terms. |
 | **GSEA** | Preranked GSEA ([gseapy](https://github.com/zqfang/GSEApy)): NES bar and dot plots, enrichment plots (several gene sets overlaid, with the ranked metric), ridge plots, enrichment map, leading-edge heatmap. |
-| **Figure style** | Colour-blind safe palettes, up/down and heatmap colours, font and text size, journal widths (Nature, Cell, Science…), export resolution, and one fixed colour per group across all plots. |
-| **Figure builder** | Arrange figures into panels A, B, C… of one figure at journal width; editable SVG / PDF, or PNG / TIFF. |
+| **TF & pathway activity** | Transcription factor activity (CollecTRI) and 14 signalling pathways (PROGENy) per comparison and per sample, decoupler-style; mouse and rat through human orthologs. Target genes behind each score. |
+| **Gene-set scores** | GSVA, ssGSEA or mean z-score per sample for any pathway, GO term or your own list, compared between groups. |
+| **Cell-type composition** | Immune and stromal marker scores, or proportions from your own signature matrix (NNLS). |
+| **Co-expression modules** | WGCNA-style modules, module–trait correlation, hub genes; save any module and test it for GO. |
+| **Protein interactions** | STRING network of DE genes or a saved list, with hub genes. |
+| **Figure studio** | Pick any figure and change it right there: colours, sizes, fonts, legend, grid, journal widths (Nature, Cell, Science…), one fixed colour per group across all plots; combine several figures into panels A, B, C… (no letter when there is only one); editable SVG / PDF, or PNG / TIFF. Every plot also has an *Appearance* button for quick changes to that kind of plot. |
+| **Light and dark modes** | Sidebar switch: light, dark with white plots (what you will publish), or fully dark. |
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
-| **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a methods paragraph. |
+| **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. |
 
-Gene-set libraries are downloaded from Enrichr the first time they are used and
-then kept in `~/.labseq/cache`, so later runs work offline. Mouse genes are
+Gene-set libraries (Enrichr), regulatory networks (CollecTRI from Zenodo, PROGENy from OmniPath, HCOP orthologs from HGNC)
+and STRING interactions are downloaded the first time they are used and then kept in `~/.labseq/cache`,
+so later runs work offline. Mouse genes are
 matched to the upper-case symbols most libraries use.
 
 ## Adding analyses (modules)
@@ -74,7 +80,7 @@ page. The app finds modules automatically and shows them in the sidebar and in t
 
 ```bash
 uv sync --extra dev        # create .venv with everything
-uv run labseq              # start the app
+uv run iblabseq            # start the app
 uv run pytest              # tests, including a click-through of the app on the example data
 uv run ruff check labseq tests
 ```
@@ -84,7 +90,7 @@ Layout:
 ```
 labseq/
   core/       io (readers), workspace (session state), registry (module discovery)
-  analysis/   qc, deseq, enrichment: plain functions, no UI, fully tested
+  analysis/   qc, deseq, limma, enrichment, activity, scoring, coexpression, ppi: plain functions, no UI, fully tested
   modules/    one file per page (Streamlit)
   plots.py / static_plots.py   interactive (Plotly) and export (matplotlib) figures
   report.py   HTML report and zip export

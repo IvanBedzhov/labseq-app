@@ -45,9 +45,9 @@ jobs:
         run: uv run pyinstaller labseq.spec --noconfirm --distpath ../dist --workpath ../build
       - name: Smoke test (start the app and check it answers)
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
-          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
-          else BIN=dist/LabSeq/LabSeq; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
           "$BIN" --version
           "$BIN" --no-browser --port 8599 > app.log 2>&1 &
           for i in $(seq 1 60); do
@@ -58,16 +58,16 @@ jobs:
           curl -sf http://127.0.0.1:8599/_stcore/health
       - name: Figure export test (SVG, PDF, PNG, TIFF from the built app)
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
-          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
-          else BIN=dist/LabSeq/LabSeq; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
           "$BIN" --check-export export-check
       - name: Mac checks (signature, start through Finder's launcher)
         if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep --strict --verbose=2 dist/LabSeq.app
-          spctl -a -vv dist/LabSeq.app || echo "Gatekeeper rejects it as expected: the app is not notarised"
-          open -n dist/LabSeq.app --args --port 8598  # like a double-click: browser mode, no stdin
+          codesign --verify --deep --strict --verbose=2 dist/IBlabSeq.app
+          spctl -a -vv dist/IBlabSeq.app || echo "Gatekeeper rejects it as expected: the app is not notarised"
+          open -n dist/IBlabSeq.app --args --port 8598  # like a double-click: browser mode, no stdin
           for i in $(seq 1 60); do
             if curl -sf http://127.0.0.1:8598/_stcore/health; then echo " up after ${i}s"; break; fi
             sleep 2
@@ -77,13 +77,13 @@ jobs:
       - name: Package
         run: |
           VERSION=$(uv run python -c "import labseq; print(labseq.__version__)")
-          OUT="LabSeq-${VERSION}-${{ matrix.name }}"
+          OUT="IBlabSeq-${VERSION}-${{ matrix.name }}"
           if [ "$RUNNER_OS" = "macOS" ]; then
-            (cd dist && ditto -c -k --keepParent LabSeq.app "../$OUT.zip")
+            (cd dist && ditto -c -k --keepParent IBlabSeq.app "../$OUT.zip")
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            (cd dist && 7z a -tzip "../$OUT.zip" LabSeq > /dev/null)
+            (cd dist && 7z a -tzip "../$OUT.zip" IBlabSeq > /dev/null)
           else
-            tar -C dist -czf "$OUT.tar.gz" LabSeq
+            tar -C dist -czf "$OUT.tar.gz" IBlabSeq
           fi
           echo "OUT=$OUT" >> "$GITHUB_ENV"
           ls -la "$OUT".*

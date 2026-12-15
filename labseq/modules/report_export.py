@@ -38,7 +38,18 @@ class ReportExport(Module):
                            help="Report, all tables (CSV + Excel), report figures as SVG and PDF, methods text.")
 
         st.subheader("Methods text")
-        st.code(report.methods_text(ws), language=None, wrap_lines=True)
+        st.caption("Written from the analyses you ran in this project, with references. Copy it into your "
+                   "manuscript and edit as needed.")
+        md = report.methods_text(ws)
+        with st.container(border=True):
+            st.markdown(md)
+        c1, c2, _ = st.columns([1, 1, 3])
+        c1.download_button("Methods (Word-friendly text)", data=report.methods_plain(ws).encode(),
+                           file_name="methods.txt", mime="text/plain", icon=":material/download:", key="rep_mtxt")
+        c2.download_button("Methods (Markdown)", data=md.encode(), file_name="methods.md", mime="text/markdown",
+                           icon=":material/download:", key="rep_mmd")
+        with st.expander("Plain text to copy"):
+            st.code(report.methods_plain(ws), language=None, wrap_lines=True)
 
 
 MODULE = ReportExport(

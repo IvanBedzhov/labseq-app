@@ -2,7 +2,7 @@
 
 One :class:`FigureStyle` is active at a time (the app is single-user). The interactive
 plots (:mod:`labseq.plots`) and the static exports (:mod:`labseq.static_plots`) both read
-it, so a change on the *Figure style* page applies everywhere, including figures already
+it, so a change in the *Figure studio* applies everywhere, including figures already
 added to the report when they are exported.
 
 Colours per group are remembered: once ``KO`` is orange it stays orange in the PCA, the
@@ -11,7 +11,11 @@ heatmap annotation bar and the gene plots.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import contextvars
+import functools
+from collections.abc import Callable
+from dataclasses import dataclass, field, fields, replace
+from typing import Any
 
 # Categorical palettes. The first two are safe for the common forms of colour blindness.
 PALETTES: dict[str, list[str]] = {
@@ -19,7 +23,7 @@ PALETTES: dict[str, list[str]] = {
                                       "#F0E442", "#000000"],
     "Paul Tol bright (colour-blind safe)": ["#4477AA", "#EE6677", "#228833", "#CCBB44", "#66CCEE", "#AA3377",
                                             "#BBBBBB"],
-    "LabSeq": ["#2f6fb0", "#e08a2c", "#3a9a6a", "#c8443b", "#7b5ea7", "#8c6d4f", "#d36fa8", "#6f7782",
+    "IBlabSeq": ["#2f6fb0", "#e08a2c", "#3a9a6a", "#c8443b", "#7b5ea7", "#8c6d4f", "#d36fa8", "#6f7782",
                "#a9a23a", "#33a7b5"],
     "Tableau 10": ["#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F", "#EDC948", "#B07AA1", "#FF9DA7",
                    "#9C755F", "#BAB0AC"],
@@ -57,6 +61,25 @@ JOURNALS: dict[str, dict[str, float] | None] = {
     "Poster / slides (240 mm)": {"width_mm": 240, "font": 14},
 }
 
+# Plot kinds whose appearance can be tuned separately (Figure studio, or "Appearance" under a plot).
+PLOT_KINDS: dict[str, str] = {
+    "volcano": "Volcano plot",
+    "ma": "MA plot",
+    "heatmap": "Heatmap",
+    "gene": "Gene plots",
+    "qc": "QC plots (PCA, reads, correlation)",
+    "compare": "Compare comparisons (UpSet, Venn, fold change)",
+    "ora": "GO & pathway plots",
+    "gsea": "GSEA plots",
+    "activity": "TF / pathway activity, scores, modules, networks",
+}
+
+# Fields a plot kind may override; everything else is shared by all plots.
+OVERRIDABLE = ("palette", "up_down", "up_color", "down_color", "ns_color", "highlight_color", "diverging",
+               "sequential", "font_size", "export_font_size", "title_scale", "label_size", "point_size",
+               "opacity", "grid", "legend", "height_scale", "export_scale", "outline")
+LEGENDS = ["auto", "right", "bottom", "top", "none"]
+
 FONTS = ["Arial", "Helvetica", "Inter", "Calibri", "Times New Roman", "DejaVu Sans"]
 NS_COLOR = "#b9bcc2"
 HIGHLIGHT_COLOR = "#f0b400"
@@ -64,7 +87,7 @@ HIGHLIGHT_COLOR = "#f0b400"
 
 @dataclass
 class FigureStyle:
-    palette: str = "LabSeq"
+    palette: str = "IBlabSeq"
     up_down: str = "Red / blue"
     diverging: str = "RdBu_r"
     sequential: str = "viridis"
@@ -77,38 +100,85 @@ class FigureStyle:
     journal: str = "Screen (no fixed width)"
     custom_width_mm: float = 0.0  # overrides the journal width when > 0
     dpi: int = 300
-    group_colors: dict[str, str] = field(default_factory=dict)  # remembered level -> colour
+    group_colors: dict[str, str] = field(default_factory=dict)  # colours picked by hand: level -> colour
+    group_order: list[str] = field(default_factory=list)  # levels in the order first seen (palette position)
+    up_color: str = ""  # custom up / down colours ("" = the up_down preset)
+    down_color: str = ""
+    ns_color: str = NS_COLOR
+    highlight_color: str = HIGHLIGHT_COLOR
+    opacity: float = 1.0  # multiplier for point opacity
+    grid: bool = False
+    legend: str = "auto"  # auto (each plot's default) / right / bottom / top / none
+    height_scale: float = 1.0  # screen plot height multiplier
+    export_scale: float = 1.0  # export height multiplier (width follows the journal preset)
+    outline: bool = False  # thin dark outline around points
+    kinds: dict[str, dict[str, Any]] = field(default_factory=dict)  # plot kind -> overridden fields
 
     # --------------------------------------------------------------- colours
     @property
     def colors(self) -> list[str]:
-        return PALETTES.get(self.palette, PALETTES["LabSeq"])
+        return PALETTES.get(self.palette, PALETTES["IBlabSeq"])
 
     @property
     def up(self) -> str:
-        return UP_DOWN.get(self.up_down, UP_DOWN["Red / blue"])[0]
+        return self.up_color or UP_DOWN.get(self.up_down, UP_DOWN["Red / blue"])[0]
 
     @property
     def down(self) -> str:
-        return UP_DOWN.get(self.up_down, UP_DOWN["Red / blue"])[1]
+        return self.down_color or UP_DOWN.get(self.up_down, UP_DOWN["Red / blue"])[1]
+
+    def palette_color(self, level: str) -> str:
+        """The palette colour of a group level (its position among the levels seen so far)."""
+        level = str(level)
+        if level not in self.group_order:
+            self.group_order.append(level)
+        return self.colors[self.group_order.index(level) % len(self.colors)]
 
     def color_for(self, level: str) -> str:
-        """Stable colour for a group level: the same everywhere once assigned."""
+        """Colour of a group level: picked by hand, else its palette colour. Changing the palette
+        recolours every group that was not picked by hand."""
         level = str(level)
-        if level not in self.group_colors:
-            used = set(self.group_colors.values())
-            free = [c for c in self.colors if c not in used]
-            self.group_colors[level] = free[0] if free else self.colors[len(self.group_colors) % len(self.colors)]
-        return self.group_colors[level]
+        base = self.palette_color(level)
+        return self.group_colors.get(level, base)
+
+    def set_group_color(self, level: str, color: str) -> None:
+        level = str(level)
+        if color.lower() == self.palette_color(level).lower():
+            self.group_colors.pop(level, None)
+        else:
+            self.group_colors[level] = color
 
     def assign_levels(self, levels: list[str]) -> None:
         for lvl in levels:
-            self.color_for(lvl)
+            self.palette_color(lvl)
 
     def reset_group_colors(self, levels: list[str] | None = None) -> None:
+        """Forget hand-picked colours; groups take their palette colours (in the order of ``levels``)."""
         self.group_colors = {}
         if levels:
-            self.assign_levels(levels)
+            self.group_order = [str(x) for x in levels]
+
+    # ------------------------------------------------------- plot kinds
+    def for_kind(self, kind: str | None) -> FigureStyle:
+        """This style with a plot kind's own settings applied (e.g. other colours for volcano plots)."""
+        ov = self.kinds.get(kind or "", {})
+        if not ov:
+            return self
+        ok = {f.name for f in fields(self)}
+        new = replace(self, **{k: v for k, v in ov.items() if k in ok and k in OVERRIDABLE})
+        # share the (mutable) group colours so a group keeps its colour in every kind
+        new.group_colors = self.group_colors
+        new.group_order = self.group_order
+        new.kinds = self.kinds
+        return new
+
+    def set_kind(self, kind: str, name: str, value: Any) -> None:
+        if name not in OVERRIDABLE:
+            raise KeyError(name)
+        self.kinds.setdefault(kind, {})[name] = value
+
+    def reset_kind(self, kind: str) -> None:
+        self.kinds.pop(kind, None)
 
     # ------------------------------------------------------------------ sizes
     @property
@@ -142,6 +212,10 @@ class FigureStyle:
             "savefig.dpi": self.dpi,
             "axes.prop_cycle": __import__("cycler").cycler(color=self.colors),
             "image.cmap": self.sequential,
+            "axes.grid": bool(self.grid),
+            "grid.color": "#e3e5e8",
+            "grid.linewidth": 0.5,
+            "axes.axisbelow": True,
         }
 
     def apply_journal(self) -> None:
@@ -152,12 +226,82 @@ class FigureStyle:
 
 
 _ACTIVE = FigureStyle()
+_KIND: contextvars.ContextVar[str | None] = contextvars.ContextVar("labseq_plot_kind", default=None)
 
 
 def get() -> FigureStyle:
+    """The active style, with the settings of the plot kind being drawn (see :func:`styled`)."""
+    k = _KIND.get()
+    return _ACTIVE.for_kind(k) if k else _ACTIVE
+
+
+def base() -> FigureStyle:
+    """The shared style without any plot-kind settings."""
     return _ACTIVE
 
 
 def use(style: FigureStyle) -> None:
     global _ACTIVE
     _ACTIVE = style
+
+
+def current_kind() -> str | None:
+    return _KIND.get()
+
+
+def styled(kind: str, after: Callable[[Any], Any] | None = None):
+    """Decorator: draw with the settings of plot ``kind``; ``after(fig)`` finishes the figure."""
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kw):
+            outer = _KIND.get()
+            token = _KIND.set(outer or kind)  # a figure drawn inside another keeps the outer kind
+            try:
+                fig = fn(*args, **kw)
+                return after(fig) if after is not None else fig
+            finally:
+                _KIND.reset(token)
+
+        wrapper.plot_kind = kind
+        return wrapper
+
+    return deco
+
+
+# --------------------------------------------------------------------------- screen theme
+# The app's colour scheme. Exports are always drawn on white for publication.
+THEMES = {"light": "Light", "dark_white_plots": "Dark, plots on white", "dark": "Dark"}
+_THEME = "light"
+
+
+def set_theme(name: str) -> None:
+    global _THEME
+    _THEME = name if name in THEMES else "light"
+
+
+def theme() -> str:
+    return _THEME
+
+
+def dark_plots() -> bool:
+    """Interactive plots on a dark background (only in the full dark theme)."""
+    return _THEME == "dark"
+
+
+def ink() -> str:
+    """Text and axis colour of interactive plots."""
+    return "#e3e6ea" if dark_plots() else "#2b2f36"
+
+
+def paper() -> str:
+    return "#171614" if dark_plots() else "#ffffff"  # Streamlit's dark background
+
+
+def label_bg() -> str:
+    return "rgba(23,22,20,0.6)" if dark_plots() else "rgba(255,255,255,0.6)"
+
+
+def faint() -> str:
+    """Thin guide lines (zero lines, thresholds)."""
+    return "#5b616b" if dark_plots() else "#999999"

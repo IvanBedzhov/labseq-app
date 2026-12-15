@@ -18,8 +18,20 @@ from labseq import style as ST
 from labseq.analysis.heatmap import HeatmapData, zscore_rows  # noqa: F401 - re-exported
 from labseq.labels import repel
 
-NS = ST.NS_COLOR
 SYMBOLS = ["circle", "square", "diamond", "triangle-up", "x", "cross", "star", "hexagon"]
+
+
+def _tag(fig: go.Figure) -> go.Figure:
+    """Remember which plot kind drew the figure (the app's Appearance controls use it)."""
+    k = ST.current_kind()
+    if k and fig.layout.meta is None:
+        fig.update_layout(meta={"kind": k})
+    return fig
+
+
+def ns() -> str:
+    """Colour of genes that are not significant."""
+    return ST.get().ns_color
 
 
 def up() -> str:
@@ -32,20 +44,52 @@ def down() -> str:
 
 def _font() -> dict:
     s = ST.get()
-    return dict(family=f"{s.font}, Inter, Segoe UI, Helvetica, Arial, sans-serif", size=s.font_size, color="#2b2f36")
+    return dict(family=f"{s.font}, Inter, Segoe UI, Helvetica, Arial, sans-serif", size=s.font_size, color=ST.ink())
 
 
 def _ps(size: float) -> float:
     return size * ST.get().point_size
 
 
+def _op(opacity: float) -> float:
+    """Point opacity scaled by the style's opacity setting."""
+    return float(min(1.0, max(0.05, opacity * ST.get().opacity)))
+
+
+def _outline(default_width: float = 0.0, default_color: str = "white") -> dict:
+    s = ST.get()
+    if s.outline:
+        return dict(width=0.6, color=ST.ink())
+    return dict(width=default_width, color=default_color if not ST.dark_plots() or default_color != "white"
+                else ST.paper())
+
+
+LEGEND_POS = {
+    "right": dict(orientation="v", x=1.02, y=1, xanchor="left", yanchor="top"),
+    "bottom": dict(orientation="h", x=0, y=-0.18, xanchor="left", yanchor="top"),
+    "top": dict(orientation="h", x=0, y=1.02, xanchor="left", yanchor="bottom"),
+}
+
+
 def _layout(fig: go.Figure, title: str = "", height: int = 460, **kw) -> go.Figure:
     s = ST.get()
+    dark = ST.dark_plots()
+    grid = "#2c313a" if dark else "#e8eaed"
+    axis = "#8a9099" if dark else "#444444"
+    legend = dict(bgcolor="rgba(0,0,0,0)" if dark else "rgba(255,255,255,0.8)", font=dict(color=ST.ink()))
+    if s.legend in LEGEND_POS:
+        legend.update(LEGEND_POS[s.legend])
+    show = kw.pop("showlegend", None)
     fig.update_layout(
-        title=dict(text=title, x=0, xanchor="left", font=dict(size=s.font_size * s.title_scale)) if title else None,
-        template="simple_white", font=_font(), height=height, margin=dict(l=60, r=20, t=50 if title else 20, b=50),
-        legend=dict(bgcolor="rgba(255,255,255,0.8)"), colorway=s.colors, **kw,
+        title=dict(text=title, x=0, xanchor="left", font=dict(size=s.font_size * s.title_scale, color=ST.ink()))
+        if title else None,
+        template="plotly_dark" if dark else "simple_white", font=_font(),
+        height=int(height * s.height_scale), margin=dict(l=60, r=20, t=50 if title else 20, b=50),
+        legend=legend, colorway=s.colors, paper_bgcolor=ST.paper(), plot_bgcolor=ST.paper(),
+        showlegend=False if s.legend == "none" else show, **kw,
     )
+    fig.update_xaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False)
+    fig.update_yaxes(showgrid=bool(s.grid), gridcolor=grid, linecolor=axis, tickcolor=axis, zeroline=False)
     return fig
 
 
@@ -78,17 +122,19 @@ def _discrete_scale(colors: list[str]) -> list:
 
 # --------------------------------------------------------------------------- QC
 
+@ST.styled("qc", after=_tag)
 def library_sizes(stats: pd.DataFrame, groups: pd.Series | None = None) -> go.Figure:
     colors = None
     if groups is not None:
         cmap = group_colors(groups)
-        colors = [cmap[str(groups.get(s, ""))] if s in groups.index else NS for s in stats.index]
+        colors = [cmap[str(groups.get(s, ""))] if s in groups.index else ns() for s in stats.index]
     fig = go.Figure(go.Bar(x=stats.index, y=stats["total_reads"] / 1e6, marker_color=colors or ST.get().colors[0],
                            hovertemplate="%{x}<br>%{y:.2f} M reads<extra></extra>"))
     fig.update_yaxes(title="Assigned reads (millions)")
     return _layout(fig, "Reads per sample", height=360)
 
 
+@ST.styled("qc", after=_tag)
 def pca(scores: pd.DataFrame, variance: pd.Series, samples: pd.DataFrame | None = None,
         color_by: str | None = None, shape_by: str | None = None, x: str = "PC1", y: str = "PC2",
         label: bool = False) -> go.Figure:
@@ -104,7 +150,8 @@ def pca(scores: pd.DataFrame, variance: pd.Series, samples: pd.DataFrame | None 
         fig.add_trace(go.Scatter(
             x=sub[x], y=sub[y], mode="markers+text" if label else "markers", name=name,
             text=sub["sample"] if label else None, textposition="top center",
-            marker=dict(size=_ps(12), color=cmap[c], symbol=smap[sh], line=dict(width=1, color="white")),
+            marker=dict(size=_ps(12), color=cmap[c], symbol=smap[sh], line=_outline(1, "white"),
+                        opacity=_op(1)),
             customdata=sub["sample"], hovertemplate="%{customdata}<extra>" + name + "</extra>",
         ))
     fig.update_xaxes(title=f"{x} ({variance[x] * 100:.1f}%)", zeroline=False)
@@ -112,15 +159,12 @@ def pca(scores: pd.DataFrame, variance: pd.Series, samples: pd.DataFrame | None 
     return _layout(fig, "Sample similarity (PCA)", height=480)
 
 
-def correlation_heatmap(corr: pd.DataFrame) -> go.Figure:
+@ST.styled("qc", after=_tag)
+def correlation_heatmap(corr: pd.DataFrame, samples: pd.DataFrame | None = None,
+                        annotate: list[str] | None = None, label: str = "r") -> go.Figure:
     order = _cluster_order(corr.values)
     c = corr.iloc[order, order]
-    fig = go.Figure(go.Heatmap(z=c.values, x=c.columns, y=c.index, colorscale=ST.get().sequential
-                               if ST.get().sequential != "viridis" else "Blues", zmax=1,
-                               colorbar=dict(title="r"),
-                               hovertemplate="%{y} vs %{x}<br>r = %{z:.3f}<extra></extra>"))
-    fig.update_yaxes(autorange="reversed")
-    return _layout(fig, "Sample correlation", height=max(400, 22 * len(c) + 120))
+    return _matrix_heatmap(c, "Sample correlation", False, label, None, samples, annotate, 40, False, False)
 
 
 def _cluster_order(x: np.ndarray) -> list[int]:
@@ -177,7 +221,7 @@ def highlight_colors(names: list[str]) -> dict[str, str]:
     """Colours for highlighted gene lists: the palette, skipping colours too close to up/down."""
     s = ST.get()
     pal = [c for c in s.colors if c.lower() not in (s.up.lower(), s.down.lower())] or s.colors
-    pal = [ST.HIGHLIGHT_COLOR, *pal]
+    pal = [s.highlight_color, *pal]
     return {n: pal[i % len(pal)] for i, n in enumerate(names)}
 
 
@@ -187,14 +231,15 @@ def _de_scatter(d: pd.DataFrame, xcol: str, ycol: str, hover: str, title: str, x
                 column: str) -> go.Figure:
     fig = go.Figure()
     hl_ids = set().union(*map(set, highlight.values())) if highlight else set()
-    for cls, color in (("Not significant", NS), ("Down", down()), ("Up", up())):
+    for cls, color in (("Not significant", ns()), ("Down", down()), ("Up", up())):
         sub = d[d["cls"] == cls]
         op = 0.6 if cls == "Not significant" else 0.85
         if dim_others and hl_ids:
             op = 0.25
         fig.add_trace(go.Scattergl(
             x=sub[xcol], y=sub[ycol], mode="markers", name=f"{cls} ({len(sub)})",
-            marker=dict(size=_ps(5 if cls == "Not significant" else 6), color=color, opacity=op),
+            marker=dict(size=_ps(5 if cls == "Not significant" else 6), color=color, opacity=_op(op),
+                        line=_outline()),
             text=sub["gene_name"],
             customdata=np.stack([sub["padj"].fillna(1), sub["baseMean"], sub.index.values], axis=-1),
             hovertemplate=hover,
@@ -205,7 +250,7 @@ def _de_scatter(d: pd.DataFrame, xcol: str, ycol: str, hover: str, title: str, x
             sub = d.loc[[i for i in ids if i in d.index]]
             fig.add_trace(go.Scattergl(
                 x=sub[xcol], y=sub[ycol], mode="markers", name=f"{name} ({len(sub)})",
-                marker=dict(size=_ps(8), color=cols[name], line=dict(width=0.8, color="#222")),
+                marker=dict(size=_ps(8), color=cols[name], line=dict(width=0.8, color=ST.ink()), opacity=_op(1)),
                 text=sub["gene_name"],
                 customdata=np.stack([sub["padj"].fillna(1), sub["baseMean"], sub.index.values], axis=-1),
                 hovertemplate=hover,
@@ -221,12 +266,13 @@ def _de_scatter(d: pd.DataFrame, xcol: str, ycol: str, hover: str, title: str, x
         for (gid, r), (tx, ty) in zip(lab.iterrows(), pos, strict=True):
             fig.add_annotation(x=d.loc[gid, xcol], y=d.loc[gid, ycol], ax=tx, ay=ty, axref="x", ayref="y",
                                text=r["gene_name"], showarrow=True, arrowhead=0, arrowwidth=0.7,
-                               arrowcolor="#555", font=dict(size=fs), bgcolor="rgba(255,255,255,0.6)")
+                               arrowcolor=ST.faint(), font=dict(size=fs), bgcolor=ST.label_bg())
     fig.update_xaxes(title=xlab)
     fig.update_yaxes(title=ylab)
     return _layout(fig, title, height=height, dragmode="lasso")
 
 
+@ST.styled("volcano", after=_tag)
 def volcano(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: str = "",
             n_labels: int = 10, labels: list[str] | None = None,
             highlight: Mapping[str, list[str]] | None = None, label_highlight: bool = True,
@@ -241,11 +287,12 @@ def volcano(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: s
     fig = _de_scatter(d, column, "nlp", hover, title or "Volcano plot", "log2 fold change", "-log10 p-value",
                       n_labels, labels, highlight, alpha, lfc, label_highlight, dim_others, 540, column)
     if lfc > 0:
-        fig.add_vline(x=lfc, line=dict(color="#999", dash="dot", width=1))
-        fig.add_vline(x=-lfc, line=dict(color="#999", dash="dot", width=1))
+        fig.add_vline(x=lfc, line=dict(color=ST.faint(), dash="dot", width=1))
+        fig.add_vline(x=-lfc, line=dict(color=ST.faint(), dash="dot", width=1))
     return fig
 
 
+@ST.styled("ma", after=_tag)
 def ma_plot(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: str = "",
             n_labels: int = 0, labels: list[str] | None = None,
             highlight: Mapping[str, list[str]] | None = None, label_highlight: bool = True,
@@ -257,10 +304,10 @@ def ma_plot(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: s
     fig = _de_scatter(d, "lbm", column, hover, title or "MA plot", "log10 mean normalised count",
                       "log2 fold change", n_labels, labels, highlight, alpha, lfc, label_highlight, dim_others,
                       480, column)
-    fig.add_hline(y=0, line=dict(color="#666", width=1))
+    fig.add_hline(y=0, line=dict(color=ST.faint(), width=1))
     if lfc > 0:
         for v in (lfc, -lfc):
-            fig.add_hline(y=v, line=dict(color="#999", dash="dot", width=1))
+            fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1))
     return fig
 
 
@@ -307,8 +354,10 @@ def heat_range(hm: HeatmapData, clip: float = 2.5) -> tuple[float | None, float 
     return None, float(np.nanquantile(hm.values.values, 0.99)), None, s.sequential
 
 
+@ST.styled("heatmap", after=_tag)
 def heatmap(hm: HeatmapData, samples: pd.DataFrame | None = None, annotate: list[str] | None = None,
-            title: str = "", clip: float = 2.5, show_names: bool | None = None) -> go.Figure:
+            title: str = "", clip: float = 2.5, show_names: bool | None = None,
+            mark: list[str] | None = None) -> go.Figure:
     """Gene x sample heatmap with annotation bars (one per sample-sheet column) and gene clusters."""
     annot = _annotation_codes(samples, list(hm.values.columns), annotate or [])
     has_cl = hm.clusters is not None
@@ -358,6 +407,15 @@ def heatmap(hm: HeatmapData, samples: pd.DataFrame | None = None, annotate: list
     fig.update_yaxes(autorange="reversed", row=rows)
     fig.update_yaxes(showticklabels=show, side="right", dtick=1, ticks="",
                      tickfont=dict(size=max(7, min(ST.get().font_size * 0.8, 900 / max(n, 1)))), row=rows, col=mc)
+    marked = set(mark or []) & set(hm.values.index)
+    if marked:  # genes picked in the table: always named, in bold with an arrow
+        pos = [i for i, g in enumerate(hm.values.index) if g in marked]
+        labs = [hm.row_labels[i] for i in pos]
+        if show:
+            vals, text = list(hm.row_labels), [f"<b>► {t}</b>" if i in pos else t for i, t in enumerate(hm.row_labels)]
+        else:
+            vals, text = labs, [f"<b>► {t}</b>" for t in labs]
+        fig.update_yaxes(showticklabels=True, tickmode="array", tickvals=vals, ticktext=text, row=rows, col=mc)
     for i in range(n_ann):
         fig.update_yaxes(showticklabels=True, side="left", ticks="", row=i + 1, col=mc, tickfont=dict(size=10))
         fig.update_xaxes(ticks="", row=i + 1, col=mc)
@@ -370,6 +428,7 @@ def heatmap(hm: HeatmapData, samples: pd.DataFrame | None = None, annotate: list
     return fig
 
 
+@ST.styled("heatmap", after=_tag)
 def expression_heatmap(values: pd.DataFrame, gene_names: pd.Series, samples: pd.DataFrame | None = None,
                        group_by: str | None = None, title: str = "") -> go.Figure:
     """Row z-scores of log-expression (kept for plugins; the app uses :func:`heatmap`)."""
@@ -398,10 +457,11 @@ def _p_text(p: float | None) -> str:
     return f"padj {p:.1e} {stars}" if p < 0.05 else f"padj {p:.2f} ns"
 
 
+@ST.styled("gene", after=_tag)
 def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mapping[str, str] | pd.Series,
                samples: pd.DataFrame, group_by: str, kind: str = "Box + points", log: bool = True,
                padj: Mapping[str, float] | None = None, pair: tuple[str, str] | None = None,
-               ncols: int = 4, order: list[str] | None = None) -> go.Figure:
+               ncols: int = 4, order: list[str] | None = None, ylab: str = "Normalised count") -> go.Figure:
     """One small plot per gene, groups on the x axis. ``padj`` + ``pair`` add a bracket with the DE padj
     between the two compared groups."""
     ids = [g for g in gene_ids if g in normalized.index]
@@ -447,11 +507,12 @@ def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mappin
                                              hoverinfo="skip", name=lvl, legendgroup=lvl, showlegend=False),
                                   row=r, col=c)
                 fig.add_trace(go.Scatter(x=[lvl] * len(vals), y=vals, mode="markers",
-                                         marker=dict(color=cmap[lvl], size=_ps(7), line=dict(width=0.5, color="white")),
+                                         marker=dict(color=cmap[lvl], size=_ps(7), line=_outline(0.5, "white"),
+                                                     opacity=_op(1)),
                                          text=vals.index, hovertemplate="%{text}<br>%{y:.1f}<extra></extra>",
                                          showlegend=False, legendgroup=lvl), row=r, col=c)
         fig.update_yaxes(type="log" if log else "linear", dtick="D2" if log else None, row=r, col=c)
-    fig.update_yaxes(title="Normalised count", col=1)
+    fig.update_yaxes(title=ylab, col=1)
     if kind.startswith("Bar"):
         fig.update_layout(barmode="overlay")
     fig = _layout(fig, "", height=max(340, 310 * nr), showlegend=len(ids) > 1)
@@ -459,6 +520,7 @@ def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mappin
     return fig
 
 
+@ST.styled("gene", after=_tag)
 def gene_expression(normalized: pd.DataFrame, gene_id: str, gene_name: str, samples: pd.DataFrame,
                     group_by: str, kind: str = "Box + points", log: bool = True, padj: float | None = None,
                     pair: tuple[str, str] | None = None) -> go.Figure:
@@ -470,6 +532,7 @@ def gene_expression(normalized: pd.DataFrame, gene_id: str, gene_name: str, samp
 
 # --------------------------------------------------------------------------- comparisons
 
+@ST.styled("compare", after=_tag)
 def upset(inter: pd.DataFrame, set_sizes: Mapping[str, int], title: str = "") -> go.Figure:
     """UpSet plot: bars = genes in exactly that combination of comparisons; dots show the combination."""
     names = list(set_sizes)
@@ -478,17 +541,17 @@ def upset(inter: pd.DataFrame, set_sizes: Mapping[str, int], title: str = "") ->
                         vertical_spacing=0.02, horizontal_spacing=0.01)
     s = ST.get()
     xs = list(range(len(inter)))
-    fig.add_trace(go.Bar(x=xs, y=inter["size"], marker_color="#333", text=inter["size"], textposition="outside",
+    fig.add_trace(go.Bar(x=xs, y=inter["size"], marker_color=ST.ink(), text=inter["size"], textposition="outside",
                          customdata=inter["label"], hovertemplate="%{customdata}<br>%{y} genes<extra></extra>",
                          showlegend=False), row=1, col=2)
     for j, n in enumerate(names):
         on = inter[n].values.astype(bool)
         fig.add_trace(go.Scatter(x=xs, y=[j] * len(xs), mode="markers", showlegend=False, hoverinfo="skip",
-                                 marker=dict(size=_ps(11), color=np.where(on, "#222", "#ddd"))), row=2, col=2)
+                                 marker=dict(size=_ps(11), color=np.where(on, ST.ink(), "#3a3f47" if ST.dark_plots() else "#dddddd"))), row=2, col=2)
     for i, r in inter.iterrows():
         ys = [j for j, n in enumerate(names) if r[n]]
         if len(ys) > 1:
-            fig.add_trace(go.Scatter(x=[i, i], y=[min(ys), max(ys)], mode="lines", line=dict(color="#222", width=2),
+            fig.add_trace(go.Scatter(x=[i, i], y=[min(ys), max(ys)], mode="lines", line=dict(color=ST.ink(), width=2),
                                      showlegend=False, hoverinfo="skip"), row=2, col=2)
     fig.add_trace(go.Bar(y=list(range(len(names))), x=[set_sizes[n] for n in names], orientation="h",
                          marker_color=[s.colors[i % len(s.colors)] for i in range(len(names))],
@@ -523,6 +586,7 @@ def _venn_label_pos(combo_idx: tuple[int, ...], n: int) -> tuple[float, float]:
     return float(m[0] * 1.25), float(m[1] * 1.25)
 
 
+@ST.styled("compare", after=_tag)
 def venn(counts: Mapping[tuple[str, ...], int], names: list[str], title: str = "") -> go.Figure:
     n = len(names)
     s = ST.get()
@@ -546,11 +610,12 @@ def venn(counts: Mapping[tuple[str, ...], int], names: list[str], title: str = "
 FC_CATS = ("Neither", "First only", "Second only", "Both")
 
 
+@ST.styled("compare", after=_tag)
 def fc_scatter(m: pd.DataFrame, name_a: str, name_b: str, n_labels: int = 10, labels: list[str] | None = None,
                title: str = "") -> go.Figure:
     """log2FC in comparison A vs comparison B, coloured by where the gene is significant."""
     s = ST.get()
-    colors = {"Neither": NS, "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
+    colors = {"Neither": ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
               "Both": s.colors[3 % len(s.colors)]}
     names = {"Neither": "Neither", "First only": f"Only {name_a}", "Second only": f"Only {name_b}", "Both": "Both"}
     fig = go.Figure()
@@ -558,13 +623,13 @@ def fc_scatter(m: pd.DataFrame, name_a: str, name_b: str, n_labels: int = 10, la
         sub = m[m["category"] == cat]
         fig.add_trace(go.Scattergl(x=sub["lfc_a"], y=sub["lfc_b"], mode="markers", name=f"{names[cat]} ({len(sub)})",
                                    marker=dict(size=_ps(4 if cat == "Neither" else 6), color=colors[cat],
-                                               opacity=0.5 if cat == "Neither" else 0.85),
+                                               opacity=_op(0.5 if cat == "Neither" else 0.85), line=_outline()),
                                    text=sub["gene_name"], customdata=sub.index.values,
                                    hovertemplate="<b>%{text}</b><br>A %{x:.2f}<br>B %{y:.2f}<extra></extra>"))
     lim = float(np.nanmax(np.abs(m[["lfc_a", "lfc_b"]].values))) if len(m) else 1
-    fig.add_shape(type="line", x0=-lim, y0=-lim, x1=lim, y1=lim, line=dict(color="#aaa", dash="dot", width=1))
-    fig.add_hline(y=0, line=dict(color="#ccc", width=1))
-    fig.add_vline(x=0, line=dict(color="#ccc", width=1))
+    fig.add_shape(type="line", x0=-lim, y0=-lim, x1=lim, y1=lim, line=dict(color=ST.faint(), dash="dot", width=1))
+    fig.add_hline(y=0, line=dict(color=ST.faint(), width=1))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     sig = m[m["category"] != "Neither"]
     lab = sig.reindex((sig["lfc_a"].abs() + sig["lfc_b"].abs()).sort_values(ascending=False).index).head(n_labels)
     if labels:
@@ -575,8 +640,15 @@ def fc_scatter(m: pd.DataFrame, name_a: str, name_b: str, n_labels: int = 10, la
         pos = scatter_labels(lab["lfc_a"], lab["lfc_b"], list(lab["gene_name"]), m["lfc_a"], m["lfc_b"])
         for (_gid, r), (tx, ty) in zip(lab.iterrows(), pos, strict=True):
             fig.add_annotation(x=r["lfc_a"], y=r["lfc_b"], ax=tx, ay=ty, axref="x", ayref="y", text=r["gene_name"],
-                               showarrow=True, arrowhead=0, arrowwidth=0.7, arrowcolor="#555",
-                               font=dict(size=s.font_size * s.label_size), bgcolor="rgba(255,255,255,0.6)")
+                               showarrow=True, arrowhead=0, arrowwidth=0.7, arrowcolor=ST.faint(),
+                               font=dict(size=s.font_size * s.label_size), bgcolor=ST.label_bg())
+    sig_ = m[m["category"] != "Neither"]
+    for sx, sy, xa, ya in ((1, 1, "right", "top"), (-1, 1, "left", "top"), (-1, -1, "left", "bottom"),
+                           (1, -1, "right", "bottom")):
+        n_q = int(((np.sign(sig_["lfc_a"]) == sx) & (np.sign(sig_["lfc_b"]) == sy)).sum())
+        fig.add_annotation(xref="paper", yref="paper", x=0.99 if sx > 0 else 0.01, y=0.99 if sy > 0 else 0.01,
+                           text=f"{n_q:,}", showarrow=False, xanchor=xa, yanchor=ya,
+                           font=dict(size=s.font_size * 1.05, color=ST.faint()))
     fig.update_xaxes(title=f"log2FC {name_a}")
     fig.update_yaxes(title=f"log2FC {name_b}")
     return _layout(fig, title or "Fold change vs fold change", height=540, dragmode="lasso")
@@ -598,6 +670,7 @@ def _ora_prepare(table: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+@ST.styled("ora", after=_tag)
 def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "gene_ratio",
                 label_len: int = 60) -> go.Figure:
     d = _ora_prepare(table).head(top).iloc[::-1]
@@ -605,7 +678,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
         x=d[x], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(d["n_overlap"], 3, None) ** 0.5 * 5 * ST.get().point_size,
                     color=d["neg_log10_padj"], colorscale=ST.get().sequential,
-                    colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color="#333")),
+                    colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["overlap"], d["padj"], d["genes"]], axis=-1),
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
     ))
@@ -613,6 +686,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
     return _layout(fig, title or "Enriched terms", height=max(360, 26 * len(d) + 120))
 
 
+@ST.styled("ora", after=_tag)
 def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "neg_log10_padj",
                 label_len: int = 60) -> go.Figure:
     d = _ora_prepare(table).head(top).iloc[::-1]
@@ -627,6 +701,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
     return _layout(fig, title or "Enriched terms", height=max(360, 26 * len(d) + 120))
 
 
+@ST.styled("ora", after=_tag)
 def ora_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "", label_len: int = 55) -> go.Figure:
     """Dot plot of several gene lists side by side (e.g. up vs down, or heatmap clusters)."""
     terms: list[str] = []
@@ -645,7 +720,7 @@ def ora_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "
         x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(d["gene_ratio"].astype(float), 0.005, None) ** 0.5 * 60 * ST.get().point_size,
                     color=-np.log10(d["padj"].astype(float).clip(lower=1e-300)), colorscale=ST.get().sequential,
-                    colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color="#333")),
+                    colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["padj"], d["n"]], axis=-1) if len(d) else None,
         hovertemplate="%{y}<br>%{x}<br>padj %{customdata[0]:.2e} · %{customdata[1]} genes<extra></extra>",
     ))
@@ -654,6 +729,7 @@ def ora_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "
     return _layout(fig, title or "Enrichment by gene list", height=max(380, 24 * len(terms) + 140))
 
 
+@ST.styled("ora", after=_tag)
 def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, threshold: float = 0.2,
                  color: str = "padj", title: str = "", label_len: int = 40) -> go.Figure:
     """Enrichment map: terms as nodes (size = genes, colour = significance or NES), edges = shared genes."""
@@ -665,7 +741,7 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
     for i, j, _w in edges(sim, threshold):
         ex += [pos[i, 0], pos[j, 0], None]
         ey += [pos[i, 1], pos[j, 1], None]
-    fig.add_trace(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#c9ccd1", width=1), hoverinfo="skip",
+    fig.add_trace(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#4a505a" if ST.dark_plots() else "#c9ccd1", width=1), hoverinfo="skip",
                              showlegend=False))
     size_col = "n_overlap" if "n_overlap" in t.columns else "size"
     sizes = np.clip(pd.to_numeric(t[size_col], errors="coerce").fillna(5).values, 3, None) ** 0.5 * 4 * ST.get().point_size
@@ -680,13 +756,14 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
         x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=[_short(x, label_len) for x in sim.index],
         textposition="top center", textfont=dict(size=ST.get().font_size * 0.7),
         marker=dict(size=sizes, color=cvals, colorscale=cs, cmid=cmid, colorbar=dict(title=ctitle),
-                    line=dict(width=0.6, color="#333")),
+                    line=dict(width=0.6, color=ST.ink())),
         customdata=list(sim.index), hovertemplate="%{customdata}<extra></extra>", showlegend=False))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
     return _layout(fig, title or "Enrichment map", height=620)
 
 
+@ST.styled("ora", after=_tag)
 def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) -> go.Figure:
     """Terms x genes; cell colour = log2FC of the gene where it belongs to the term."""
     lim = float(np.nanmax(np.abs(m.values))) if np.isfinite(m.values).any() else 1
@@ -696,10 +773,11 @@ def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) 
                                hovertemplate="%{x}<br>%{y}<br>log2FC %{z:.2f}<extra></extra>"))
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(tickangle=-60, tickfont=dict(size=ST.get().font_size * 0.75))
-    fig.update_layout(plot_bgcolor="#f4f5f7")
+    fig.update_layout(plot_bgcolor="#1b1f27" if ST.dark_plots() else "#f4f5f7")
     return _layout(fig, title or "Genes in top terms", height=max(360, 24 * len(m) + 180))
 
 
+@ST.styled("gsea", after=_tag)
 def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int = 60) -> go.Figure:
     d = table.dropna(subset=["NES"])
     up_ = d[d["NES"] > 0].sort_values("fdr").head(top)
@@ -721,6 +799,7 @@ def _le_count(t: pd.DataFrame) -> pd.Series:
     return t["leading_edge"].astype(str).map(lambda s: len([x for x in s.split(";") if x]))
 
 
+@ST.styled("gsea", after=_tag)
 def gsea_dotplot(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int = 60) -> go.Figure:
     """Top terms per direction: x = NES, colour = FDR, size = leading-edge genes."""
     d = table.dropna(subset=["NES"])
@@ -731,21 +810,23 @@ def gsea_dotplot(table: pd.DataFrame, top: int = 10, title: str = "", label_len:
         x=d["NES"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(le, 1, None) ** 0.5 * 4 * ST.get().point_size,
                     color=-np.log10(d["fdr"].clip(lower=1e-4)), colorscale=ST.get().sequential,
-                    colorbar=dict(title="-log10 FDR"), line=dict(width=0.5, color="#333")),
+                    colorbar=dict(title="-log10 FDR"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["fdr"], le], axis=-1),
         hovertemplate="%{y}<br>NES %{x:.2f}<br>FDR %{customdata[0]:.3f}<br>%{customdata[1]} leading-edge genes"
                       "<extra></extra>"))
-    fig.add_vline(x=0, line=dict(color="#999", width=1))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     fig.update_xaxes(title="NES")
     return _layout(fig, title or "GSEA", height=max(360, 24 * len(d) + 120))
 
 
+@ST.styled("gsea", after=_tag)
 def gsea_curve(res: list[float], hits: list[int], n_genes: int, term: str, nes: float, fdr: float,
                ranking: pd.Series | None = None) -> go.Figure:
     """Classic enrichment plot: running score, gene hits and (if given) the ranked metric."""
     return gsea_curves({term: {"res": res, "hits": hits}}, n_genes, {term: (nes, fdr)}, ranking)
 
 
+@ST.styled("gsea", after=_tag)
 def gsea_curves(curves: Mapping[str, Mapping], n_genes: int, stats: Mapping[str, tuple[float, float]],
                 ranking: pd.Series | None = None, title: str = "") -> go.Figure:
     """One or several enrichment curves overlaid (like gseaplot2), with hit ticks and ranked metric."""
@@ -762,7 +843,7 @@ def gsea_curves(curves: Mapping[str, Mapping], n_genes: int, stats: Mapping[str,
         fig.add_trace(go.Scatter(x=cv["hits"], y=[k] * len(cv["hits"]), mode="markers", showlegend=False,
                                  hoverinfo="skip", marker=dict(symbol="line-ns", size=12,
                                                                line=dict(width=1, color=col))), row=2, col=1)
-    fig.add_hline(y=0, line=dict(color="#999", width=1), row=1, col=1)
+    fig.add_hline(y=0, line=dict(color=ST.faint(), width=1), row=1, col=1)
     fig.update_yaxes(title="Enrichment score", row=1, col=1)
     fig.update_yaxes(visible=False, row=2, col=1)
     if ranking is not None:
@@ -782,6 +863,7 @@ def gsea_curves(curves: Mapping[str, Mapping], n_genes: int, stats: Mapping[str,
     return fig
 
 
+@ST.styled("gsea", after=_tag)
 def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: str = "", label_len: int = 50,
                core_only: bool = True) -> go.Figure:
     """Distribution of the ranking metric of each term's (leading-edge) genes, as horizontal violins."""
@@ -799,6 +881,359 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
                                 line_color=col, fillcolor=col, opacity=0.6, points=False, width=1.6,
                                 name=_short(r["term"], label_len), showlegend=False,
                                 hovertemplate=f"{r['term']}<br>NES {r['NES']:.2f}<extra></extra>"))
-    fig.add_vline(x=0, line=dict(color="#999", width=1))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     fig.update_xaxes(title="Rank metric of leading-edge genes")
     return _layout(fig, title or "Leading-edge gene distributions", height=max(380, 34 * len(d) + 140))
+
+
+# --------------------------------------------------------------------------- generic pieces
+
+def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: pd.DataFrame | None,
+                    samples: pd.DataFrame | None, annotate: list[str] | None, label_len: int,
+                    cluster_rows: bool, cluster_cols: bool, zmax: float | None = None) -> go.Figure:
+    m = m.astype(float)
+    if cluster_rows and len(m) >= 3:
+        m = m.iloc[_cluster_order(np.nan_to_num(m.values))]
+    if cluster_cols and m.shape[1] >= 3:
+        m = m.iloc[:, _cluster_order(np.nan_to_num(m.values.T))]
+    if text is not None:
+        text = text.reindex(index=m.index, columns=m.columns)
+    s = ST.get()
+    lim = zmax or (float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0) or 1.0
+    annot = _annotation_codes(samples, list(m.columns), annotate or [])
+    rows = len(annot) + 1
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.004,
+                        row_heights=[0.04] * len(annot) + [1 - 0.04 * len(annot)])
+    for i, (name, v, levels, colors) in enumerate(annot):
+        codes = [levels.index(val) for val in v]
+        fig.add_trace(go.Heatmap(z=[codes], x=list(m.columns), y=[name], colorscale=_discrete_scale(colors),
+                                 showscale=False, zmin=-0.5, zmax=len(levels) - 0.5, customdata=[list(v)],
+                                 hovertemplate=f"%{{x}}<br>{name}: %{{customdata}}<extra></extra>"), row=i + 1, col=1)
+        for lvl, col in zip(levels, colors, strict=True):
+            fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=lvl, legendgroup=name,
+                                     legendgrouptitle_text=name, marker=dict(color=col, size=10, symbol="square")))
+    fig.add_trace(go.Heatmap(
+        z=m.values, x=[_short(str(c), 30) for c in m.columns] if not annot else list(m.columns),
+        y=[_short(str(r), label_len) for r in m.index],
+        colorscale=s.diverging if center else s.sequential, zmid=0 if center else None,
+        zmin=-lim if center else None, zmax=lim if center else None, colorbar=dict(title=cbar),
+        text=text.values if text is not None else None, texttemplate="%{text}" if text is not None else None,
+        hovertemplate="%{y}<br>%{x}<br>%{z:.2f}<extra></extra>"), row=rows, col=1)
+    fig.update_yaxes(autorange="reversed", row=rows, col=1)
+    fig.update_xaxes(tickangle=-45, row=rows, col=1)
+    fig = _layout(fig, title, height=max(320, 22 * len(m) + 160 + 18 * len(annot)))
+    if annot:
+        fig.update_layout(legend=dict(orientation="h", x=0, y=1.0, xanchor="left", yanchor="bottom"),
+                          margin=dict(t=100))
+    return fig
+
+
+@ST.styled("activity", after=_tag)
+def matrix_heatmap(m: pd.DataFrame, title: str = "", center: bool = True, cbar: str = "score",
+                   text: pd.DataFrame | None = None, samples: pd.DataFrame | None = None,
+                   annotate: list[str] | None = None, label_len: int = 50, cluster_rows: bool = True,
+                   cluster_cols: bool = False) -> go.Figure:
+    """Rows x columns of scores (TF activity per sample, gene-set scores, module-trait correlations…)."""
+    return _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, cluster_rows, cluster_cols,
+                           1.0 if cbar == "r" else None)
+
+
+@ST.styled("compare", after=_tag)
+def lfc_heatmap(m: pd.DataFrame, title: str = "", cluster_cols: bool = False) -> go.Figure:
+    """log2 fold changes of genes (rows, labelled by symbol) across comparisons (columns)."""
+    return _matrix_heatmap(m, title or "Fold changes across comparisons", True, "log2FC", None, None, None, 40,
+                           True, cluster_cols)
+
+
+def _bars_by_sample(values: pd.Series, groups: pd.Series | None, ylab: str, title: str, height: int = 340):
+    colors = None
+    if groups is not None:
+        cmap = group_colors(groups)
+        colors = [cmap[str(groups.get(s_, ""))] if s_ in groups.index else ns() for s_ in values.index]
+    fig = go.Figure(go.Bar(x=list(values.index), y=values.values, marker_color=colors or ST.get().colors[0],
+                           hovertemplate="%{x}<br>%{y:.3g}<extra></extra>"))
+    fig.update_yaxes(title=ylab)
+    return _layout(fig, title, height=height)
+
+
+# --------------------------------------------------------------------------- more QC
+
+@ST.styled("qc", after=_tag)
+def qc_metric(stats: pd.DataFrame, column: str, groups: pd.Series | None = None, label: str = "") -> go.Figure:
+    v = stats[column] / (1e6 if column == "total_reads" else 1)
+    return _bars_by_sample(v, groups, label or column, label or column)
+
+
+@ST.styled("qc", after=_tag)
+def scree(variance: pd.Series, title: str = "") -> go.Figure:
+    v = variance * 100
+    fig = go.Figure(go.Bar(x=list(v.index), y=v.values, marker_color=ST.get().colors[0], name="% variance",
+                           hovertemplate="%{x}<br>%{y:.1f}%<extra></extra>"))
+    fig.add_trace(go.Scatter(x=list(v.index), y=np.cumsum(v.values), mode="lines+markers", name="cumulative",
+                             line=dict(color=ST.faint())))
+    fig.update_yaxes(title="% of variance", range=[0, 105])
+    return _layout(fig, title or "Variance explained (scree plot)", height=340)
+
+
+@ST.styled("qc", after=_tag)
+def loadings_bar(top: pd.DataFrame, pc: str) -> go.Figure:
+    fig = go.Figure(go.Bar(x=top["loading"], y=top["gene_name"], orientation="h",
+                           marker_color=[up() if v > 0 else down() for v in top["loading"]],
+                           hovertemplate="%{y}<br>loading %{x:.3f}<extra></extra>"))
+    fig.update_xaxes(title=f"Loading on {pc}")
+    fig.update_yaxes(categoryorder="array", categoryarray=list(top["gene_name"]))
+    return _layout(fig, f"Genes driving {pc}", height=max(360, 16 * len(top) + 120))
+
+
+@ST.styled("qc", after=_tag)
+def count_distributions(raw: pd.DataFrame, norm: pd.DataFrame, groups: pd.Series | None = None) -> go.Figure:
+    """Box plots of log2(count + 1) per sample, before and after normalisation."""
+    fig = make_subplots(rows=1, cols=2, subplot_titles=["Raw counts", "Normalised counts"], shared_yaxes=True,
+                        horizontal_spacing=0.03)
+    cmap = group_colors(groups) if groups is not None else {}
+    for c, mat in ((1, raw), (2, norm)):
+        lg = np.log2(mat + 1)
+        for s_ in lg.columns:
+            col = cmap.get(str(groups.get(s_, "")), ST.get().colors[0]) if groups is not None else ST.get().colors[0]
+            q = np.nanpercentile(lg[s_], [5, 25, 50, 75, 95])
+            fig.add_trace(go.Box(x=[s_], q1=[q[1]], median=[q[2]], q3=[q[3]], lowerfence=[q[0]], upperfence=[q[4]],
+                                 marker_color=col, line=dict(width=1), showlegend=False, name=s_,
+                                 hoverinfo="skip"), row=1, col=c)
+    fig.update_yaxes(title="log2(count + 1), genes 5–95%", col=1)
+    fig.update_xaxes(tickangle=-90)
+    return _layout(fig, "Count distributions", height=420)
+
+
+@ST.styled("qc", after=_tag)
+def mean_sd_plot(points: pd.DataFrame, trend: pd.DataFrame, label: str = "") -> go.Figure:
+    pts = points.sample(min(len(points), 8000), random_state=0)
+    fig = go.Figure(go.Scattergl(x=pts["rank"], y=pts["sd"], mode="markers", name="genes",
+                                 marker=dict(size=_ps(3), color=ns(), opacity=_op(0.4)), hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=trend["rank"], y=trend["sd"], mode="lines", name="running median",
+                             line=dict(color=up(), width=2.5)))
+    fig.update_xaxes(title="Rank of mean expression")
+    fig.update_yaxes(title=f"Standard deviation{' (' + label + ')' if label else ''}")
+    return _layout(fig, "Mean–variance (flat = variance stabilised)", height=380)
+
+
+@ST.styled("qc", after=_tag)
+def sex_plot(table: pd.DataFrame) -> go.Figure:
+    cols = {"female": ST.get().colors[1 % len(ST.get().colors)], "male": ST.get().colors[0], "unclear": ns(),
+            "unknown": ns()}
+    fig = go.Figure()
+    for pred, sub in table.groupby("predicted"):
+        bad = sub.get("mismatch", pd.Series(False, index=sub.index)).fillna(False).astype(bool)
+        fig.add_trace(go.Scatter(x=sub["xist"], y=sub["y_genes"], mode="markers+text", name=str(pred),
+                                 text=[f"{s_} ⚠" if b else s_ for s_, b in zip(sub.index, bad, strict=True)],
+                                 textposition="top center", textfont=dict(size=ST.get().font_size * 0.7),
+                                 marker=dict(size=_ps(11), color=cols.get(pred, ns()),
+                                             line=dict(width=[2.5 if b else 0.5 for b in bad], color=up()))))
+    fig.update_xaxes(title="Xist / Tsix (log2 normalised)")
+    fig.update_yaxes(title="Y-chromosome genes (log2 normalised)")
+    return _layout(fig, "Sex check", height=420)
+
+
+# --------------------------------------------------------------------------- DE diagnostics
+
+@ST.styled("volcano", after=_tag)
+def pvalue_hist(table: pd.DataFrame, title: str = "") -> go.Figure:
+    p = table["pvalue"].dropna()
+    fig = go.Figure(go.Histogram(x=p, xbins=dict(start=0, end=1, size=0.025), marker_color=ST.get().colors[0],
+                                 hovertemplate="p %{x}<br>%{y} genes<extra></extra>"))
+    fig.update_xaxes(title="p-value", range=[0, 1])
+    fig.update_yaxes(title="Genes")
+    return _layout(fig, title or "p-value histogram", height=340)
+
+
+@ST.styled("ma", after=_tag)
+def dispersion_plot(disp: pd.DataFrame, title: str = "") -> go.Figure:
+    d = disp.dropna(subset=["baseMean"])
+    d = d[d["baseMean"] > 0].sample(min(len(d), 10000), random_state=0)
+    fig = go.Figure()
+    for col, name, color, size in (("genewise", "gene-wise", ns(), 3), ("final", "final (shrunk)", down(), 3),
+                                   ("fitted", "fitted trend", up(), 2)):
+        if col in d and d[col].notna().any():
+            fig.add_trace(go.Scattergl(x=d["baseMean"], y=d[col], mode="markers", name=name,
+                                       marker=dict(size=_ps(size), color=color, opacity=_op(0.5))))
+    fig.update_xaxes(type="log", title="Mean of normalised counts")
+    fig.update_yaxes(type="log", title="Dispersion")
+    return _layout(fig, title or "Dispersion estimates", height=400)
+
+
+@ST.styled("volcano", after=_tag)
+def de_summary(summ: pd.DataFrame, title: str = "") -> go.Figure:
+    """Up and down genes per comparison (summ: index = comparison, columns up, down)."""
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=list(summ.index), x=summ["up"], name="Up", orientation="h", marker_color=up(),
+                         text=summ["up"], textposition="outside"))
+    fig.add_trace(go.Bar(y=list(summ.index), x=-summ["down"], name="Down", orientation="h", marker_color=down(),
+                         text=summ["down"], textposition="outside", customdata=summ["down"],
+                         hovertemplate="%{y}<br>%{customdata} down<extra></extra>"))
+    fig.update_layout(barmode="relative")
+    fig.update_xaxes(title="Genes (down ← → up)")
+    return _layout(fig, title or "Significant genes per comparison", height=max(300, 40 * len(summ) + 140))
+
+
+# --------------------------------------------------------------------------- comparisons, more
+
+@ST.styled("compare", after=_tag)
+def rrho_map(mat: np.ndarray, edges: np.ndarray, name_a: str, name_b: str, title: str = "") -> go.Figure:
+    fig = go.Figure(go.Heatmap(z=mat, x=list(edges), y=list(edges), colorscale=ST.get().sequential,
+                               colorbar=dict(title="-log10 p"),
+                               hovertemplate="first %{x} genes · second %{y} genes<br>-log10 p %{z:.1f}<extra></extra>"))
+    n = int(edges[-1] + edges[0]) if len(edges) else 0
+    fig.update_xaxes(title=f"{name_a}: up  →  down (rank)")
+    fig.update_yaxes(title=f"{name_b}: up  →  down (rank)")
+    for x, y, t in ((0.02, 0.02, "up / up"), (0.98, 0.98, "down / down"), (0.98, 0.02, "down / up"),
+                    (0.02, 0.98, "up / down")):
+        fig.add_annotation(xref="paper", yref="paper", x=x, y=y, text=t, showarrow=False,
+                           xanchor="left" if x < 0.5 else "right", yanchor="bottom" if y < 0.5 else "top",
+                           font=dict(color="white"))
+    _ = n
+    return _layout(fig, title or "Rank-rank overlap (RRHO)", height=480)
+
+
+@ST.styled("compare", after=_tag)
+def trend_lines(mat: pd.DataFrame, clusters: pd.Series, title: str = "", scaled: bool = True,
+                ylab: str = "") -> go.Figure:
+    """One panel per gene cluster: each gene's profile (thin) and the cluster mean (thick)."""
+    m = mat.fillna(0)
+    if scaled:
+        sd = m.std(axis=1).replace(0, 1)
+        m = m.sub(m.mean(axis=1), axis=0).div(sd, axis=0)
+    ks = sorted(clusters.dropna().unique())
+    nc = min(3, len(ks)) or 1
+    nr = int(np.ceil(len(ks) / nc)) or 1
+    fig = make_subplots(rows=nr, cols=nc, subplot_titles=[f"Cluster {k} ({int((clusters == k).sum())} genes)"
+                                                          for k in ks], shared_yaxes=True)
+    x = [_short(str(c), 25) for c in m.columns]
+    cols = cluster_colors(len(ks))
+    for i, k in enumerate(ks):
+        r, c = i // nc + 1, i % nc + 1
+        sub = m.loc[clusters[clusters == k].index.intersection(m.index)]
+        for g in sub.index[:300]:
+            fig.add_trace(go.Scatter(x=x, y=sub.loc[g].values, mode="lines", line=dict(color=cols[i], width=0.6),
+                                     opacity=0.35, showlegend=False, hoverinfo="skip"), row=r, col=c)
+        fig.add_trace(go.Scatter(x=x, y=sub.mean().values, mode="lines+markers", line=dict(color=ST.ink(), width=3),
+                                 showlegend=False, name=f"cluster {k}"), row=r, col=c)
+    fig.update_yaxes(title=ylab or ("z-score" if scaled else "log2FC"), col=1)
+    return _layout(fig, title or "Gene trends", height=300 * nr + 80)
+
+
+@ST.styled("gsea", after=_tag)
+def gsea_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "", label_len: int = 55
+                 ) -> go.Figure:
+    """GSEA results of several comparisons side by side: colour = NES, size = -log10 FDR."""
+    terms: list[str] = []
+    for t in tables.values():
+        if not t.empty:
+            terms += [x for x in t.sort_values("fdr").head(top)["term"] if x not in terms]
+    rows = []
+    for name, t in tables.items():
+        sub = t.set_index("term").reindex(terms).dropna(subset=["NES"])
+        for term, r in sub.iterrows():
+            rows.append(dict(list=name, term=term, NES=r["NES"], fdr=r["fdr"]))
+    d = pd.DataFrame(rows, columns=["list", "term", "NES", "fdr"])
+    lim = float(np.nanmax(np.abs(d["NES"]))) if len(d) else 2
+    fig = go.Figure(go.Scatter(
+        x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
+        marker=dict(size=np.clip(-np.log10(d["fdr"].astype(float).clip(lower=1e-4)), 0.3, None) * 7 * ST.get().point_size,
+                    color=d["NES"], colorscale=ST.get().diverging, cmid=0, cmin=-lim, cmax=lim,
+                    colorbar=dict(title="NES"), line=dict(width=0.5, color=ST.ink())),
+        customdata=np.stack([d["NES"], d["fdr"]], axis=-1) if len(d) else None,
+        hovertemplate="%{y}<br>%{x}<br>NES %{customdata[0]:.2f} · FDR %{customdata[1]:.3f}<extra></extra>"))
+    fig.update_yaxes(categoryorder="array", categoryarray=[_short(t, label_len) for t in terms][::-1])
+    return _layout(fig, title or "GSEA across comparisons", height=max(380, 24 * len(terms) + 140))
+
+
+# --------------------------------------------------------------------------- activity, networks, modules
+
+@ST.styled("activity", after=_tag)
+def activity_bar(table: pd.DataFrame, top: int = 15, title: str = "", value: str = "score") -> go.Figure:
+    """Top sources by significance, split into positive (active) and negative scores."""
+    d = table.dropna(subset=[value])
+    d = pd.concat([d[d[value] > 0].sort_values("pvalue").head(top), d[d[value] < 0].sort_values("pvalue").head(top)])
+    d = d.sort_values(value)
+    fig = go.Figure(go.Bar(x=d[value], y=d["source"], orientation="h",
+                           marker_color=[up() if v > 0 else down() for v in d[value]],
+                           marker_opacity=[1.0 if p < 0.05 else 0.45 for p in d["padj"]],
+                           customdata=np.stack([d["padj"], d["n_targets"]], axis=-1),
+                           hovertemplate="%{y}<br>score %{x:.2f}<br>padj %{customdata[0]:.2e}"
+                                         "<br>%{customdata[1]} targets<extra></extra>"))
+    fig.update_xaxes(title="Activity score (t-value; faded: padj ≥ 0.05)")
+    fig.update_yaxes(categoryorder="array", categoryarray=list(d["source"]))
+    return _layout(fig, title or "Activity", height=max(340, 20 * len(d) + 120))
+
+
+@ST.styled("activity", after=_tag)
+def target_scatter(tt: pd.DataFrame, source: str) -> go.Figure:
+    d = tt.dropna(subset=["log2FoldChange"])
+    fig = go.Figure(go.Scatter(x=d["weight"], y=d["log2FoldChange"], mode="markers+text", text=d["gene_name"],
+                               textposition="top center", textfont=dict(size=ST.get().font_size * 0.65),
+                               marker=dict(size=_ps(8), color=np.where(d["agrees"], up(), ns()),
+                                           opacity=_op(0.85)),
+                               hovertemplate="%{text}<br>weight %{x:.2f}<br>log2FC %{y:.2f}<extra></extra>"))
+    fig.add_hline(y=0, line=dict(color=ST.faint(), width=1))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
+    fig.update_xaxes(title=f"Weight in {source}'s network (+ activates, − represses)")
+    fig.update_yaxes(title="log2 fold change")
+    return _layout(fig, f"Targets of {source}", height=440)
+
+
+@ST.styled("activity", after=_tag)
+def ppi_network(edges: pd.DataFrame, nodes: list[str], pos: np.ndarray, lfc: Mapping[str, float],
+                degree: Mapping[str, int], hubs: list[str], title: str = "") -> go.Figure:
+    idx = {n: i for i, n in enumerate(nodes)}
+    ex, ey = [], []
+    for a, b in edges[["a", "b"]].itertuples(index=False):
+        if a in idx and b in idx:
+            ex += [pos[idx[a], 0], pos[idx[b], 0], None]
+            ey += [pos[idx[a], 1], pos[idx[b], 1], None]
+    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#4a505a" if ST.dark_plots() else "#c9ccd1",
+                                                                  width=0.8), hoverinfo="skip", showlegend=False))
+    vals = np.array([lfc.get(n, 0.0) for n in nodes], dtype=float)
+    lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
+    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
+    hub = set(hubs)
+    fig.add_trace(go.Scatter(
+        x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=[n if (n in hub or len(nodes) <= 60) else "" for n in nodes],
+        textposition="top center", textfont=dict(size=ST.get().font_size * 0.75),
+        marker=dict(size=(6 + np.sqrt(sizes) * 4) * ST.get().point_size, color=vals, colorscale=ST.get().diverging,
+                    cmid=0, cmin=-lim, cmax=lim, colorbar=dict(title="log2FC"),
+                    line=dict(width=[2.5 if n in hub else 0.5 for n in nodes], color=ST.ink())),
+        customdata=np.stack([nodes, sizes, vals], axis=-1),
+        hovertemplate="%{customdata[0]}<br>%{customdata[1]} partners<br>log2FC %{customdata[2]:.2f}<extra></extra>",
+        showlegend=False))
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    return _layout(fig, title or "Protein interactions (STRING)", height=640)
+
+
+@ST.styled("activity", after=_tag)
+def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
+    fig = make_subplots(rows=1, cols=2, subplot_titles=["Scale-free fit (R²)", "Mean connectivity"])
+    fig.add_trace(go.Scatter(x=fit["power"], y=fit["r2"], mode="lines+markers+text", text=fit["power"],
+                             textposition="top center", line=dict(color=ST.get().colors[0]), showlegend=False),
+                  row=1, col=1)
+    fig.add_hline(y=0.8, line=dict(color=up(), dash="dot", width=1), row=1, col=1)
+    fig.add_trace(go.Scatter(x=fit["power"], y=fit["mean_k"], mode="lines+markers", line=dict(color=ST.get().colors[0]),
+                             showlegend=False), row=1, col=2)
+    for c in (1, 2):
+        fig.add_vline(x=power, line=dict(color=ST.faint(), dash="dot", width=1), row=1, col=c)
+        fig.update_xaxes(title="Soft-threshold power", row=1, col=c)
+    fig.update_yaxes(type="log", row=1, col=2)
+    return _layout(fig, f"Choosing the power (picked: {power})", height=360)
+
+
+@ST.styled("activity", after=_tag)
+def stacked_props(props: pd.DataFrame, title: str = "") -> go.Figure:
+    """Cell-type proportions (cell types x samples) as stacked bars."""
+    fig = go.Figure()
+    pal = ST.get().colors
+    for i, ct in enumerate(props.index):
+        fig.add_trace(go.Bar(x=list(props.columns), y=props.loc[ct] * 100, name=str(ct),
+                             marker_color=pal[i % len(pal)] if i < len(pal) else CLUSTER_COLORS[i % len(CLUSTER_COLORS)],
+                             hovertemplate=f"{ct}<br>%{{x}}<br>%{{y:.1f}}%<extra></extra>"))
+    fig.update_layout(barmode="stack")
+    fig.update_yaxes(title="% of sample", range=[0, 100])
+    return _layout(fig, title or "Estimated cell-type proportions", height=440)

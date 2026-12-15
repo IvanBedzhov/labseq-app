@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "labseq"
 dynamic = ["version"]
-description = "Point-and-click analysis of processed sequencing data (bulk RNA-seq first)."
+description = "IBlabSeq: point-and-click analysis of processed sequencing data (bulk RNA-seq first)."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
@@ -20,6 +20,7 @@ dependencies = [
     "plotly>=5.24",
     "matplotlib>=3.8",
     "openpyxl>=3.1",
+    "requests>=2.31",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +28,8 @@ dev = ["pytest>=8", "ruff>=0.6"]
 build = ["pyinstaller>=6.10"]
 
 [project.scripts]
-labseq = "labseq.cli:main"
+iblabseq = "labseq.cli:main"
+labseq = "labseq.cli:main"  # old name, kept so existing shortcuts keep working
 
 # Third-party modules register here, e.g.
 # [project.entry-points."labseq.modules"]

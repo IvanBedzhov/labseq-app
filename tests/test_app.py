@@ -65,7 +65,17 @@ def test_workflow_on_example_data(offline_library):
     # QC
     at = page("rnaseq_qc").run()
     no_errors(at)
-    assert len(at.get("plotly_chart")) == 3
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert {"plot_qc_pca", "plot_qc_scree", "plot_qc_corr"} <= keys and len(keys) >= 8
+    # leave one sample out, then put it back
+    first = ws.counts.counts.columns[0]
+    at.multiselect(key="qc_exclude").select(first).run()
+    at.button(key="qc_exclude_apply").click().run()
+    no_errors(at)
+    assert ws.excluded == {first} and first not in ws.active_counts().columns
+    at.multiselect(key="qc_exclude").unselect(first).run()
+    at.button(key="qc_exclude_apply").click().run()
+    assert not ws.excluded
 
     # DE: KO vs WT, accounting for treatment
     at = page("rnaseq_de").run()
@@ -86,7 +96,6 @@ def test_workflow_on_example_data(offline_library):
 
     # ORA with the offline library
     at = page("enrich_ora").run()
-    at.button(key="ora_load").click().run()
     no_errors(at)
     at.button(key="ora_run").click().run()
     no_errors(at)
@@ -94,7 +103,6 @@ def test_workflow_on_example_data(offline_library):
 
     # GSEA
     at = page("enrich_gsea").run()
-    at.button(key="gsea_load").click().run()
     at.select_slider(key="gsea_perm").set_value(100).run()
     at.button(key="gsea_run").click().run()
     no_errors(at)
@@ -146,6 +154,22 @@ def test_visualisation_pages(offline_library):
     at.button(key=f"de_volcano_{key}_hl_paste_save").click().run()
     no_errors(at)
     assert "My genes" in ws.store("genelists")
+    # Volcano: add a GO term / pathway, open it, edit its genes, save as my own list
+    hk = f"de_volcano_{key}_hl"
+    at.multiselect(key=f"{hk}_terms").set_value(["SET_0"]).run()
+    no_errors(at)
+    at.button_group(key=f"{hk}_te_open").set_value("SET_0").run()
+    no_errors(at)
+    tk = f"{hk}_te_txt_{ui_slug('SET_0')[:40]}"
+    genes = at.text_area(key=tk).value.splitlines()
+    assert genes == sorted(genes, key=str.upper) and len(genes) > 5  # A to Z
+    at.text_area(key=tk).input("\n".join(genes[:5])).run()
+    at.text_input(key=f"{tk}_name").input("SET_0 edited").run()
+    at.button(key=f"{tk}_save").click().run()
+    no_errors(at)
+    assert len(ws.store("genelists")["SET_0 edited"]) == 5
+    assert at.toggle(key=f"{tk}_use").value  # the edited list is what the plot highlights
+    at.multiselect(key=f"{hk}_terms").set_value([]).run()
     # MA plot highlights the saved list
     at.multiselect(key=f"de_ma_{key}_hl_saved").select("My genes").run()
     no_errors(at)
@@ -188,7 +212,9 @@ def test_visualisation_pages(offline_library):
     at.toggle(key="cmp_split").set_value(False).run()
     at.button(key="cmp_inter_save").click().run()
     no_errors(at)
-    assert len(at.get("plotly_chart")) == 3  # UpSet, Venn, FC scatter
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert {"plot_cmp_upset_ko_vs_wt_control_ko_vs_wt_treated", "plot_cmp_venn_ko_vs_wt_control_ko_vs_wt_treated",
+            "plot_cmp_fc_ko_vs_wt_control_ko_vs_wt_treated"} <= keys
 
     # Gene lists page: combine
     at = page("gene_lists").run()
@@ -202,7 +228,6 @@ def test_visualisation_pages(offline_library):
     at = page("enrich_ora").run()
     at.radio(key="ora_source").set_value("Saved gene lists").run()
     at.multiselect(key="ora_lists").set_value(clusters).run()
-    at.button(key="ora_load").click().run()
     at.button(key="ora_run").click().run()
     no_errors(at)
     ora_keys = [k for k in ws.store("ora") if "list:" in k]
@@ -216,7 +241,6 @@ def test_visualisation_pages(offline_library):
 
     # GSEA, every plot type
     at = page("enrich_gsea").run()
-    at.button(key="gsea_load").click().run()
     at.select_slider(key="gsea_perm").set_value(100).run()
     at.button(key="gsea_run").click().run()
     no_errors(at)
@@ -229,23 +253,209 @@ def test_visualisation_pages(offline_library):
     at.toggle(key=f"gsea_simp_{gk}").set_value(True).run()
     no_errors(at)
 
-    # Figure style applies everywhere; builder makes a multi-panel figure from report items
-    at = page("figure_style").run()
+    # Figure studio: palette and journal apply everywhere, group colours can be set and reset
+    at = page("figure_studio").run()
     no_errors(at)
-    at.selectbox(key="sty_palette").set_value("Okabe-Ito (colour-blind safe)").run()
+    at.selectbox(key="studio_all_palette").set_value("Okabe-Ito (colour-blind safe)").run()
     at.selectbox(key="sty_journal").set_value("Cell: 2 columns (174 mm)").run()
     no_errors(at)
     assert ws.style.palette.startswith("Okabe") and ws.style.width_mm == 174
+    from labseq import style as ST
+
+    okabe = ST.PALETTES["Okabe-Ito (colour-blind safe)"]
+    assert ws.style.color_for("KO") in okabe  # the palette change reaches the groups
+    pk = next(c.key for c in at.color_picker if c.key.endswith("_genotype_KO"))
+    at.color_picker(key=pk).pick("#123456").run()
+    assert ws.style.color_for("KO") == "#123456"
+    at.button(key="sty_reset").click().run()
+    no_errors(at)
+    assert ws.style.color_for("KO") in okabe and not ws.style.group_colors
+    # one figure: no panel letter by default
     at = page("rnaseq_de").run()
     at.button(key=f"rep_de_volcano_{key}").click().run()
+    no_errors(at)
+    at = page("figure_studio").run()
+    no_errors(at)
+    assert at.selectbox(key="fb_letters_one").value == "None"
+    at = page("rnaseq_de").run()
     at.button(key=f"rep_de_ma_{key}").click().run()
+    at = page("figure_studio").run()
+    at.multiselect(key="fb_items").set_value(list(ws.report)[:2]).run()
     no_errors(at)
-    at = page("figure_builder").run()
-    no_errors(at)
+    assert at.selectbox(key="fb_letters_many").value == "A, B, C"
     assert at.get("imgs") or at.get("image")
+    # per-plot appearance: volcano colours only
+    at.selectbox(key="studio_pick").set_value(next(k for k in ws.report if k.startswith("de_volcano"))).run()
+    at.color_picker(key="studio_volcano_up_color").pick("#00aa00").run()
+    no_errors(at)
+    assert ws.style.for_kind("volcano").up == "#00aa00" and ws.style.for_kind("ma").up != "#00aa00"
 
 
 def ui_slug(text: str) -> str:
     from labseq.ui import slug
 
     return slug(text)
+
+
+def _small_example(n_genes: int = 6000):
+    """The example data cut to its most expressed genes, with a 4-level group column (genotype x treatment)."""
+    from labseq.core.io import CountData, example_dataset
+
+    cd, samples = example_dataset()
+    keep = cd.counts.mean(axis=1).sort_values(ascending=False).index[:n_genes]
+    small = CountData(cd.counts.loc[keep].copy(), cd.gene_names.loc[keep].copy(), "example (top genes)")
+    samples = samples.copy()
+    samples["group"] = samples["genotype"].astype(str) + "_" + samples["treatment"].astype(str)
+    return small, samples
+
+
+def test_de_options_and_new_pages(offline_library, monkeypatch):
+    """Design builder (limma, interaction, LRT, all pairs), theme, and every new analysis page."""
+    import numpy as np
+    import pandas as pd
+
+    from labseq.analysis import activity as A
+    from labseq.analysis import ppi
+    from labseq.app import workspace
+
+    ws = workspace()
+    cd, samples = _small_example()
+    ws.set_data(cd, samples)
+
+    # limma-voom
+    at = page("rnaseq_de").run()
+    at.selectbox(key="de_factor").select("genotype").run()
+    at.selectbox(key="de_tgt_genotype").select("KO").run()
+    at.radio(key="de_engine").set_value("limma").run()
+    at.button(key="de_run").click().run()
+    no_errors(at)
+    limma_name = next(n for n in ws.store("de") if "limma" in n)
+    sm = ws.store("de")[limma_name].summary()
+    assert sm["up"] + sm["down"] > 0
+
+    # interaction: is the KO effect different in treated cells?
+    at.radio(key="de_engine").set_value("deseq2").run()
+    at.radio(key="de_test").set_value("interaction").run()
+    at.selectbox(key="de_f2").select("treatment").run()
+    at.button(key="de_run").click().run()
+    no_errors(at)
+    assert any(n.startswith("Interaction") for n in ws.store("de"))
+
+    # LRT across the 4 groups, with trend clusters
+    at.radio(key="de_test").set_value("lrt").run()
+    at.selectbox(key="de_factor").select("group").run()
+    at.button(key="de_run").click().run()
+    no_errors(at)
+    lrt = next(r for n, r in ws.store("de").items() if "LRT" in n)
+    assert lrt.settings.reduced == "~ 1" and lrt.summary()["tested"] > 1000
+
+    # all pairwise comparisons against the reference, normal shrinkage, lfcThreshold test
+    at.radio(key="de_test").set_value("wald").run()
+    at.selectbox(key="de_shrink_m").set_value("normal").run()
+    at.toggle(key="de_lfctest").set_value(True).run()
+    at.button(key="de_run_pairs").click().run()
+    no_errors(at)
+    pairs = [r for r in ws.store("de").values() if r.settings.factor == "group" and r.settings.test == "wald"]
+    assert len(pairs) == 3 and all(r.settings.shrink_kind == "normal" and r.settings.lfc_test for r in pairs)
+
+    # the result tabs of the last comparison render (summary, diagnostics, tables with search)
+    at = page("rnaseq_de").run()
+    no_errors(at)
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert any(k.startswith("plot_de_summary") for k in keys)
+    assert any("de_phist" in k for k in keys) and any("de_disp" in k for k in keys)
+
+    # Compare comparisons with 3+ comparisons: fold-change heatmap and trend clusters
+    at = page("compare_de").run()
+    no_errors(at)
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert any("cmp_lfc" in k or "cmp_mh" in k for k in keys)
+
+    # TF activity with an offline network
+    wt_ko = next(r for r in ws.store("de").values() if r.settings.engine == "limma")
+    top = wt_ko.table.sort_values("pvalue")["gene_name"].astype(str)
+    rows = []
+    for i, tf in enumerate(["TF_UP", "TF_DOWN", "TF_MIX"]):
+        for j, g in enumerate(top.iloc[i * 30:(i + 1) * 30]):
+            rows.append((tf, g, 1.0 if (tf != "TF_MIX" or j % 2) else -1.0))
+    net = pd.DataFrame(rows, columns=["source", "target", "weight"])
+    monkeypatch.setattr(A, "collectri", lambda: net)
+    at = page("activity").run()
+    at.selectbox(key="act_de").set_value(limma_name).run()
+    at.selectbox(key="act_org").set_value("Other (match symbols only)").run()
+    at.button(key="act_run").click().run()
+    no_errors(at)
+    (act,) = ws.store("activity").values()
+    assert set(act["table"]["source"]) == {"TF_UP", "TF_DOWN", "TF_MIX"}
+    assert act["samples"].shape[1] == 24
+
+    # Gene-set scores (z-score, quick) compared between genotypes
+    at = page("signature_scores").run()
+    at.radio(key="sc_src").set_value("Enrichr library (GO, KEGG, Reactome, Hallmark, WikiPathways…)").run()
+    lib = json.loads((Path(os.environ["LABSEQ_HOME"]) / "cache" / "genesets" / "Human_TEST_LIBRARY.json").read_text())
+    have = {str(g).upper() for g in cd.gene_names}
+    usable = sorted(t for t, g in lib.items() if len({x.upper() for x in g} & have) >= 5)[:3]
+    assert len(usable) == 3
+    at.multiselect(key="sc_terms_test_library").set_value(usable).run()
+    at.selectbox(key="sc_by").select("genotype").run()
+    at.button(key="sc_run").click().run()
+    no_errors(at)
+    (scores,) = ws.store("scores").values()
+    assert scores.shape == (3, 24)
+
+    # Cell-type composition with the built-in markers
+    at = page("deconvolution").run()
+    no_errors(at)
+    assert not ws.store("composition")["Marker scores (compare samples)"].empty
+
+    # Co-expression modules on 1000 genes
+    at = page("coexpression").run()
+    at.number_input(key="cx_n").set_value(1000).run()
+    at.button(key="cx_run").click().run()
+    no_errors(at)
+    (mods,) = ws.store("modules").values()
+    assert len(mods.sizes) >= 1 and mods.eigengenes.shape[1] == 24
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert "plot_cx_trait" in keys
+
+    # Protein interactions with an offline network
+    def fake_string(genes, species, min_score=400):
+        g = list(genes)[:40]
+        return pd.DataFrame({"a": g[:-1], "b": g[1:], "score": np.linspace(0.5, 0.9, len(g) - 1)})
+
+    monkeypatch.setattr(ppi, "fetch_string", fake_string)
+    at = page("ppi_network").run()
+    at.selectbox(key="ppi_de").set_value(limma_name).run()
+    at.button(key="ppi_run").click().run()
+    no_errors(at)
+    assert ws.has("ppi")
+    tbl = next(k for k in (t.key for t in at.text_input) if k.startswith("ppi_tbl_") and k.endswith("_q"))
+    at.text_input(key=tbl).input(str(fake_string(top, 0)["a"].iloc[0])).run()
+    no_errors(at)
+    assert any(" of " in c.value and "rows" in c.value for c in at.caption)
+
+    # Methods mention every analysis, with references
+    from labseq import report
+
+    md = report.methods_text(ws)
+    for words in ("limma", "interaction", "likelihood ratio", "decoupler", "WGCNA", "Protein interaction", "Gene-set scores", "Cell-type composition", "### References"):
+        assert words in md, words
+    html = report.build_html(ws)
+    assert "<h3>Differential expression</h3>" in html and "<ol>" in html
+    at = page("report_export").run()
+    no_errors(at)
+
+
+def test_theme_switch():
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT).run()
+    no_errors(at)
+    from labseq import style as ST
+
+    for theme in ("dark_white_plots", "dark", "light"):
+        at.session_state["app_theme"] = theme
+        at.run()
+        no_errors(at)
+        assert ST.theme() == theme
+        from streamlit import config
+
+        assert config.get_option("theme.base") == ("light" if theme == "light" else "dark")

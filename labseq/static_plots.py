@@ -58,6 +58,47 @@ def _ps(size: float) -> float:
     return size * ST.get().point_size
 
 
+def _op(opacity: float) -> float:
+    return float(min(1.0, max(0.05, opacity * ST.get().opacity)))
+
+
+def _edge(default: str = "none", width: float = 0.0) -> dict:
+    """Point outline: the style's 'outline points' setting, else the plot's default."""
+    if ST.get().outline:
+        return dict(edgecolor="#222222", linewidth=0.4)
+    return dict(edgecolor=default, linewidth=width)
+
+
+def _all_axes(fig):
+    axes = list(getattr(fig, "axes", []))
+    for sub in getattr(fig, "subfigs", []) or []:
+        axes += _all_axes(sub)
+    return axes
+
+
+def _finish(fig):
+    """Apply the shared appearance settings (legend position, export height) after a plot is drawn."""
+    s = ST.get()
+    legends = [ax.get_legend() for ax in _all_axes(fig)] + list(getattr(fig, "legends", []))
+    for leg in [lg for lg in legends if lg is not None]:
+        if s.legend == "none":
+            leg.remove()
+            continue
+        if s.legend in ("bottom", "top", "right"):
+            ax = leg.axes if leg.axes is not None else None
+            if ax is None or not hasattr(ax, "legend"):
+                continue
+            handles, texts = leg.legend_handles, [t.get_text() for t in leg.get_texts()]
+            leg.remove()
+            pos = {"bottom": ("upper center", (0.5, -0.18)), "top": ("lower center", (0.5, 1.08)),
+                   "right": ("upper left", (1.02, 1.0))}[s.legend]
+            ax.legend(handles, texts, frameon=False, ncol=1 if s.legend == "right" else min(4, max(1, len(texts))),
+                      loc=pos[0], bbox_to_anchor=pos[1], fontsize=s.export_font_size * 0.8)
+    if s.export_scale and abs(s.export_scale - 1) > 1e-6 and hasattr(fig, "set_figheight") and not _PANELS:
+        fig.set_figheight(fig.get_figheight() * s.export_scale)
+    return fig
+
+
 def _label_fs() -> float:
     s = ST.get()
     return s.export_font_size * s.label_size
@@ -79,18 +120,20 @@ def to_bytes(fig, fmt: str = "svg", dpi: int | None = None) -> bytes:
 
 # --------------------------------------------------------------------------- QC
 
+@ST.styled("qc", after=_finish)
 def library_sizes(stats: pd.DataFrame, groups: pd.Series | None = None):
     fig, ax = _subplots((max(4, 0.3 * len(stats) + 1.5), 3))
     colors = ST.get().colors[0]
     if groups is not None:
         cmap = P.group_colors(groups)
-        colors = [cmap.get(str(groups.get(s, "")), P.NS) for s in stats.index]
+        colors = [cmap.get(str(groups.get(s, "")), P.ns()) for s in stats.index]
     ax.bar(stats.index, stats["total_reads"] / 1e6, color=colors)
     ax.set_ylabel("Assigned reads (millions)")
     ax.tick_params(axis="x", rotation=90)
     return fig
 
 
+@ST.styled("qc", after=_finish)
 def pca(scores, variance, samples=None, color_by=None, shape_by=None, x="PC1", y="PC2", label=False):
     fig, ax = _subplots((4.6, 3.8))
     colors = samples[color_by].astype(str).reindex(scores.index) if (samples is not None and color_by) \
@@ -100,7 +143,7 @@ def pca(scores, variance, samples=None, color_by=None, shape_by=None, x="PC1", y
     cmap = P.group_colors(colors)
     smap = {v: MPL_MARKERS[i % len(MPL_MARKERS)] for i, v in enumerate(dict.fromkeys(shapes))}
     for (c, sh), sub in scores.groupby([colors.values, shapes.values], sort=False):
-        ax.scatter(sub[x], sub[y], s=_ps(45), c=cmap[c], marker=smap[sh], edgecolor="white", linewidth=0.6,
+        ax.scatter(sub[x], sub[y], s=_ps(45), c=cmap[c], marker=smap[sh], alpha=_op(1), **_edge("white", 0.6),
                    label=c if not shape_by else f"{c} · {sh}")
         if label:
             for s, r in sub.iterrows():
@@ -111,20 +154,12 @@ def pca(scores, variance, samples=None, color_by=None, shape_by=None, x="PC1", y
     return fig
 
 
-def correlation_heatmap(corr):
+@ST.styled("qc", after=_finish)
+def correlation_heatmap(corr, samples=None, annotate=None, label="r"):
     order = P._cluster_order(corr.values)
     c = corr.iloc[order, order]
-    n = len(c)
-    fig, ax = _subplots((0.22 * n + 2.2, 0.22 * n + 1.5))
-    seq = ST.get().sequential
-    im = ax.imshow(c.values, cmap="Blues" if seq == "viridis" else seq, vmax=1)
-    ax.set_xticks(range(n), c.columns, rotation=90, fontsize=6)
-    ax.set_yticks(range(n), c.index, fontsize=6)
-    fig.colorbar(im, ax=ax, shrink=0.6, label="r")
-    return fig
+    return _matrix_heatmap(c, "Sample correlation", False, label, None, samples, annotate, 40, False, False)
 
-
-# --------------------------------------------------------------------------- DE scatter plots
 
 def _char_w(fig, ax) -> float:
     """One character's width as a fraction of the axes width (for label placement)."""
@@ -138,16 +173,16 @@ def _char_w(fig, ax) -> float:
 def _de_scatter(ax, fig, d, xcol, ycol, n_labels, labels, highlight, alpha, lfc, label_highlight, dim_others,
                 column):
     hl_ids = set().union(*map(set, highlight.values())) if highlight else set()
-    for cls, color, s in (("Not significant", P.NS, 4), ("Down", P.down(), 7), ("Up", P.up(), 7)):
+    for cls, color, s in (("Not significant", P.ns(), 4), ("Down", P.down(), 7), ("Up", P.up(), 7)):
         sub = d[d["cls"] == cls]
         op = 0.25 if (dim_others and hl_ids) else 0.7
-        ax.scatter(sub[xcol], sub[ycol], s=_ps(s), c=color, alpha=op, linewidth=0,
+        ax.scatter(sub[xcol], sub[ycol], s=_ps(s), c=color, alpha=_op(op), **_edge(),
                    label=f"{cls} ({len(sub)})", rasterized=True)
     if highlight:
         cols = P.highlight_colors(list(highlight))
         for name, ids in highlight.items():
             sub = d.loc[[i for i in ids if i in d.index]]
-            ax.scatter(sub[xcol], sub[ycol], s=_ps(14), c=cols[name], edgecolor="#222", linewidth=0.4,
+            ax.scatter(sub[xcol], sub[ycol], s=_ps(14), c=cols[name], edgecolor="#222", linewidth=0.4, alpha=_op(1),
                        label=f"{name} ({len(sub)})", zorder=3)
     extra = list(labels or [])
     if highlight and label_highlight:
@@ -167,6 +202,7 @@ def _legend_below(ax) -> None:
               fontsize=ST.get().export_font_size * 0.8, handletextpad=0.2, columnspacing=1.0)
 
 
+@ST.styled("volcano", after=_finish)
 def volcano(table, alpha=0.05, lfc=1.0, title="", n_labels=10, labels=None, highlight=None, label_highlight=True,
             dim_others=False, column="log2FoldChange"):
     d = table.dropna(subset=["pvalue", column]).copy()
@@ -185,6 +221,7 @@ def volcano(table, alpha=0.05, lfc=1.0, title="", n_labels=10, labels=None, high
     return fig
 
 
+@ST.styled("ma", after=_finish)
 def ma_plot(table, alpha=0.05, lfc=1.0, title="", n_labels=0, labels=None, highlight=None, label_highlight=True,
             dim_others=False, column="log2FoldChange"):
     d = table.dropna(subset=["pvalue", column]).copy()
@@ -206,8 +243,9 @@ def ma_plot(table, alpha=0.05, lfc=1.0, title="", n_labels=0, labels=None, highl
 
 # --------------------------------------------------------------------------- heatmaps
 
+@ST.styled("heatmap", after=_finish)
 def heatmap(hm: HeatmapData, samples=None, annotate=None, title="", clip=2.5, show_names=None,
-            dendrogram: bool = True):
+            dendrogram: bool = True, mark=None):
     annot = P._annotation_codes(samples, list(hm.values.columns), annotate or [])
     n, m = hm.values.shape
     has_cl = hm.clusters is not None
@@ -228,9 +266,16 @@ def heatmap(hm: HeatmapData, samples=None, annotate=None, title="", clip=2.5, sh
     im = ax.imshow(hm.values.values, cmap=cmap, norm=norm, vmin=None if norm else zmin, vmax=None if norm else zmax,
                    aspect="auto", interpolation="nearest")
     ax.set_xticks(range(m), list(hm.values.columns), rotation=90, fontsize=6)
+    marked = set(mark or []) & set(hm.values.index)
+    pos_m = [i for i, g in enumerate(hm.values.index) if g in marked]
     if show:
         ax.yaxis.tick_right()
         ax.set_yticks(range(n), hm.row_labels, fontsize=max(4, min(7, 500 / max(n, 1))))
+        for i in pos_m:
+            ax.get_yticklabels()[i].set_fontweight("bold")
+    elif pos_m:
+        ax.yaxis.tick_right()
+        ax.set_yticks(pos_m, [hm.row_labels[i] for i in pos_m], fontsize=6, fontweight="bold")
     else:
         ax.set_yticks([])
     for sp in ax.spines.values():
@@ -291,6 +336,7 @@ def heatmap(hm: HeatmapData, samples=None, annotate=None, title="", clip=2.5, sh
     return fig
 
 
+@ST.styled("heatmap", after=_finish)
 def expression_heatmap(values, gene_names, samples=None, group_by=None, title=""):
     from labseq.analysis.heatmap import cluster, zscore_rows
 
@@ -305,8 +351,9 @@ def expression_heatmap(values, gene_names, samples=None, group_by=None, title=""
 
 # --------------------------------------------------------------------------- gene-level views
 
+@ST.styled("gene", after=_finish)
 def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + points", log=True, padj=None,
-               pair=None, ncols=4, order=None):
+               pair=None, ncols=4, order=None, ylab="Normalised count"):
     ids = [g for g in gene_ids if g in normalized.index]
     n = max(len(ids), 1)
     nc = min(ncols, n)
@@ -349,12 +396,12 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
         for i, lvl in enumerate(levels):
             vals = data[i]
             ax.scatter(i + rng.uniform(-0.12, 0.12, len(vals)), vals, s=_ps(12), color=cmap[lvl], zorder=3,
-                       edgecolor="white", linewidth=0.3)
+                       alpha=_op(1), **_edge("white", 0.3))
         ax.set_xticks(list(xs), levels, rotation=45, ha="right")
         if log:
             ax.set_yscale("log")
         if k % nc == 0:
-            ax.set_ylabel("Normalised count")
+            ax.set_ylabel(ylab)
         name = str(gene_names.get(gid, gid))
         ax.set_title(name, loc="left", fontsize=ST.get().export_font_size * ST.get().title_scale, style="italic")
         if padj and pair and padj.get(gid) is not None and all(p in levels for p in pair):
@@ -368,6 +415,7 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
     return fig
 
 
+@ST.styled("gene", after=_finish)
 def gene_expression(normalized, gene_id, gene_name, samples, group_by, kind="Box + points", log=True, padj=None,
                     pair=None):
     return gene_panel(normalized, [gene_id], {gene_id: gene_name}, samples, group_by, kind, log,
@@ -376,6 +424,7 @@ def gene_expression(normalized, gene_id, gene_name, samples, group_by, kind="Box
 
 # --------------------------------------------------------------------------- comparisons
 
+@ST.styled("compare", after=_finish)
 def upset(inter, set_sizes, title=""):
     names = list(set_sizes)
     nb = len(inter)
@@ -415,6 +464,7 @@ def upset(inter, set_sizes, title=""):
     return fig
 
 
+@ST.styled("compare", after=_finish)
 def venn(counts, names, title=""):
     from matplotlib.patches import Circle
 
@@ -438,16 +488,17 @@ def venn(counts, names, title=""):
     return fig
 
 
+@ST.styled("compare", after=_finish)
 def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title=""):
     s = ST.get()
-    colors = {"Neither": P.NS, "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
+    colors = {"Neither": P.ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
               "Both": s.colors[3 % len(s.colors)]}
     names = {"Neither": "Neither", "First only": f"Only {name_a}", "Second only": f"Only {name_b}", "Both": "Both"}
     fig, ax = _subplots((4.2, 4))
     for cat in P.FC_CATS:
         sub = m[m["category"] == cat]
         ax.scatter(sub["lfc_a"], sub["lfc_b"], s=_ps(3 if cat == "Neither" else 7), c=colors[cat],
-                   alpha=0.5 if cat == "Neither" else 0.85, linewidth=0, label=f"{names[cat]} ({len(sub)})",
+                   alpha=_op(0.5 if cat == "Neither" else 0.85), **_edge(), label=f"{names[cat]} ({len(sub)})",
                    rasterized=True)
     lim = float(np.nanmax(np.abs(m[["lfc_a", "lfc_b"]].values))) if len(m) else 1
     ax.plot([-lim, lim], [-lim, lim], color="#aaa", ls=":", lw=0.8)
@@ -481,6 +532,7 @@ def _cmap_scatter(ax, fig, x, y, size, color, cmap, label):
     return sc
 
 
+@ST.styled("ora", after=_finish)
 def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60):
     d = P._ora_prepare(table).head(top).iloc[::-1]
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
@@ -492,6 +544,7 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60):
     return fig
 
 
+@ST.styled("ora", after=_finish)
 def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
     d = P._ora_prepare(table).head(top).iloc[::-1]
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
@@ -509,6 +562,7 @@ def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
     return fig
 
 
+@ST.styled("ora", after=_finish)
 def ora_compare(tables, top=8, title="", label_len=55):
     terms: list[str] = []
     for t in tables.values():
@@ -538,6 +592,7 @@ def ora_compare(tables, top=8, title="", label_len=55):
     return fig
 
 
+@ST.styled("ora", after=_finish)
 def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_len=40):
     from labseq.analysis.terms import edges
 
@@ -573,6 +628,7 @@ def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_l
     return fig
 
 
+@ST.styled("ora", after=_finish)
 def gene_concept_heatmap(m, title="", label_len=50):
     fig, ax = _subplots((0.16 * m.shape[1] + 4, 0.25 * m.shape[0] + 1.6))
     vals = np.ma.masked_invalid(m.values)
@@ -586,6 +642,7 @@ def gene_concept_heatmap(m, title="", label_len=50):
     return fig
 
 
+@ST.styled("gsea", after=_finish)
 def gsea_bar(table, top=10, title="", label_len=60):
     d = table.dropna(subset=["NES"])
     up_ = d[d["NES"] > 0].sort_values("fdr").head(top)
@@ -602,6 +659,7 @@ def gsea_bar(table, top=10, title="", label_len=60):
     return fig
 
 
+@ST.styled("gsea", after=_finish)
 def gsea_dotplot(table, top=10, title="", label_len=60):
     d = table.dropna(subset=["NES"])
     d = pd.concat([d[d["NES"] > 0].sort_values("fdr").head(top), d[d["NES"] < 0].sort_values("fdr").head(top)])
@@ -617,10 +675,12 @@ def gsea_dotplot(table, top=10, title="", label_len=60):
     return fig
 
 
+@ST.styled("gsea", after=_finish)
 def gsea_curve(res, hits, n_genes, term, nes, fdr, ranking=None):
     return gsea_curves({term: {"res": res, "hits": hits}}, n_genes, {term: (nes, fdr)}, ranking)
 
 
+@ST.styled("gsea", after=_finish)
 def gsea_curves(curves, n_genes, stats, ranking=None, title=""):
     rows = 3 if ranking is not None else 2
     hts = [4, 0.35 * len(curves) + 0.4, 1.4][:rows] if rows == 3 else [4, 0.35 * len(curves) + 0.4]
@@ -654,6 +714,7 @@ def gsea_curves(curves, n_genes, stats, ranking=None, title=""):
     return fig
 
 
+@ST.styled("gsea", after=_finish)
 def gsea_ridge(table, ranking, top=10, title="", label_len=50, core_only=True):
     from scipy.stats import gaussian_kde
 
@@ -715,4 +776,372 @@ def compose(panels: list[Callable[[], object]], ncols: int = 2, width_mm: float 
             letter = chr(ord("A") + i)
             letter = letter.lower() if letter_style == "a" else letter
             sub.text(0.005, 0.995, letter, ha="left", va="top", fontsize=s.export_font_size * 1.4, weight="bold")
+    return fig
+
+
+# --------------------------------------------------------------------------- generic pieces
+
+def _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, cluster_rows, cluster_cols,
+                    zmax=None):
+    m = m.astype(float)
+    if cluster_rows and len(m) >= 3:
+        m = m.iloc[P._cluster_order(np.nan_to_num(m.values))]
+    if cluster_cols and m.shape[1] >= 3:
+        m = m.iloc[:, P._cluster_order(np.nan_to_num(m.values.T))]
+    annot = P._annotation_codes(samples, list(m.columns), annotate or [])
+    n, k = m.shape
+    fig = _figure((0.32 * k + 3.4, 0.2 * n + 1.6 + 0.15 * len(annot)))
+    gs = fig.add_gridspec(len(annot) + 1, 2, height_ratios=[0.15] * len(annot) + [max(0.2 * n, 1.0)],
+                          width_ratios=[max(0.32 * k, 1.5), 0.12], hspace=0.05, wspace=0.05)
+    ax = fig.add_subplot(gs[-1, 0])
+    s = ST.get()
+    lim = zmax or (float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0) or 1.0
+    norm = TwoSlopeNorm(vmin=-lim, vcenter=0, vmax=lim) if center else None
+    im = ax.imshow(m.values, cmap=s.diverging if center else s.sequential, norm=norm, aspect="auto",
+                   interpolation="nearest")
+    ax.set_xticks(range(k), [P._short(str(c), 30) for c in m.columns], rotation=60, ha="right")
+    ax.set_yticks(range(n), [P._short(str(r), label_len) for r in m.index])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    if text is not None:
+        t = text.reindex(index=m.index, columns=m.columns)
+        for i in range(n):
+            for j in range(k):
+                v = t.iat[i, j]
+                if isinstance(v, str) and v:
+                    ax.text(j, i, v, ha="center", va="center", fontsize=_label_fs() * 0.8)
+    handles, labels_ = [], []
+    for i, (name, v, levels, colors) in enumerate(annot):
+        axi = fig.add_subplot(gs[i, 0], sharex=ax)
+        axi.imshow([[levels.index(x) for x in v]], cmap=ListedColormap(colors), vmin=0,
+                   vmax=max(len(levels) - 1, 1), aspect="auto", interpolation="nearest")
+        axi.set_yticks([0], [name], fontsize=6)
+        axi.tick_params(axis="x", bottom=False, labelbottom=False)
+        for sp in axi.spines.values():
+            sp.set_visible(False)
+        handles += [plt.Rectangle((0, 0), 1, 1, color="none")] + [plt.Rectangle((0, 0), 1, 1, color=c) for c in colors]
+        labels_ += [name] + levels
+    cax = fig.add_subplot(gs[-1, 1])
+    fig.colorbar(im, cax=cax, label=cbar)
+    _title(fig.axes[len(annot)] if annot else ax, title)
+    if handles:
+        fig.legend(handles, labels_, loc="upper left", bbox_to_anchor=(1.0, 0.98), frameon=False, fontsize=6)
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def matrix_heatmap(m, title="", center=True, cbar="score", text=None, samples=None, annotate=None, label_len=50,
+                   cluster_rows=True, cluster_cols=False):
+    return _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, cluster_rows, cluster_cols,
+                           1.0 if cbar == "r" else None)
+
+
+@ST.styled("compare", after=_finish)
+def lfc_heatmap(m, title="", cluster_cols=False):
+    return _matrix_heatmap(m, title or "Fold changes across comparisons", True, "log2FC", None, None, None, 40,
+                           True, cluster_cols)
+
+
+def _bars_by_sample(values, groups, ylab, title):
+    fig, ax = _subplots((max(4, 0.3 * len(values) + 1.5), 3))
+    colors = ST.get().colors[0]
+    if groups is not None:
+        cmap = P.group_colors(groups)
+        colors = [cmap.get(str(groups.get(s, "")), P.ns()) for s in values.index]
+    ax.bar(values.index, values.values, color=colors)
+    ax.set_ylabel(ylab)
+    ax.tick_params(axis="x", rotation=90)
+    _title(ax, title)
+    return fig
+
+
+# --------------------------------------------------------------------------- more QC
+
+@ST.styled("qc", after=_finish)
+def qc_metric(stats, column, groups=None, label=""):
+    v = stats[column] / (1e6 if column == "total_reads" else 1)
+    return _bars_by_sample(v, groups, label or column, "")
+
+
+@ST.styled("qc", after=_finish)
+def scree(variance, title=""):
+    fig, ax = _subplots((4, 2.8))
+    v = variance * 100
+    ax.bar(range(len(v)), v.values, color=ST.get().colors[0])
+    ax.plot(range(len(v)), np.cumsum(v.values), color="#888", marker="o", ms=3, lw=1)
+    ax.set_xticks(range(len(v)), list(v.index), rotation=45)
+    ax.set_ylabel("% of variance")
+    ax.set_ylim(0, 105)
+    _title(ax, title or "Variance explained")
+    return fig
+
+
+@ST.styled("qc", after=_finish)
+def loadings_bar(top, pc):
+    fig, ax = _subplots((3.6, 0.14 * len(top) + 1))
+    ax.barh(range(len(top)), top["loading"], color=[P.up() if v > 0 else P.down() for v in top["loading"]])
+    ax.set_yticks(range(len(top)), top["gene_name"], style="italic")
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel(f"Loading on {pc}")
+    _title(ax, f"Genes driving {pc}")
+    return fig
+
+
+@ST.styled("qc", after=_finish)
+def count_distributions(raw, norm, groups=None):
+    fig, axes = _subplots((max(6, 0.5 * raw.shape[1] + 2), 3), 1, 2, sharey=True)
+    cmap = P.group_colors(groups) if groups is not None else {}
+    for ax, mat, ttl in ((axes[0], raw, "Raw counts"), (axes[1], norm, "Normalised counts")):
+        lg = np.log2(mat + 1)
+        bp = ax.boxplot([lg[c].values for c in lg.columns], whis=(5, 95), showfliers=False, patch_artist=True,
+                        medianprops=dict(color="#222"), widths=0.6)
+        for patch, c in zip(bp["boxes"], lg.columns, strict=True):
+            patch.set_facecolor(cmap.get(str(groups.get(c, "")), ST.get().colors[0]) if groups is not None
+                                else ST.get().colors[0])
+            patch.set_alpha(0.7)
+        ax.set_xticks(range(1, lg.shape[1] + 1), lg.columns, rotation=90)
+        _title(ax, ttl)
+    axes[0].set_ylabel("log2(count + 1)")
+    return fig
+
+
+@ST.styled("qc", after=_finish)
+def mean_sd_plot(points, trend, label=""):
+    fig, ax = _subplots((4, 3))
+    pts = points.sample(min(len(points), 8000), random_state=0)
+    ax.scatter(pts["rank"], pts["sd"], s=_ps(2), c=P.ns(), alpha=_op(0.4), linewidth=0, rasterized=True)
+    ax.plot(trend["rank"], trend["sd"], color=P.up(), lw=2)
+    ax.set_xlabel("Rank of mean expression")
+    ax.set_ylabel(f"SD{' (' + label + ')' if label else ''}")
+    _title(ax, "Mean–variance")
+    return fig
+
+
+@ST.styled("qc", after=_finish)
+def sex_plot(table):
+    fig, ax = _subplots((4, 3.6))
+    cols = {"female": ST.get().colors[1 % len(ST.get().colors)], "male": ST.get().colors[0]}
+    for pred, sub in table.groupby("predicted"):
+        bad = sub.get("mismatch", pd.Series(False, index=sub.index)).fillna(False).astype(bool)
+        ax.scatter(sub["xist"], sub["y_genes"], s=_ps(30), c=cols.get(pred, P.ns()), label=str(pred),
+                   edgecolor=[P.up() if b else "white" for b in bad], linewidth=[1.5 if b else 0.4 for b in bad])
+        for s_, r in sub.iterrows():
+            ax.annotate(s_, (r["xist"], r["y_genes"]), fontsize=_label_fs() * 0.8, xytext=(2, 2),
+                        textcoords="offset points")
+    ax.set_xlabel("Xist / Tsix (log2)")
+    ax.set_ylabel("Y-chromosome genes (log2)")
+    ax.legend(frameon=False)
+    _title(ax, "Sex check")
+    return fig
+
+
+# --------------------------------------------------------------------------- DE diagnostics
+
+@ST.styled("volcano", after=_finish)
+def pvalue_hist(table, title=""):
+    fig, ax = _subplots((3.6, 2.6))
+    ax.hist(table["pvalue"].dropna(), bins=np.linspace(0, 1, 41), color=ST.get().colors[0])
+    ax.set_xlabel("p-value")
+    ax.set_ylabel("Genes")
+    _title(ax, title or "p-value histogram")
+    return fig
+
+
+@ST.styled("ma", after=_finish)
+def dispersion_plot(disp, title=""):
+    fig, ax = _subplots((4, 3.2))
+    d = disp.dropna(subset=["baseMean"])
+    d = d[d["baseMean"] > 0].sample(min(len(d), 10000), random_state=0)
+    for col, name, color in (("genewise", "gene-wise", P.ns()), ("final", "final", P.down()),
+                             ("fitted", "fitted trend", P.up())):
+        if col in d and d[col].notna().any():
+            ax.scatter(d["baseMean"], d[col], s=_ps(2), c=color, label=name, linewidth=0, alpha=_op(0.6),
+                       rasterized=True)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("Mean of normalised counts")
+    ax.set_ylabel("Dispersion")
+    ax.legend(frameon=False, markerscale=3)
+    _title(ax, title or "Dispersion estimates")
+    return fig
+
+
+@ST.styled("volcano", after=_finish)
+def de_summary(summ, title=""):
+    fig, ax = _subplots((4.5, 0.35 * len(summ) + 1.2))
+    y = np.arange(len(summ))
+    ax.barh(y, summ["up"], color=P.up(), label="Up")
+    ax.barh(y, -summ["down"], color=P.down(), label="Down")
+    for i, (u, d) in enumerate(zip(summ["up"], summ["down"], strict=True)):
+        ax.text(u, i, f" {u}", va="center", fontsize=_label_fs())
+        ax.text(-d, i, f"{d} ", va="center", ha="right", fontsize=_label_fs())
+    ax.set_yticks(y, list(summ.index))
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel("Genes (down | up)")
+    lim = max(summ["up"].max(), summ["down"].max(), 1) * 1.3
+    ax.set_xlim(-lim, lim)
+    _title(ax, title or "Significant genes per comparison")
+    return fig
+
+
+# --------------------------------------------------------------------------- comparisons, more
+
+@ST.styled("compare", after=_finish)
+def rrho_map(mat, edges, name_a, name_b, title=""):
+    fig, ax = _subplots((3.8, 3.4))
+    im = ax.imshow(mat, origin="lower", cmap=ST.get().sequential, aspect="auto",
+                   extent=[edges[0], edges[-1], edges[0], edges[-1]])
+    fig.colorbar(im, ax=ax, label="-log10 p", shrink=0.8)
+    ax.set_xlabel(f"{name_a}: up → down")
+    ax.set_ylabel(f"{name_b}: up → down")
+    _title(ax, title or "Rank-rank overlap (RRHO)")
+    return fig
+
+
+@ST.styled("compare", after=_finish)
+def trend_lines(mat, clusters, title="", scaled=True, ylab=""):
+    m = mat.fillna(0)
+    if scaled:
+        sd = m.std(axis=1).replace(0, 1)
+        m = m.sub(m.mean(axis=1), axis=0).div(sd, axis=0)
+    ks = sorted(clusters.dropna().unique())
+    nc = min(3, len(ks)) or 1
+    nr = int(np.ceil(len(ks) / nc)) or 1
+    fig = _figure((2.4 * nc + 0.6, 2.1 * nr + 0.4))
+    axes = np.atleast_1d(fig.subplots(nr, nc, squeeze=False, sharey=True)).ravel()
+    cols = P.cluster_colors(len(ks))
+    x = np.arange(m.shape[1])
+    for i, ax in enumerate(axes):
+        if i >= len(ks):
+            ax.axis("off")
+            continue
+        k = ks[i]
+        sub = m.loc[clusters[clusters == k].index.intersection(m.index)]
+        for g in sub.index[:300]:
+            ax.plot(x, sub.loc[g].values, color=cols[i], lw=0.4, alpha=0.35)
+        ax.plot(x, sub.mean().values, color="#222", lw=1.8, marker="o", ms=3)
+        ax.set_xticks(x, [P._short(str(c), 18) for c in m.columns], rotation=45, ha="right")
+        _title(ax, f"Cluster {k} ({len(sub)})")
+        if i % nc == 0:
+            ax.set_ylabel(ylab or ("z-score" if scaled else "log2FC"))
+    return fig
+
+
+@ST.styled("gsea", after=_finish)
+def gsea_compare(tables, top=8, title="", label_len=55):
+    terms: list[str] = []
+    for t in tables.values():
+        if not t.empty:
+            terms += [x for x in t.sort_values("fdr").head(top)["term"] if x not in terms]
+    names = list(tables)
+    fig, ax = _subplots((0.7 * len(names) + 4.5, 0.26 * len(terms) + 1.4))
+    xs, ys, cs, ss = [], [], [], []
+    for i, name in enumerate(names):
+        sub = tables[name].set_index("term").reindex(terms).dropna(subset=["NES"])
+        for term, r in sub.iterrows():
+            xs.append(i)
+            ys.append(len(terms) - 1 - terms.index(term))
+            cs.append(r["NES"])
+            ss.append(max(-np.log10(max(float(r["fdr"]), 1e-4)), 0.3) * 18 * ST.get().point_size)
+    lim = max(np.abs(cs)) if cs else 2
+    sc = ax.scatter(xs, ys, s=ss, c=cs, cmap=ST.get().diverging, vmin=-lim, vmax=lim, edgecolor="#333", linewidth=0.4)
+    fig.colorbar(sc, ax=ax, label="NES", shrink=0.6)
+    ax.set_xticks(range(len(names)), names, rotation=45, ha="right")
+    ax.set_yticks(range(len(terms)), [P._short(t, label_len) for t in terms][::-1])
+    ax.set_xlim(-0.6, len(names) - 0.4)
+    _title(ax, title or "GSEA across comparisons")
+    return fig
+
+
+# --------------------------------------------------------------------------- activity, networks, modules
+
+@ST.styled("activity", after=_finish)
+def activity_bar(table, top=15, title="", value="score"):
+    d = table.dropna(subset=[value])
+    d = pd.concat([d[d[value] > 0].sort_values("pvalue").head(top), d[d[value] < 0].sort_values("pvalue").head(top)])
+    d = d.sort_values(value)
+    fig, ax = _subplots((3.8, 0.16 * len(d) + 1.1))
+    ax.barh(range(len(d)), d[value], color=[P.up() if v > 0 else P.down() for v in d[value]],
+            alpha=None)
+    for bar, p in zip(ax.patches, d["padj"], strict=True):
+        bar.set_alpha(1.0 if p < 0.05 else 0.45)
+    ax.set_yticks(range(len(d)), d["source"])
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel("Activity score (t)")
+    _title(ax, title or "Activity")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def target_scatter(tt, source):
+    d = tt.dropna(subset=["log2FoldChange"])
+    fig, ax = _subplots((3.8, 3.4))
+    ax.scatter(d["weight"], d["log2FoldChange"], s=_ps(14), c=np.where(d["agrees"], P.up(), P.ns()),
+               alpha=_op(0.85), linewidth=0)
+    for _, r in d.head(25).iterrows():
+        ax.annotate(r["gene_name"], (r["weight"], r["log2FoldChange"]), fontsize=_label_fs() * 0.8, xytext=(2, 2),
+                    textcoords="offset points", style="italic")
+    ax.axhline(0, color="#999", lw=0.6)
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel("Weight (+ activates, − represses)")
+    ax.set_ylabel("log2 fold change")
+    _title(ax, f"Targets of {source}")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def ppi_network(edges, nodes, pos, lfc, degree, hubs, title=""):
+    fig, ax = _subplots((5, 4.6))
+    idx = {n: i for i, n in enumerate(nodes)}
+    for a, b in edges[["a", "b"]].itertuples(index=False):
+        if a in idx and b in idx:
+            ax.plot([pos[idx[a], 0], pos[idx[b], 0]], [pos[idx[a], 1], pos[idx[b], 1]], color="#c9ccd1", lw=0.5,
+                    zorder=1)
+    vals = np.array([lfc.get(n, 0.0) for n in nodes], dtype=float)
+    lim = float(np.nanmax(np.abs(vals))) if len(vals) else 1
+    sizes = np.array([degree.get(n, 0) for n in nodes], dtype=float)
+    hub = set(hubs)
+    sc = ax.scatter(pos[:, 0], pos[:, 1], s=(10 + sizes * 6) * ST.get().point_size, c=vals, cmap=ST.get().diverging,
+                    vmin=-lim, vmax=lim, edgecolor=["#222" if n in hub else "#666" for n in nodes],
+                    linewidth=[1.4 if n in hub else 0.3 for n in nodes], zorder=2)
+    for i, n in enumerate(nodes):
+        if n in hub or len(nodes) <= 60:
+            ax.text(pos[i, 0], pos[i, 1], n, fontsize=_label_fs() * (1 if n in hub else 0.75), ha="center",
+                    va="bottom", style="italic", zorder=3)
+    fig.colorbar(sc, ax=ax, label="log2FC", shrink=0.6)
+    ax.axis("off")
+    _title(ax, title or "Protein interactions (STRING)")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def soft_threshold(fit, power):
+    fig, axes = _subplots((6, 2.6), 1, 2)
+    axes[0].plot(fit["power"], fit["r2"], marker="o", ms=3, color=ST.get().colors[0])
+    axes[0].axhline(0.8, color=P.up(), ls=":", lw=0.8)
+    axes[0].set_ylabel("Scale-free fit R²")
+    axes[1].plot(fit["power"], fit["mean_k"], marker="o", ms=3, color=ST.get().colors[0])
+    axes[1].set_yscale("log")
+    axes[1].set_ylabel("Mean connectivity")
+    for ax in axes:
+        ax.axvline(power, color="#999", ls=":", lw=0.8)
+        ax.set_xlabel("Power")
+    _title(axes[0], f"Soft-threshold power (picked: {power})")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def stacked_props(props, title=""):
+    fig, ax = _subplots((max(4, 0.3 * props.shape[1] + 2.5), 3))
+    bottom = np.zeros(props.shape[1])
+    pal = ST.get().colors
+    for i, ct in enumerate(props.index):
+        vals = props.loc[ct].values * 100
+        ax.bar(range(props.shape[1]), vals, bottom=bottom, label=str(ct),
+               color=pal[i % len(pal)] if i < len(pal) else P.CLUSTER_COLORS[i % len(P.CLUSTER_COLORS)])
+        bottom += vals
+    ax.set_xticks(range(props.shape[1]), props.columns, rotation=90)
+    ax.set_ylabel("% of sample")
+    ax.legend(frameon=False, bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=ST.get().export_font_size * 0.8)
+    _title(ax, title or "Estimated cell-type proportions")
     return fig
