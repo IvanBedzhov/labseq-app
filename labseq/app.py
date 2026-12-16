@@ -208,13 +208,9 @@ def main() -> None:
     rna = ws.assay == "rna"
     ui.PAGES.clear()
     sections: dict[str, list] = {g: [] for g in (GROUPS if rna else CHROM_GROUPS)}
-    from labseq.modules.integrate import available as integration_ready
-
     for m in mods:
         if not (ws.assay in m.assays or m.id in SHARED):
             continue
-        if m.id == "integrate" and not integration_ready(ws):
-            continue  # appears once RNA-seq and chromatin comparisons both exist
         group = GROUP_OF.get(m.id, m.category)
         if rna and m.id == "integrate":
             group = "Comparisons & modules"
