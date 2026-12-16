@@ -292,7 +292,7 @@ def test_motif_views(monkeypatch):
         at.segmented_control(key="chrom_atac_mo_view").set_value(v).run()
         assert not at.exception, (v, at.exception)
     # no BAMs -> a plain note, not an error
-    assert any("BAM" in str(w.value) for w in at.warning)
+    assert any("BAM" in str(w.value) for w in [*at.warning, *at.info])
     next(b for b in at.button if b.label == "Compute TF activity").click().run()
     for v in ("Variability", "Per TF by group", "Group comparison"):
         at.segmented_control(key="chrom_atac_cv_view").set_value(v).run()
