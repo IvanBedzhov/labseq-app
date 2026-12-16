@@ -189,7 +189,7 @@ def test_motif_sites_offsets():
     cd = C.example_chromatin("atac")
     src = MO.Sequences(cd.genome_fasta)
     reg = cd.peaks[next(iter(cd.peaks))].head(50)
-    m = MO.motifs_for("fungi")[0]
+    m = MO.motifs_for("vertebrates")[0]
     s = MO.motif_sites(src, reg, m, 0.8, 400)
     assert {"chrom", "start", "end", "score", "offset"} <= set(s.columns)
     assert (s["offset"].abs() <= 200).all()
@@ -248,18 +248,18 @@ def test_integrate_page(monkeypatch):
     for a in ("atac", "chip"):
         cd = C.prepare(C.example_chromatin(a))
         ws.set_chrom(a, cd)
-        res = run_de(cd.counts, cd.samples, DESettings("group", "T0", "T15", alpha=0.1, lfc_threshold=0.5),
+        res = run_de(cd.counts, cd.samples, DESettings("group", "forebrain", "liver", alpha=0.1, lfc_threshold=0.5),
                      cd.peak_labels())
         ws.results.setdefault(f"cde@{a}", {})[res.name] = res
     g = ws.chrom["atac"].genes.genes
     names = g["gene_name"].astype(str).unique()[:2000]
     rng = np.random.default_rng(0)
-    smp = pd.DataFrame({"group": ["T0"] * 3 + ["T15"] * 3}, index=[f"r{i}" for i in range(6)])
+    smp = pd.DataFrame({"group": ["forebrain"] * 3 + ["liver"] * 3}, index=[f"r{i}" for i in range(6)])
     lfc = rng.normal(0, 1.2, len(names))
     tbl = pd.DataFrame({"gene_name": names, "log2FoldChange": lfc, "padj": np.where(np.abs(lfc) > 1, 1e-4, 0.5)},
                        index=pd.Index([f"G{i}" for i in range(len(names))], name="gene_id"))
     norm = pd.DataFrame(rng.gamma(2, 100, (len(names), 6)), index=tbl.index, columns=smp.index)
-    ws.store("de")["T15 vs T0"] = DEResult(DESettings("group", "T0", "T15"), tbl, norm, smp)
+    ws.store("de")["liver vs forebrain"] = DEResult(DESettings("group", "forebrain", "liver"), tbl, norm, smp)
     at = _page("integrate").run()
     assert not at.exception, at.exception
     next(b for b in at.button if b.label == "Combine").click().run()
@@ -323,7 +323,7 @@ def test_integration_example_loads():
     ws = Workspace()
     load_example(ws)
     assert ws.counts is not None and set(ws.chrom) == {"atac", "chip"}
-    assert ws.chrom["chip"].label == "H3K27ac" and ws.chrom["atac"].genome_build == "hg38"
+    assert ws.chrom["chip"].label == "H3K27ac" and ws.chrom["atac"].genome_build == "mm10"
     for k in ("cde@atac", "cde@chip"):
         r = next(iter(ws.results[k].values()))
         assert (r.table["padj"] < 0.05).sum() > 100

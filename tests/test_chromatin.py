@@ -90,9 +90,9 @@ def test_example_data(assay):
     assert len(cd.samples) == 4 and cd.counts is not None and cd.counts.shape[1] == 4
     assert cd.groups().nunique() == 2 and set(cd.bigwigs) >= set(cd.sample_names)
     assert "nearest_gene" in cd.consensus.columns and cd.genes is not None
-    assert cd.frip is not None and len(cd.insert_sizes) >= 4
+    assert cd.genome_build == "mm10"  # all bundled examples are mouse (Ivan, 2026-12-16)
     s = SG.tss_enrichment(cd.bigwigs[cd.sample_names[0]], cd.genes.tss(True))[0]
-    assert s > 1.2  # signal is enriched at TSSs in all three examples
+    assert s > 1.2  # signal is enriched at TSSs in all examples
     seqs = MO.Sequences(cd.genome_fasta)
     got, idx = MO.region_sequences(seqs, cd.consensus.head(50), 200)
     assert len(got) == 50 and all(len(x) == 200 for x in got)
@@ -101,7 +101,7 @@ def test_example_data(assay):
 def test_chromvar_runs():
     cd = C.prepare(C.example_chromatin("atac"))
     seqs = MO.Sequences(cd.genome_fasta)
-    motifs = MO.motifs_for("fungi")[:40]
+    motifs = MO.motifs_for("vertebrates")[:40]
     s, idx = MO.region_sequences(seqs, cd.consensus, 300)
     hits = MO.best_hits(s, motifs, 0.85)
     res = MO.chromvar(cd.counts.loc[idx], s, hits, motifs, n_bg=10)
@@ -144,7 +144,7 @@ def test_chromatin_pages(assay):
     at = page("chrom_qc", assay).run()
     no_errors(at)
     keys = {c.key for c in at.get("plotly_chart")}
-    assert any("fragsizes" in k for k in keys) and any("pca" in k for k in keys) and any("tssprof" in k for k in keys)
+    assert any("pca" in k for k in keys) and any("tssprof" in k for k in keys)
 
     at = page("chrom_diff", assay).run()
     no_errors(at)

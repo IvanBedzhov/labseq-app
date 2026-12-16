@@ -15,13 +15,13 @@ from labseq.core.io import InputError
 from labseq.core.registry import CHROM_ASSAYS, Module
 from labseq.core.workspace import Workspace
 
+_MOUSE = ("Mouse embryonic liver vs forebrain (E14.5-E15.5), 2 replicates each, chromosome 11 of mm10. ENCODE "
+          "fold-change bigWigs and replicated peaks; peak counts are estimated from the signal.")
 EXAMPLES = {
-    "atac": "Yeast ATAC-seq, osmotic stress: 0 min (T0) vs 15 min (T15), 2 replicates each. The nf-core/atacseq "
-            "test reads, aligned and processed like nf-core does (MACS3 peaks, bigWigs, consensus counts).",
-    "chip": "Yeast SPT5 ChIP-seq at T0 and T15 with input controls, 2 replicates each: the nf-core/chipseq "
-            "test design (MACS3 peaks against the inputs).",
-    "cutrun": "Human CUT&RUN for H3K4me3 (active promoters) and H3K27me3 (Polycomb, broad domains) with IgG "
-              "controls, chromosome 20 only (nf-core/cutandrun test data, GSE145187).",
+    "atac": f"ATAC-seq. {_MOUSE}",
+    "chip": f"H3K27ac ChIP-seq (active promoters and enhancers). {_MOUSE}",
+    "cutrun": f"There is no public mouse CUT&RUN in ENCODE, so this uses the mouse H3K27ac ChIP-seq as a stand-in "
+              f"to show the page. {_MOUSE} Spike-in, IgG and SEACR options show a note as this data has none.",
 }
 
 

@@ -239,15 +239,14 @@ def _feature_tracks(ws, cd, sets: dict[str, pd.DataFrame], diff, genome: Genome)
             cols = pd.Series(np.where(lfc > 0, UP, DOWN), index=reg.index)
             tracks.append({"name": f"Differential: {diff.label} (red up, blue down)", "type": "annotation",
                            "format": "bed", "url": FS.url(TR.bed(reg, names, cols, kind="diff")),
-                           "displayMode": "EXPANDED", "height": 40})
+                           "displayMode": "EXPANDED", "height": 40, "autoHeight": True, "maxHeight": 400})
     for name, reg in sets.items():
         if len(reg):
             tracks.append({"name": name, "type": "annotation", "format": "bed", "url": FS.url(TR.bed(reg)),
                            "displayMode": "COLLAPSED", "color": "#333333", "height": 28})
     if cd.genes is not None:
         tracks.append({"name": "Genes", "type": "annotation", "format": "bed", "url": FS.url(TR.genes_bed(cd.genes)),
-                       "displayMode": "EXPANDED", "color": "#1f3a93", "height": 70, "searchable": True,
-                       "order": 1e9})
+                       "displayMode": "EXPANDED", "color": "#1f3a93", "height": 70, "autoHeight": True, "maxHeight": 600, "order": 1e9})
     return tracks
 
 
@@ -283,6 +282,39 @@ def _extra_tracks(cd) -> tuple[list[dict], list[str]]:
     return out, notes
 
 
+_INDEX: dict[tuple, dict] = {}
+
+
+def search_index(cd, genome: Genome) -> dict[str, tuple[str, int, int]]:
+    """Every gene (name and ID) and peak ID -> place, in the names igv.js shows. Used by igv.js's search box
+    through the local file server, so a search covers all chromosomes and answers at once (also offline)."""
+    g = cd.genes.genes if cd.genes is not None else None
+    key = (id(cd), 0 if g is None else len(g), 0 if cd.consensus is None else len(cd.consensus),
+           tuple(sorted(genome.show.items()))[:5])
+    if key in _INDEX:
+        return _INDEX[key]
+    idx: dict[str, tuple[str, int, int]] = {}
+    if cd.consensus is not None and len(cd.consensus):
+        c = cd.consensus
+        for pid, ch, a, b in zip(c.index.astype(str), c["chrom"].astype(str), c["start"].astype(int),
+                                 c["end"].astype(int), strict=False):
+            idx[pid.upper()] = (genome.show.get(ch, ch), max(0, a - 2000), b + 2000)
+    if g is not None and len(g):
+        for gid, r in zip(g.index.astype(str), g[["chrom", "start", "end", "gene_name"]].itertuples(index=False),
+                          strict=False):
+            ch = genome.show.get(str(r.chrom), str(r.chrom))
+            pad = max(1000, (int(r.end) - int(r.start)) // 10)
+            loc = (ch, max(0, int(r.start) - pad), int(r.end) + pad)
+            idx[gid.upper()] = loc
+            idx[gid.split(".")[0].upper()] = loc
+            if isinstance(r.gene_name, str) and r.gene_name:
+                idx.setdefault(r.gene_name.upper(), loc)
+    if len(_INDEX) > 8:
+        _INDEX.clear()
+    _INDEX[key] = idx
+    return idx
+
+
 def build_spec(ws, cd, genome: Genome, samples, sets, diff, show, scale, rng, diff_pair, roi) -> dict:
     groups = cd.groups().to_dict()
     colors = CP._colors(list(cd.bigwigs), groups)
@@ -291,7 +323,8 @@ def build_spec(ws, cd, genome: Genome, samples, sets, diff, show, scale, rng, di
     tracks += [t for t in extra if t.get("type") in ("wig", "junction", "alignment")]
     tracks += _feature_tracks(ws, cd, sets, diff, genome)
     tracks += [t for t in extra if t.get("type") not in ("wig", "junction", "alignment")]
-    spec = {"reference": genome.reference, "tracks": tracks}
+    spec = {"reference": genome.reference, "tracks": tracks,
+            "options": {"search": {"url": FS.search_url(search_index(cd, genome)), "coords": 0}}}
     if roi:
         spec["roi"] = roi
     return spec
@@ -321,11 +354,14 @@ class ChromBrowser(Module):
         if opts is None:
             return
         samples, sets, diff, show, scale, rng, diff_pair, roi = opts
-        try:
-            spec = build_spec(ws, cd, genome, samples, sets, diff, show, scale, rng, diff_pair, roi)
-        except Exception as e:  # noqa: BLE001
-            ui.problem(e, what="The tracks could not be prepared")
-            return
+        # Progress bars of slow track builds go in a fixed slot, so the viewer keeps its place on the page
+        # (otherwise Streamlit treats it as a new element and the viewer can disappear).
+        with st.container(key=f"{k}_work"):
+            try:
+                spec = build_spec(ws, cd, genome, samples, sets, diff, show, scale, rng, diff_pair, roi)
+            except Exception as e:  # noqa: BLE001
+                ui.problem(e, what="The tracks could not be prepared")
+                return
         nav = st.session_state[f"{k}_nav"]
         value = _component()(spec=spec, nav=nav, key=f"{k}_igv", default=None)
         self._from_igv(value, k, cd, genome)

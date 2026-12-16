@@ -715,14 +715,15 @@ def gsea_curves(curves, n_genes, stats, ranking=None, title=""):
 
 
 @ST.styled("gsea", after=_finish)
-def gsea_ridge(table, ranking, top=10, title="", label_len=50, core_only=True):
+def gsea_ridge(table, ranking, top=10, title="", label_len=50, core_only=True, sets=None,
+               xlabel="Rank metric of leading-edge genes"):
     from scipy.stats import gaussian_kde
 
     from labseq.analysis.terms import term_genes
 
     d = table.dropna(subset=["NES"]).sort_values("fdr").head(top).sort_values("NES")
     rk = pd.Series(ranking.values, index=ranking.index.astype(str).str.upper())
-    genes = term_genes(d) if core_only else {}
+    genes = term_genes(d) if core_only else {t: set(map(str, (sets or {}).get(t, []))) for t in d["term"]}
     fig, ax = _subplots((5.5, 0.4 * len(d) + 1.4))
     lo, hi = float(np.nanmin(rk.values)), float(np.nanmax(rk.values))
     grid = np.linspace(lo, hi, 300)
@@ -737,7 +738,7 @@ def gsea_ridge(table, ranking, top=10, title="", label_len=50, core_only=True):
             ax.scatter(vals, [i + 0.1] * len(vals), s=6, color=col)
     ax.axvline(0, color="#999", lw=0.8)
     ax.set_yticks(np.arange(len(d)) + 0.3, [P._short(t, label_len) for t in d["term"]])
-    ax.set_xlabel("Rank metric of leading-edge genes")
+    ax.set_xlabel(xlabel)
     _title(ax, title or "Leading-edge gene distributions")
     return fig
 
@@ -1272,4 +1273,114 @@ def tom_mds(mds, title="", labels=None):
     ax.legend(frameon=False, markerscale=1.5, fontsize=ST.get().export_font_size * 0.75, loc="center left",
               bbox_to_anchor=(1.0, 0.5))
     _title(ax, title or f"Genes placed by topological overlap ({len(mds)} genes)")
+    return fig
+
+
+# --------------------------------------------------------------------------- WGCNA module views
+
+
+@ST.styled("modules", after=_finish)
+def module_expression(z, eigengene, groups, color="#4c72b0", title="", kind="bar", labels=None):
+    samples = list(z.columns)
+    eg = eigengene.reindex(samples)
+    gl = groups.reindex(samples).astype(str) if groups is not None else None
+    n = len(z)
+    fig = _figure((min(0.28 * len(samples) + 2.4, 9), 3.2 + min(n, 60) * 0.06))
+    ratios = [1.2, 0.18, 4] if gl is not None else [1.2, 4]
+    gs = fig.add_gridspec(len(ratios), 2, height_ratios=ratios, width_ratios=[1, 0.03], hspace=0.06, wspace=0.03)
+    ax0 = fig.add_subplot(gs[0, 0])
+    x = np.arange(len(samples))
+    if kind == "line":
+        ax0.plot(x, eg.values, color=color, marker="o", ms=3, lw=1.2)
+    else:
+        ax0.bar(x, eg.values, color=np.where(eg.values >= 0, color, "#9aa0a6"), width=0.8)
+    ax0.axhline(0, color="#777", lw=0.5)
+    ax0.set_xlim(-0.5, len(samples) - 0.5)
+    ax0.set_xticks([])
+    ax0.set_ylabel("eigengene", fontsize="small")
+    r = 1
+    if gl is not None:
+        cols = P.group_colors(gl)
+        lv = list(cols)
+        axg = fig.add_subplot(gs[1, 0], sharex=ax0)
+        axg.imshow([[lv.index(g) for g in gl]], aspect="auto", cmap=ListedColormap([cols[v] for v in lv]),
+                   vmin=-0.5, vmax=len(lv) - 0.5, extent=(-0.5, len(samples) - 0.5, 1, 0), interpolation="nearest")
+        axg.set_yticks([])
+        axg.set_xticks([])
+        from matplotlib.patches import Patch
+
+        ax0.legend(handles=[Patch(color=cols[v], label=v) for v in lv], fontsize="x-small", frameon=False,
+                   loc="upper left", bbox_to_anchor=(1.01, 1))
+        r = 2
+    ax = fig.add_subplot(gs[r, 0], sharex=ax0)
+    im = ax.imshow(z.values, aspect="auto", cmap=ST.get().div_cmap, vmin=-2.5, vmax=2.5, interpolation="nearest",
+                   extent=(-0.5, len(samples) - 0.5, n, 0))
+    ax.set_xticks(x, samples, rotation=90, fontsize="x-small")
+    if n <= 60:
+        ax.set_yticks(np.arange(n) + 0.5, [labels.get(g, g) if labels else g for g in z.index], fontsize="xx-small")
+    else:
+        ax.set_yticks([])
+    fig.colorbar(im, cax=fig.add_subplot(gs[r, 1]), label="z-score")
+    fig.suptitle(title or "Module expression", x=0.02, ha="left",
+                 fontsize=ST.get().export_font_size * ST.get().title_scale)
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def module_trait_map(r, p, title="Module-trait relationships"):
+    fig, ax = _subplots((min(1.3 * r.shape[1] + 2.5, 9), 0.42 * len(r) + 1.4))
+    im = ax.imshow(r.values, cmap=ST.get().div_cmap, vmin=-1, vmax=1, aspect="auto")
+    for i in range(r.shape[0]):
+        for j in range(r.shape[1]):
+            pv = p.values[i, j]
+            ax.text(j, i, f"{r.values[i, j]:.2f}\n({pv:.0e})" if pv < 0.001 else f"{r.values[i, j]:.2f}\n({pv:.3f})",
+                    ha="center", va="center", fontsize="xx-small",
+                    color="white" if abs(r.values[i, j]) > 0.6 else "black")
+    ax.set_xticks(range(r.shape[1]), list(r.columns), rotation=45, ha="right", fontsize="small")
+    ax.set_yticks(range(r.shape[0]), list(r.index), fontsize="small")
+    fig.colorbar(im, ax=ax, label="r", shrink=0.8)
+    _title(ax, title)
+    return fig
+
+
+@ST.styled("modules", after=_finish)
+def kme_gs(df, module, trait, color, n_labels=10, title="", signed=True):
+    if not signed:
+        return mm_vs_gs.__wrapped__(df, module, trait, color, n_labels, title)
+    from scipy.stats import pearsonr
+
+    x, y = df["kME"], df["GS"]
+    rr, pp = pearsonr(x, y) if len(df) > 2 else (np.nan, np.nan)
+    fig, ax = _subplots((3.4, 3.2))
+    ax.scatter(x, y, s=_ps(12), color=color, alpha=0.8 * ST.get().opacity, edgecolor="#333", linewidth=0.3)
+    top = df.assign(s=x.abs() * y.abs()).sort_values("s", ascending=False).head(n_labels)
+    for g, xx, yy in zip(top["gene_name"], top["kME"], top["GS"], strict=True):
+        ax.text(xx, yy, g, fontsize=_label_fs(), style="italic", ha="center", va="bottom")
+    ax.axhline(0, color="#999", lw=0.5)
+    ax.set_xlim(-1.02, 1.02)
+    ax.set_ylim(-1.02, 1.02)
+    ax.set_xlabel(f"Module membership in {module} (kME)")
+    ax.set_ylabel(f"Gene significance for {trait} (r)")
+    _title(ax, title or f"{module}: r = {rr:.2f}, {P._pfmt(pp)}")
+    return fig
+
+
+@ST.styled("gsea", after=_finish)
+def nes_compare(tables, top=10, title="", label_len=55):
+    nes, fd = P.nes_matrix(tables, top)
+    fig, ax = _subplots((1.1 * nes.shape[1] + 3.6, 0.3 * len(nes) + 1.4))
+    lim = max(1.0, float(np.nanmax(np.abs(nes.values)))) if nes.size and np.isfinite(nes.values).any() else 1.0
+    sc = None
+    for j, comp in enumerate(nes.columns):
+        v = nes[comp].values
+        f = fd[comp].fillna(1).clip(lower=1e-4).values
+        ok = ~np.isnan(v)
+        sc = ax.scatter(np.full(ok.sum(), j), np.arange(len(nes))[ok], c=v[ok], cmap=ST.get().div_cmap, vmin=-lim,
+                        vmax=lim, s=_ps(10 + 25 * np.minimum(4, -np.log10(f[ok]))), edgecolor="#333", linewidth=0.3)
+    ax.set_xticks(range(nes.shape[1]), list(nes.columns), rotation=30, ha="right", fontsize="small")
+    ax.set_yticks(range(len(nes)), [P._short(t, label_len) for t in nes.index], fontsize="x-small")
+    ax.set_xlim(-0.6, nes.shape[1] - 0.4)
+    if sc is not None:
+        fig.colorbar(sc, ax=ax, label="NES", shrink=0.7)
+    _title(ax, title or "NES across comparisons")
     return fig

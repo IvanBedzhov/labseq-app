@@ -3,6 +3,8 @@ clusters that can be saved as peak sets."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
@@ -16,6 +18,100 @@ from labseq.core.workspace import Workspace
 SECTION = "Signal profiles"
 TSS = "Transcription start sites (all genes)"
 BODIES = "Gene bodies (scaled)"
+
+
+def external_picker(ws, cd, k: str) -> list[dict]:
+    """External bigWigs (ENCODE, a file, a web address) to draw over the user's regions: annotation only."""
+    from labseq.analysis import external as EX
+    from labseq.modules.chrom_browser import chrom_sizes
+
+    tracks = [t for t in cd.extra_tracks if EX.is_signal(t)]
+    with st.expander("External tracks (public or other data, annotation only)", icon=":material/travel_explore:"):
+        st.caption("Draw signal from outside your experiment (ENCODE, GEO, a collaborator) over your regions, e.g. "
+                   "a public H3K27ac track over your ATAC peaks. Each external track gets its own purple colour "
+                   "scale and is marked *external, not comparable in magnitude*. It is never used for sorting, "
+                   "clustering or any statistic. The genome build must match your data.")
+        c = st.columns([3, 2, 2, 1])
+        src = c[0].text_input("Add a bigWig: path or web address", key=f"{k}_ext_src",
+                              placeholder="/data/H3K27ac_liver.bigWig or https://…/ENCFF123ABC.bigWig")
+        stype = c[1].selectbox("Signal type", EX.SIGNAL_TYPES, index=EX.SIGNAL_TYPES.index(EX.guess_type(src)),
+                               key=f"{k}_ext_type")
+        cell = c[2].text_input("Cell type / tissue", key=f"{k}_ext_cell", placeholder="e.g. liver, K562")
+        if c[3].button("Add", key=f"{k}_ext_add", icon=":material/add:", width="stretch", disabled=not src.strip()):
+            path = src.strip().strip('"')
+            is_url = path.startswith(("http://", "https://"))
+            if not is_url and not Path(path).expanduser().is_file():
+                st.warning(f"File not found: {path}", icon=":material/info:")
+            else:
+                name = Path(path.split("?")[0]).name.rsplit(".", 1)[0]
+                cfg = {"name": name, "format": "bigwig", "type": "wig", "color": "#5b3f8c", "height": 50,
+                       "autoscale": True, "show": True,
+                       "meta": {"signal_type": stype, "cell": cell.strip(), "source": "web" if is_url else "file"}}
+                cfg["url" if is_url else "path"] = path if is_url else str(Path(path).expanduser())
+                cd.extra_tracks.append(cfg)
+                st.rerun()
+        st.caption("Tracks added in the genome browser (Add tracks: file, web address or ENCODE) are listed here "
+                   "too.")
+        if not tracks:
+            return []
+        names = [t["name"] for t in tracks]
+        chosen = st.multiselect("Show over my regions", names, key=f"{k}_ext_pick")
+        out = []
+        sizes = chrom_sizes(cd)
+        for t in tracks:
+            if t["name"] not in chosen:
+                continue
+            meta = t.setdefault("meta", {})
+            c = st.columns([3, 2, 2])
+            c[0].markdown(f"**{t['name']}**  \n:gray[{EX.source(t)[:70]}]")
+            meta["signal_type"] = c[1].selectbox("Signal type", EX.SIGNAL_TYPES,
+                                                 index=EX.SIGNAL_TYPES.index(meta.get("signal_type")
+                                                                             or EX.guess_type(t["name"])),
+                                                 key=f"{k}_ext_t_{ui.slug(t['name'])}")
+            meta["cell"] = c[2].text_input("Cell type / tissue", meta.get("cell", ""),
+                                           key=f"{k}_ext_c_{ui.slug(t['name'])}")
+            ck = (EX.source(t), cd.genome_build, tuple(sorted(sizes.items()))[:3])
+            cache = ws.cache.setdefault("external_build_checks", {})
+            if ck not in cache:
+                with st.spinner(f"Checking the genome build of {t['name']}…"):
+                    cache[ck] = EX.check_build(t, cd.genome_build, sizes)
+            chk = cache[ck]
+            if chk.ok:
+                st.caption(f":material/check_circle: {t['name']}: {chk.note}.")
+                out.append(t)
+            else:
+                ui.problem(chk.note, what=f"'{t['name']}' is not shown")
+        return out
+
+
+def with_externals(ws, cd, sm, tracks: list[dict], ck) -> tuple:
+    """The user's matrix plus one matrix per external track on the same rows (read once, then cached)."""
+    from dataclasses import replace
+
+    from labseq.analysis import external as EX
+    from labseq.modules.chrom_browser import chrom_sizes
+
+    cache = ws.cache.setdefault(f"chrom_{CU.dsid(ws)}_external", {})
+    sizes = chrom_sizes(cd)
+    vals, labels = dict(sm.values), {}
+    for t in tracks:
+        key = (ck, EX.source(t))
+        if key not in cache:
+            remote = EX.source(t).startswith("http")
+            try:
+                cache[key] = ui.long_task(f"Reading external track {t['name']}"
+                                          + (" over the internet" if remote else ""), EX.matrix, t, sm, sizes,
+                                          estimate=60 if remote else 10)
+            except Exception as e:  # noqa: BLE001
+                ui.problem(e, what=f"'{t['name']}' could not be read")
+                continue
+        name = f"{t['name']} [external]"
+        vals[name] = cache[key]
+        labels[name] = EX.label(t)
+    out = replace(sm, values=vals)
+    if hasattr(sm, "ref_points"):
+        out.ref_points = sm.ref_points
+    return out, labels
 
 
 class ChromSignal(Module):
@@ -47,6 +143,7 @@ class ChromSignal(Module):
             maxr = c[2].number_input("At most regions", 200, 30000, 5000, 500, key=f"{k}_max",
                                      help="A random subset above this, to keep it quick.")
             by_group = st.toggle("Profile: mean per group", False, key=f"{k}_bygroup")
+        externals = external_picker(ws, cd, k)
         if not samples:
             plot_area.info("Pick at least one sample with a bigWig.", icon=":material/info:")
             return
@@ -90,18 +187,24 @@ class ChromSignal(Module):
                     sm.values[s_] = sm.values[s_] * f
             sm._spiked = True
             st.caption("Signal scaled by spike-in reads (Import page).")
-        clusters = SG.kmeans_rows(sm, int(kclu), samples) if kclu and len(sm.regions) > kclu else None
+        clusters = SG.kmeans_rows(sm, int(kclu), samples) if kclu and len(sm.regions) > kclu else None  # own data only
+        ext_labels: dict[str, str] = {}
+        if externals:
+            sm, ext_labels = with_externals(ws, cd, sm, externals, ck)
         groups = cd.groups().to_dict()
         title = f"{where}" + (f" ({len(sm.regions):,} of {len(regions):,})" if len(sm.regions) < len(regions) else "")
         with plot_area:
             t1, t2 = st.tabs(["Profile", "Heatmap"])
             with t1:
-                ui.figure(ws, f"{k}_prof", CP.profile_plot(sm, samples, clusters, groups, by_group, title),
-                          lambda: CP.s_profile_plot(sm, samples, clusters, groups, by_group, title), section=SECTION,
+                ui.figure(ws, f"{k}_prof", CP.profile_plot(sm, samples, clusters, groups, by_group, title,
+                                                           external=ext_labels),
+                          lambda: CP.s_profile_plot(sm, samples, clusters, groups, by_group, title,
+                                                    external=ext_labels), section=SECTION,
                           title=f"Profile: {title}")
             with t2:
-                ui.figure(ws, f"{k}_heat", CP.signal_heatmap(sm, samples, clusters, None, title),
-                          lambda: CP.s_signal_heatmap(sm, samples, clusters, None, title), section=SECTION,
+                ui.figure(ws, f"{k}_heat", CP.signal_heatmap(sm, samples, clusters, None, title, external=ext_labels),
+                          lambda: CP.s_signal_heatmap(sm, samples, clusters, None, title, external=ext_labels),
+                          section=SECTION,
                           title=f"Heatmap: {title}",
                           caption="Regions sorted by mean signal (within clusters). Signal = coverage per million "
                                   "fragments as in the bigWigs.")

@@ -8,6 +8,11 @@
   body { margin: 0; font-family: sans-serif; background: #ffffff; }
   #igv { padding: 4px 6px 10px 6px; }
   #msg { color: #a00; font-size: 13px; padding: 4px 8px; }
+  #igv { min-height: 120px; }
+  /* popups (feature details, track menus) stay inside the frame and above the tracks */
+  .igv-popover, .igv-ui-popover, .igv-menu-popup, .igv-ui-dialog, .igv-ui-generic-dialog-container,
+  .igv-ui-panel, .igv-ui-dropdown { z-index: 2000 !important; max-width: calc(100vw - 24px); }
+  .igv-popover, .igv-ui-popover { max-height: 70vh; overflow: auto; }
 </style>
 </head>
 <body>
@@ -22,8 +27,29 @@
   }
   let browser = null, specKey = null, navN = null, lastSent = null, timer = null;
 
+  // Frame height = page height, or more while a popup reaches below it (so popups are never cut off).
+  let lastHeight = 0;
+  function popupBottom() {
+    let bottom = 0;
+    document.querySelectorAll(".igv-popover, .igv-ui-popover, .igv-menu-popup, .igv-ui-dialog, " +
+                              ".igv-ui-generic-dialog-container, .igv-ui-dropdown").forEach((el) => {
+      if (el.offsetParent === null) return;  // hidden
+      const r = el.getBoundingClientRect();
+      if (r.left < 4) el.style.left = (parseFloat(getComputedStyle(el).left) + 4 - r.left) + "px";
+      if (r.right > window.innerWidth - 4 && r.width < window.innerWidth) {
+        el.style.left = (parseFloat(getComputedStyle(el).left) - (r.right - window.innerWidth + 8)) + "px";
+      }
+      if (r.top < 0) el.style.top = (parseFloat(getComputedStyle(el).top) - r.top + 4) + "px";
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom + window.scrollY);
+    });
+    return bottom;
+  }
   function setHeight() {
-    send("streamlit:setFrameHeight", {height: document.body.scrollHeight + 10});
+    const h = Math.ceil(Math.max(document.body.scrollHeight, popupBottom() + 12)) + 10;
+    if (h !== lastHeight) {
+      lastHeight = h;
+      send("streamlit:setFrameHeight", {height: h});
+    }
   }
 
   function report() {
@@ -66,9 +92,11 @@
     try {
       if (browser) { igv.removeBrowser(browser); browser = null; }
       const holder = document.getElementById("igv");
+      holder.style.minHeight = Math.max(120, holder.offsetHeight) + "px";  // keep the frame open while rebuilding
       holder.innerHTML = "";
       browser = await igv.createBrowser(holder, opts);
       browser.on("locuschange", onLocus);
+      holder.style.minHeight = "";
       document.getElementById("msg").textContent = "";
     } catch (e) {
       document.getElementById("msg").textContent = "The genome browser could not start: " + e;
@@ -87,6 +115,18 @@
     }
   });
   new ResizeObserver(setHeight).observe(document.body);
+  // popups are added and moved by igv.js: follow them (and re-measure a few times after start-up)
+  let pending = false;
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; setHeight(); });
+  }
+  new MutationObserver(schedule).observe(document.body,
+      {childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"]});
+  document.addEventListener("click", () => setTimeout(setHeight, 60), true);
+  let ticks = 0;
+  const early = setInterval(() => { setHeight(); if (++ticks > 20) clearInterval(early); }, 500);
   send("streamlit:componentReady", {apiVersion: 1});
 </script>
 </body>

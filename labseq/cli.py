@@ -179,7 +179,7 @@ def check_modules() -> int:
         top = cd.consensus.head(20)
         m = SG.compute_matrix(dict(list(cd.bigwigs.items())[:1]), top, upstream=500, downstream=500)
         print(f"ok   bigWig read (pybigtools): {next(iter(m.values.values())).shape} matrix")
-        res = MO.motif_enrichment(MO.Sequences(cd.genome_fasta), top, MO.motifs_for("fungi")[:5], n_bg=1)
+        res = MO.motif_enrichment(MO.Sequences(cd.genome_fasta), top, MO.motifs_for("vertebrates")[:5], n_bg=1)
         print(f"ok   motif scan (JASPAR): {len(res.table)} motif(s) tested")
         igv = Path(CH.__file__).parent.parent / "data" / "igv" / "igv.min.js"
         if not igv.exists():

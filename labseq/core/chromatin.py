@@ -570,24 +570,32 @@ def _match_sheet(sheet: pd.DataFrame | None, names: list[str]) -> pd.DataFrame:
     return guess_samples(names)
 
 
+EXAMPLE_SOURCE = {
+    "atac": "Example: mouse embryonic liver vs forebrain ATAC-seq, chromosome 11 (ENCODE ENCSR609OHJ, ENCSR836PUC)",
+    "chip": "Example: mouse embryonic liver vs forebrain H3K27ac ChIP-seq, chromosome 11 (ENCODE ENCSR616TJM, "
+            "ENCSR428OEK)",
+    "cutrun": "Example: mouse embryonic liver vs forebrain H3K27ac, chromosome 11 (ENCODE ChIP-seq used as a "
+              "stand-in: there is no public mouse CUT&RUN in ENCODE)",
+}
+
+
 def example_chromatin(assay: str) -> ChromData:
-    """The bundled example for an assay (small nf-core test data, processed by packaging/examples)."""
+    """The bundled mouse example for an assay (ENCODE embryonic liver vs forebrain, mm10 chromosome 11; built by
+    packaging/examples/make_mouse_examples.py). Counts are estimated from the fold-change bigWigs."""
     from labseq.paths import data_dir
 
-    d = data_dir() / "example_chromatin" / assay
-    if not d.is_dir():
+    root = data_dir() / "example_integration"
+    d = root / ("atac" if assay == "atac" else "h3k27ac")
+    if assay not in EXAMPLE_SOURCE or not d.is_dir():
         raise InputError(f"No example data for {ASSAYS.get(assay, assay)} in this build.")
-    scan = scan_folder(d)
-    sheet = read_samplesheet(d / "samplesheet.csv")
-    cd = load_scan(scan, assay, sheet)
-    cd.genome_fasta = str(d / "sequences.fa.gz")
-    cd.genome_name = {"atac": "S. cerevisiae R64-1-1", "chip": "S. cerevisiae R64-1-1",
-                      "cutrun": "Human hg38, chromosome 20"}[assay]
-    cd.source = {"atac": "Example: yeast ATAC-seq, osmotic stress T0 vs T15 (nf-core/atacseq test data)",
-                 "chip": "Example: yeast SPT5 ChIP-seq T0 vs T15 with input controls (nf-core/chipseq test design)",
-                 "cutrun": "Example: human H3K4me3 and H3K27me3 CUT&RUN with IgG, chr20 (nf-core/cutandrun "
-                           "test data, GSE145187)"}[assay]
-    return cd
+    cd = load_scan(scan_folder(d), assay, read_samplesheet(d / "samplesheet.csv"))
+    if (root / "sequences.fa.gz").exists():
+        cd.genome_fasta = str(root / "sequences.fa.gz")
+    cd.genome_name = "Mouse mm10, chromosome 11"
+    cd.source = EXAMPLE_SOURCE[assay]
+    use_builtin_genome(cd, "mm10")
+    # ENCODE gives fold-change signal, not reads: peak counts are estimated from it, scaled to read-like numbers
+    return prepare(cd, fragment=20)
 
 
 def gzip_bytes(b: bytes) -> bytes:

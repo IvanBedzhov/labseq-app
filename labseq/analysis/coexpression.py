@@ -80,6 +80,7 @@ class ModuleResult:
     mds: pd.DataFrame | None = None  # gene_id, x, y, module: classical MDS of 1 - TOM for a sample of genes
     hub_tom: pd.DataFrame | None = None  # TOM between the top hub genes of every module
     edges: pd.DataFrame | None = None  # a, b, tom, module: each module gene's strongest TOM partners (Cytoscape)
+    module_hub_tom: dict | None = None  # module -> TOM among its 60 highest-kME genes (hub network)
 
     @property
     def sizes(self) -> pd.Series:
@@ -251,6 +252,10 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     hub_tom = pd.DataFrame(tom[np.ix_(hidx, hidx)].astype(np.float32), index=hubs["gene_id"].values,
                            columns=hubs["gene_id"].values)
     edges = top_tom_edges(tom, v.index, mods.values)
+    mh_tom = {}
+    for m, gm in genes[genes["module"] > 0].sort_values("kME", ascending=False).groupby("module"):
+        ix = [v.index.get_loc(g) for g in gm["gene_id"].head(60)]
+        mh_tom[int(m)] = pd.DataFrame(tom[np.ix_(ix, ix)].astype(np.float32), index=v.index[ix], columns=v.index[ix])
     r2 = fit.set_index("power")["r2"].get(pw, np.nan)
     log = [f"{len(v)} most variable genes; {net} network, soft-threshold power {pw} "
            f"(scale-free fit R² {r2:.2f}{'' if power else ', picked automatically'}); dynamic hybrid tree cut "
@@ -259,7 +264,7 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
            f"{int((mods == 0).sum())} genes in no module (grey)."]
     step(1.0, "done")
     return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log, dynamic, tom_sub,
-                        module_tom=mtom, mds=mds, hub_tom=hub_tom, edges=edges)
+                        module_tom=mtom, mds=mds, hub_tom=hub_tom, edges=edges, module_hub_tom=mh_tom)
 
 
 def module_tom(tom: np.ndarray, mods: np.ndarray) -> pd.DataFrame:
@@ -409,6 +414,40 @@ def hub_edges(res: ModuleResult, values: pd.DataFrame, module: int, n: int = 30,
     rows = [(ids[i], ids[j], float(a[i, j])) for i in range(len(ids)) for j in range(i + 1, len(ids)) if keep[i, j]]
     e = pd.DataFrame(rows, columns=["a", "b", "score"])
     return e.reset_index(drop=True), ids
+
+
+def hub_tom_module_edges(res: ModuleResult, module: int, n: int = 30, links: int = 3) -> \
+        tuple[pd.DataFrame, list[str]]:
+    """Edges between the ``n`` highest-kME genes of a module weighted by topological overlap (TOM); each gene
+    keeps its ``links`` strongest. Empty when the saved TOM does not hold these genes."""
+    g = res.genes[res.genes["module"] == module].sort_values("kME", ascending=False).head(n)
+    tom = (getattr(res, "module_hub_tom", None) or {}).get(int(module), getattr(res, "tom", None))
+    ids = [i for i in g["gene_id"] if tom is not None and i in tom.index]
+    if len(ids) < 3:
+        return pd.DataFrame(columns=["a", "b", "score"]), ids
+    t = tom.loc[ids, ids].to_numpy(dtype=float).copy()
+    np.fill_diagonal(t, 0)
+    keep = np.zeros_like(t, dtype=bool)
+    for i in range(len(ids)):
+        keep[i, np.argsort(t[i])[::-1][:links]] = True
+    keep = keep | keep.T
+    rows = [(ids[i], ids[j], float(t[i, j])) for i in range(len(ids)) for j in range(i + 1, len(ids)) if keep[i, j]]
+    return pd.DataFrame(rows, columns=["a", "b", "score"]), ids
+
+
+def module_go(res: ModuleResult, gene_sets: dict[str, list[str]], library: str, min_size: int = 10,
+              max_size: int = 1000) -> dict[str, pd.DataFrame]:
+    """Over-representation (GO or any gene-set library) per module, against all genes of the network."""
+    from labseq.analysis.enrichment import ora
+
+    names = res.genes.set_index("gene_id")["gene_name"].fillna("").astype(str)
+    background = [n for n in names.unique() if n]
+    out = {}
+    for m in sorted(x for x in res.genes["module"].unique() if x > 0):
+        genes = [names[i] for i in res.genes.loc[res.genes["module"] == m, "gene_id"] if names.get(i)]
+        r = ora(genes, gene_sets, background, library, res.label(m), min_size, max_size)
+        out[res.label(m)] = r.table
+    return out
 
 
 def trait_table(samples: pd.DataFrame, columns: list[str]) -> pd.DataFrame:

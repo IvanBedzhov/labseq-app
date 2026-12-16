@@ -215,34 +215,66 @@ def _profile_traces(sm, samples, clusters, groups, by_group):
 
 @ST.styled("chromatin", after=P._tag)
 def profile_plot(sm, samples: list[str], clusters: np.ndarray | None = None, groups: Mapping[str, str] | None = None,
-                 by_group: bool = False, title: str = "", ylab: str = "Mean signal (CPM)") -> go.Figure:
+                 by_group: bool = False, title: str = "", ylab: str = "Mean signal (CPM)",
+                 external: Mapping[str, str] | None = None) -> go.Figure:
+    """Mean signal per sample (or group). ``external`` tracks get one row each below, with their own y-axis."""
+    external = {n: t for n, t in (external or {}).items() if n in sm.values}
     lines = _profile_traces(sm, samples, clusters, groups, by_group)
     ncl = len(np.unique(clusters)) if clusters is not None else 1
     names = list(dict.fromkeys(n for _, n, _ in lines))
     cols = _colors(names, None if by_group else groups) if not by_group else _colors(names)
-    fig = make_subplots(rows=1, cols=ncl, shared_yaxes=True, horizontal_spacing=0.03,
-                        subplot_titles=[f"Cluster {i + 1} ({int((clusters == i).sum())})" for i in range(ncl)]
-                        if ncl > 1 else None)
+    nrow = 1 + len(external)
+    titles = ([f"Cluster {i + 1} ({int((clusters == i).sum())})" for i in range(ncl)] if ncl > 1 else [""])
+    titles += [("<br>".join(_wrap(t, 60)) if i == 0 else "") for t in external.values() for i in range(ncl)]
+    fig = make_subplots(rows=nrow, cols=ncl, shared_xaxes=True, horizontal_spacing=0.03, vertical_spacing=0.12,
+                        row_heights=[0.6] + [0.4 / max(1, len(external))] * len(external) if external else None,
+                        subplot_titles=titles if (ncl > 1 or external) else None)
     shown = set()
     for c, n, y in lines:
         fig.add_trace(go.Scatter(x=sm.x, y=y, mode="lines", name=n, legendgroup=n, showlegend=n not in shown,
                                  line=dict(color=cols[n], width=1.6),
                                  hovertemplate=f"{n}<br>%{{x}}: %{{y:.3g}}<extra></extra>"), row=1, col=int(c) + 1)
         shown.add(n)
+    cl = clusters if clusters is not None else np.zeros(len(sm.regions), int)
+    for r, n in enumerate(external, start=2):
+        for c in sorted(np.unique(cl)):
+            fig.add_trace(go.Scatter(x=sm.x, y=sm.profile(n, cl == c), mode="lines", name=f"{n} (external)",
+                                     legendgroup=n, showlegend=c == 0, line=dict(color="#5b3f8c", width=1.4,
+                                                                                dash="dot"),
+                                     hovertemplate=f"{n} (external)<br>%{{x}}: %{{y:.3g}}<extra></extra>"),
+                          row=r, col=int(c) + 1)
+        fig.update_yaxes(title_text="external", row=r, col=1)
     tv, tt = _xticks(sm)
     fig.update_xaxes(tickvals=tv, ticktext=tt)
+    if ncl > 1:
+        for c in range(2, ncl + 1):
+            fig.update_yaxes(matches="y", row=1, col=c)
     fig.update_yaxes(title=ylab, row=1, col=1)
-    return P._layout(fig, title or "Signal profile", height=420)
+    return P._layout(fig, title or "Signal profile", height=420 + 170 * len(external))
 
 
 @ST.styled("chromatin", after=S._finish)
-def s_profile_plot(sm, samples, clusters=None, groups=None, by_group=False, title="", ylab="Mean signal (CPM)"):
+def s_profile_plot(sm, samples, clusters=None, groups=None, by_group=False, title="", ylab="Mean signal (CPM)",
+                   external=None):
+    external = {n: t for n, t in (external or {}).items() if n in sm.values}
     lines = _profile_traces(sm, samples, clusters, groups, by_group)
     ncl = len(np.unique(clusters)) if clusters is not None else 1
     names = list(dict.fromkeys(n for _, n, _ in lines))
     cols = _colors(names, None if by_group else groups) if not by_group else _colors(names)
-    fig, axes = S._subplots((min(2.4 * ncl + 1.5, 9), 2.8), 1, ncl, sharey=True, squeeze=False)
+    nrow = 1 + len(external)
+    fig, axes = S._subplots((min(2.4 * ncl + 1.5, 9), 2.8 + 1.4 * len(external)), nrow, ncl, sharex=True,
+                            squeeze=False, gridspec_kw={"height_ratios": [2] + [1] * len(external)})
+    for c in range(1, ncl):
+        axes[0][c].sharey(axes[0][0])
     tv, tt = _xticks(sm)
+    cl = clusters if clusters is not None else np.zeros(len(sm.regions), int)
+    for r, (n, t) in enumerate(external.items(), start=1):
+        for c in sorted(np.unique(cl)):
+            ax = axes[r][int(c)]
+            ax.plot(sm.x, sm.profile(n, cl == c), color="#5b3f8c", lw=1.0, ls=":")
+            ax.set_xticks(tv, tt)
+        axes[r][0].set_ylabel("external", fontsize="x-small")
+        axes[r][0].set_title("\n".join(_wrap(t, 70)), fontsize="x-small", loc="left")
     for c, n, y in lines:
         ax = axes[0][int(c)]
         ax.plot(sm.x, y, color=cols[n], lw=1.1, label=n if c == 0 else None)
@@ -263,59 +295,108 @@ def _heat_order(sm, samples, clusters):
 
 
 @ST.styled("chromatin", after=P._tag)
+def _wrap(text: str, width: int) -> list[str]:
+    import textwrap
+
+    return textwrap.wrap(str(text), width) or [""]
+
+
+EXTERNAL_SCALE = "Purples"
+EXTERNAL_CMAP = "Purples"
+
+
+def _ext_vmax(sm, name, order) -> float:
+    v = sm.values[name][order].ravel()
+    return float(np.quantile(v, 0.98)) if len(v) else 1.0
+
+
 def signal_heatmap(sm, samples: list[str], clusters: np.ndarray | None = None, zmax: float | None = None,
-                   title: str = "", max_rows: int = 3000) -> go.Figure:
-    """deepTools plotHeatmap-style: one panel per sample, regions sorted by mean signal (within clusters)."""
+                   title: str = "", max_rows: int = 3000, external: Mapping[str, str] | None = None) -> go.Figure:
+    """deepTools plotHeatmap-style: one panel per sample, regions sorted by mean signal (within clusters).
+    ``external``: extra panels (name -> title) from external tracks, each on its own purple colour scale and never
+    used for the sorting."""
+    external = {n: t for n, t in (external or {}).items() if n in sm.values}
     order, cl = _heat_order(sm, samples, clusters)
     if len(order) > max_rows:  # thin for the screen; the export keeps every region
         order = order[np.linspace(0, len(order) - 1, max_rows).astype(int)]
     vmax = zmax or float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), 0.98)) or 1
-    fig = make_subplots(rows=2, cols=len(samples), shared_xaxes=True, shared_yaxes=True, row_heights=[0.22, 0.78],
-                        vertical_spacing=0.02, horizontal_spacing=0.012, subplot_titles=samples)
+    panels = list(samples) + list(external)
+    n = len(panels)
+    titles = list(samples) + ["<br>".join(_wrap(t, 28)) for t in external.values()]
+    fig = make_subplots(rows=2, cols=n, shared_xaxes=True, shared_yaxes=True, row_heights=[0.22, 0.78],
+                        vertical_spacing=0.02, horizontal_spacing=0.012, subplot_titles=titles)
     pal = P.cluster_colors(max(1, len(np.unique(cl))))
-    for j, s in enumerate(samples):
+    for j, s in enumerate(panels):
+        ext = s in external
         for c in np.unique(cl):
             rows = cl == c
             fig.add_trace(go.Scatter(x=sm.x, y=sm.profile(s, rows), mode="lines", showlegend=False,
-                                     line=dict(color=pal[int(c) % len(pal)] if clusters is not None else ST.ink(),
-                                               width=1.3)), row=1, col=j + 1)
-        fig.add_trace(go.Heatmap(z=sm.values[s][order], x=sm.x, y=np.arange(len(order)), zmin=0, zmax=vmax,
-                                 colorscale=ST.get().seq_scale, showscale=j == len(samples) - 1,
-                                 colorbar=dict(title="signal", len=0.7, y=0.38),
-                                 hovertemplate=f"{s}<br>%{{x}}<br>%{{z:.2f}}<extra></extra>"), row=2, col=j + 1)
+                                     line=dict(color=pal[int(c) % len(pal)] if clusters is not None else
+                                               ("#5b3f8c" if ext else ST.ink()), width=1.3)), row=1, col=j + 1)
+        if ext:
+            dom = fig.layout[f"xaxis{j + 1 if j else ''}"].domain
+            fig.add_trace(go.Heatmap(z=sm.values[s][order], x=sm.x, y=np.arange(len(order)), zmin=0,
+                                     zmax=_ext_vmax(sm, s, order) or 1, colorscale=EXTERNAL_SCALE, showscale=True,
+                                     colorbar=dict(title="ext.", len=0.25, y=0.12, x=dom[1] + 0.002, thickness=8,
+                                                   tickfont=dict(size=9)),
+                                     hovertemplate=f"{s} (external)<br>%{{x}}<br>%{{z:.2f}}<extra></extra>"),
+                          row=2, col=j + 1)
+        else:
+            fig.add_trace(go.Heatmap(z=sm.values[s][order], x=sm.x, y=np.arange(len(order)), zmin=0, zmax=vmax,
+                                     colorscale=ST.get().seq_scale, showscale=j == len(samples) - 1,
+                                     colorbar=dict(title="signal", len=0.7, y=0.38),
+                                     hovertemplate=f"{s}<br>%{{x}}<br>%{{z:.2f}}<extra></extra>"), row=2, col=j + 1)
     tv, tt = _xticks(sm)
     fig.update_xaxes(tickvals=tv, ticktext=tt, row=2)
     fig.update_yaxes(autorange="reversed", showticklabels=False, row=2)
+    if external:
+        fig.add_annotation(text="Purple panels: external tracks, each on its own scale; not comparable in magnitude "
+                                "with your samples and not used for sorting or clustering.", xref="paper",
+                           yref="paper", x=0, y=-0.07, showarrow=False, xanchor="left", font=dict(size=11))
     fig.update_annotations(font_size=ST.get().font_size * 0.9)
     return P._layout(fig, title or f"Signal at {len(sm.regions):,} regions", height=760)
 
 
 @ST.styled("chromatin", after=S._finish)
-def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3000):
+def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3000, external=None):
+    external = {n: t for n, t in (external or {}).items() if n in sm.values}
     order, cl = _heat_order(sm, samples, clusters)
     vmax = zmax or float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), 0.98)) or 1
-    n = len(samples)
-    fig = S._figure((min(1.5 * n + 1, 9), 6))
-    gs = fig.add_gridspec(2, n + 1, height_ratios=[1, 4], width_ratios=[1] * n + [0.08], hspace=0.05, wspace=0.08)
+    panels = list(samples) + list(external)
+    n = len(panels)
+    fig = S._figure((min(1.5 * n + 1.2, 11), 6.4 if external else 6))
+    widths = [1] * len(samples) + [0.08] + ([0.35] if external else []) + [1, 0.08] * len(external)
+    gs = fig.add_gridspec(2, len(widths), height_ratios=[1, 4], width_ratios=widths, hspace=0.05, wspace=0.08)
     pal = P.cluster_colors(max(1, len(np.unique(cl))))
     tv, tt = _xticks(sm)
     im = None
-    for j, s in enumerate(samples):
-        top = fig.add_subplot(gs[0, j])
+    for j, s in enumerate(panels):
+        ext = s in external
+        col = j if not ext else len(samples) + 2 + 2 * (j - len(samples))
+        top = fig.add_subplot(gs[0, col])
         for c in np.unique(cl):
             top.plot(sm.x, sm.profile(s, cl == c), lw=0.9,
-                     color=pal[int(c) % len(pal)] if clusters is not None else "#222222")
+                     color=pal[int(c) % len(pal)] if clusters is not None else ("#5b3f8c" if ext else "#222222"))
         top.set_xticks([])
-        top.set_title(s, fontsize="small")
-        if j:
+        top.set_title("\n".join(_wrap(external[s], 24)) if ext else s, fontsize="x-small" if ext else "small")
+        if j and not ext:
             top.set_yticklabels([])
-        ax = fig.add_subplot(gs[1, j])
-        im = ax.imshow(sm.values[s][order], aspect="auto", cmap=ST.get().seq_cmap, vmin=0, vmax=vmax,
-                       interpolation="nearest", extent=(sm.x[0], sm.x[-1], len(order), 0))
+        ax = fig.add_subplot(gs[1, col])
+        if ext:
+            e_im = ax.imshow(sm.values[s][order], aspect="auto", cmap=EXTERNAL_CMAP, vmin=0,
+                             vmax=_ext_vmax(sm, s, order) or 1, interpolation="nearest",
+                             extent=(sm.x[0], sm.x[-1], len(order), 0))
+            fig.colorbar(e_im, cax=fig.add_subplot(gs[1, col + 1]), label="external")
+        else:
+            im = ax.imshow(sm.values[s][order], aspect="auto", cmap=ST.get().seq_cmap, vmin=0, vmax=vmax,
+                           interpolation="nearest", extent=(sm.x[0], sm.x[-1], len(order), 0))
         ax.set_xticks(tv, tt, fontsize="x-small")
         ax.set_yticks([])
     if im is not None:
-        fig.colorbar(im, cax=fig.add_subplot(gs[1, n]), label="signal")
+        fig.colorbar(im, cax=fig.add_subplot(gs[1, len(samples)]), label="signal")
+    if external:
+        fig.text(0.02, 0.005, "Purple: external tracks, each on its own scale; not comparable in magnitude with your "
+                              "samples and not used for sorting or clustering.", fontsize="x-small")
     fig.suptitle(title or f"Signal at {len(sm.regions):,} regions", x=0.02, ha="left",
                  fontsize=ST.get().export_font_size * ST.get().title_scale)
     return fig

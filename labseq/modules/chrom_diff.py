@@ -118,6 +118,108 @@ class ChromDiff(Module):
                 CU.save_peak_set(ws, f"{word} in {s.target} vs {s.reference}", cd.consensus.loc[part.index],
                                  f"differential {res.label} {word}")
 
+    @staticmethod
+    def _peaks_of(cd, table: pd.DataFrame, genes: list[str]) -> list[str]:
+        """Peak IDs for typed / listed items: peak IDs themselves, or every peak whose nearest gene is named."""
+        want = {str(g).upper() for g in genes}
+        ids = [i for i in table.index if str(i).upper() in want]
+        if "nearest_gene" in table.columns:
+            ng = table["nearest_gene"].fillna("").astype(str).str.upper()
+            ids += list(table.index[ng.isin(want)])
+        return list(dict.fromkeys(ids))
+
+    def _scatter(self, ws, cd, res: DEResult, table, plot_tbl, kind: str, tab: str, k: str) -> None:
+        """Volcano / MA with the same options as RNA-seq: top labels, typed labels, highlights from gene lists
+        (peaks near those genes) and peak sets, label / fade options, appearance and export (via ui.figure)."""
+        from labseq.analysis.genelists import parse_genes
+
+        s = res.settings
+        kk = f"{k}_{kind}"
+        tk = f"{kk}_tbl"
+        picks = ui.table_picks(tk)
+        nearest = table["nearest_gene"] if "nearest_gene" in table.columns else pd.Series(dtype=str)
+        gene_names = pd.Series(nearest.dropna().astype(str).unique(), index=nearest.dropna().astype(str).unique())
+        plot_area, box, side = ui.plot_with_settings(kk)
+        with box:
+            c = ui.opt_cols([1, 3, 1], side)
+            n_lab = c[0].number_input("Label top peaks", 0, 200, 10 if kind == "volcano" else 0, key=f"{kk}_n",
+                                      help="The most significant peaks (by p-value).")
+            lab_key = f"{kk}_labels"
+            ui.label_box(lab_key, "Also label (genes or peak IDs)", c[1])
+            shrunk = "log2FoldChange_shrunk" in res.table
+            col = c[2].selectbox("Fold change", ["log2FoldChange", "log2FoldChange_shrunk"] if shrunk
+                                 else ["log2FoldChange"], key=f"{kk}_col",
+                                 format_func=lambda x: "Shrunk" if x.endswith("shrunk") else "Raw (MLE)")
+            lists = ui.gene_list_input(ws, f"{kk}_hl", gene_names, "Highlight peaks near genes",
+                                       help="Genes (symbols); every peak whose nearest gene is listed is highlighted.")
+            sets_all = CU.peak_sets(ws, include_all=False)
+            psets = st.multiselect("Highlight peak sets", list(sets_all), key=f"{kk}_psets",
+                                   help="Saved peak sets (e.g. peaks with a motif, peaks of one group).")
+            c = ui.opt_cols(3, side)
+            lab_hl = c[0].toggle("Label highlighted peaks", True, key=f"{kk}_labhl",
+                                 help="Up to 200 peaks are labelled.")
+            dim = c[1].toggle("Fade other peaks", False, key=f"{kk}_dim")
+            short = c[2].toggle("Short labels (gene only)", True, key=f"{kk}_short",
+                                help="Label with the nearest gene instead of 'gene (peak ID)'.")
+        highlight: dict[str, list[str]] = {}
+        for name, genes in (lists or {}).items():
+            ids = self._peaks_of(cd, table, genes)
+            if ids:
+                highlight[name] = ids
+        for name in psets:
+            reg = sets_all[name]
+            ids = [i for i in reg.index if i in plot_tbl.index]
+            if not ids and len(reg):  # a set from another source: match by overlap with consensus peaks
+                from labseq.analysis import integrate as IG
+
+                ids = list(dict.fromkeys(IG.overlaps(cd.consensus, reg)["a"]))
+            if ids:
+                highlight[name] = ids
+        if picks:
+            highlight["Picked in table"] = picks
+        typed = parse_genes(st.session_state.get(lab_key, "") or "")
+        labels = self._peaks_of(cd, table, typed) + picks
+        d = plot_tbl.copy()
+        if short and "nearest_gene" in d.columns:
+            ng = d["nearest_gene"].fillna("").astype(str)
+            d["gene_name"] = ng.where(ng != "", d.index.to_series().astype(str))
+        title = f"{s.target} vs {s.reference}"
+        args = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title if kind == "volcano" else f"MA: {title}",
+                    n_labels=int(n_lab), labels=labels, highlight=highlight or None, label_highlight=lab_hl,
+                    dim_others=dim, column=col if col in d.columns else "log2FoldChange")
+        if args["column"] not in d.columns and col in res.table.columns:
+            d[col] = res.table[col]
+            args["column"] = col
+        fi, fs = (P.volcano, S.volcano) if kind == "volcano" else (P.ma_plot, S.ma_plot)
+        with plot_area:
+            ev = ui.figure(ws, kk, fi(d, **args), lambda: fs(d, **args), section=SECTION, title=f"{tab}: {title}",
+                           select=True)
+        sel = P.selected_gene_ids(ev)
+        if sel:
+            with st.container(border=True):
+                genes = sorted({str(nearest.get(i, "")) for i in sel} - {"", "nan"})
+                st.write(f"**{len(sel)} peaks picked** near " + ", ".join(genes[:25]) + ("…" if len(genes) > 25
+                                                                                          else ""))
+                CU.browser_buttons(cd, sel, f"{kk}_sel")
+                CU.save_set_button(ws, cd.consensus.loc[[i for i in sel if i in cd.consensus.index]],
+                                   f"Picked on {kind}", f"{kk}_selsave", "picked")
+                c = st.columns([2, 1, 1])
+                nm = c[0].text_input("Gene list name", f"Genes near picked peaks {len(ws.store('genelists')) + 1}",
+                                     key=f"{kk}_glname", label_visibility="collapsed")
+                if c[1].button("Save nearest genes as list", key=f"{kk}_glsave", icon=":material/bookmark_add:",
+                               width="stretch", disabled=not genes):
+                    used = ui.save_gene_list(ws, nm, genes, "peaks picked on a plot")
+                    st.toast(f"Saved '{used}' ({len(genes)} genes)")
+                c[2].button("Label these", key=f"{kk}_sellab", icon=":material/label:", width="stretch",
+                            on_click=ui._add_labels, args=(lab_key, genes or sel))
+        else:
+            st.caption("Tip: click a point, or use the box / lasso tool in the plot's toolbar, to pick peaks. You "
+                       "can label them, open them in the genome browser or save them as a peak set or gene list.")
+        picked = ui.gene_table(table, tk, title="Peaks (click to label and open)", column_config=NUM,
+                               search_cols=("nearest_gene", "gene_name"), what="peaks",
+                               download_name=f"differential peaks {res.label}")
+        CU.browser_buttons(cd, picked, f"{tk}_gb")
+
     def _results(self, ws, cd, res: DEResult, up_w, down_w) -> None:
         s = res.settings
         summ = res.summary()
@@ -143,26 +245,7 @@ class ChromDiff(Module):
         k = CU.key(ws, "de", res.label)
         for kind, tab in (("volcano", "Volcano"), ("ma", "MA plot")):
             with tabs[tab], ui.guarded(tab):
-                tk = f"{k}_{kind}_tbl"
-                picks = ui.table_picks(tk)
-                c = st.columns([1, 3])
-                n_lab = c[0].number_input("Label top peaks", 0, 100, 10 if kind == "volcano" else 0,
-                                          key=f"{k}_{kind}_n")
-                title = f"{s.target} vs {s.reference}"
-                args = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title if kind == "volcano" else f"MA: {title}",
-                            n_labels=int(n_lab), labels=picks, highlight={"Picked": picks} if picks else None)
-                fi, fs = (P.volcano, S.volcano) if kind == "volcano" else (P.ma_plot, S.ma_plot)
-                ev = ui.figure(ws, f"{k}_{kind}", fi(plot_tbl, **args), lambda fs=fs, args=args: fs(plot_tbl, **args),
-                               section=SECTION, title=f"{tab}: {title}", select=True)
-                sel = P.selected_gene_ids(ev)
-                if sel:
-                    st.caption(f"{len(sel)} peaks picked on the plot")
-                    CU.browser_buttons(cd, sel, f"{k}_{kind}_sel")
-                    CU.save_set_button(ws, cd.consensus.loc[[i for i in sel if i in cd.consensus.index]],
-                                       "Picked on volcano", f"{k}_{kind}_selsave", "picked")
-                picked = ui.gene_table(table, tk, title="Peaks (click to label and open)", column_config=NUM,
-                                       search_cols=("nearest_gene", "gene_name"), what="peaks")
-                CU.browser_buttons(cd, picked, f"{tk}_gb")
+                self._scatter(ws, cd, res, table, plot_tbl, kind, tab, k)
         with tabs["Peak table"], ui.guarded("Peak table"):
             sig_only = st.toggle("Significant only", True, key=f"{k}_sigonly")
             t = table.loc[res.significant().index] if sig_only else table

@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 _FILES: dict[str, Path] = {}
+_SEARCH: dict[str, dict[str, tuple[str, int, int]]] = {}  # token -> NAME -> (chrom, start, end), for igv.js search
 _LOCK = threading.Lock()
 _SERVER: ThreadingHTTPServer | None = None
 
@@ -40,7 +41,28 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         self._serve(head=False)
 
+    def _search(self) -> None:
+        """igv.js search service: /s/<token>?q=NAME -> {"chromosome", "start", "end"} (0-based) or []."""
+        import json
+        from urllib.parse import parse_qs, urlparse
+
+        u = urlparse(self.path)
+        index = _SEARCH.get(u.path.split("/")[2] if u.path.count("/") >= 2 else "", {})
+        q = unquote(parse_qs(u.query).get("q", [""])[0]).strip().upper()
+        hit = index.get(q)
+        body = json.dumps({"chromosome": hit[0], "start": hit[1], "end": hit[2], "gene": q} if hit else []).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
     def _serve(self, head: bool) -> None:
+        if self.path.startswith("/s/"):
+            self._search()
+            return
         parts = self.path.split("?")[0].split("/")
         token = parts[2] if len(parts) > 3 and parts[1] == "f" else ""
         path = _FILES.get(token)
@@ -111,6 +133,17 @@ def url(path: str | Path) -> str:
     _FILES[token] = p
     srv = _start()
     return f"http://127.0.0.1:{srv.server_address[1]}/f/{token}/{quote(p.name)}"
+
+
+def search_url(index: dict[str, tuple[str, int, int]]) -> str:
+    """A local search service for igv.js over ``index`` (NAME -> chrom, 0-based start, end). igv.js replaces
+    $FEATURE$ with what was typed (upper case). Answers instantly and works offline, unlike igv.js's default
+    web service (which waits for a time-out when there is no internet)."""
+    idx = {str(k).upper(): v for k, v in index.items()}
+    token = hashlib.sha1(repr(sorted(idx.items())[:50]).encode() + str(len(idx)).encode()).hexdigest()[:24]
+    _SEARCH[token] = idx
+    srv = _start()
+    return f"http://127.0.0.1:{srv.server_address[1]}/s/{token}?q=$FEATURE$"
 
 
 def path_of(address: str) -> Path | None:

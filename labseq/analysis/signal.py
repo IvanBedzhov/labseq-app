@@ -122,7 +122,9 @@ def compute_matrix(bigwigs: Mapping[str, str], regions: pd.DataFrame, upstream: 
             if progress is not None and done % 500 == 0:
                 progress(done / total, f"{name}: {i + 1:,} of {len(reg):,} regions")
         out[name] = m
-    return SignalMatrix(out, reg, upstream, downstream, bin_size, mode, nb_body if mode == "scale-regions" else 0)
+    sm = SignalMatrix(out, reg, upstream, downstream, bin_size, mode, nb_body if mode == "scale-regions" else 0)
+    sm.ref_points = np.asarray(ref, dtype=np.int64)  # so other tracks (external) can be read at the same places
+    return sm
 
 
 def kmeans_rows(sm: SignalMatrix, k: int, samples: list[str] | None = None, seed: int = 0) -> np.ndarray:
