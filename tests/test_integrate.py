@@ -265,8 +265,9 @@ def test_integrate_page(monkeypatch):
     next(b for b in at.button if b.label == "Combine").click().run()
     assert not at.exception, at.exception
     keys = {c.key for c in at.get("plotly_chart")}
-    for k in ("ig_upset_regions", "ig_fc", "ig_card_arrows", "ig_sum_heat", "ig_beta", "ig_st_sankey"):
-        assert f"plot_{k}" in keys, (k, keys)
+    for k in ("ig_upset_regions", "ig_fc", "ig_card_arrows", "ig_sum_heat", "ig_beta", "ig_st_sankey",
+              "ig_abc_arcs"):
+        assert any(x.startswith(f"plot_{k}") for x in keys), (k, keys)
     next(b for b in at.button if b.label == "Show the states in the genome browser").click().run()
     assert not at.exception
     assert any(t["name"].startswith("Chromatin states") for t in ws.chrom["atac"].extra_tracks)

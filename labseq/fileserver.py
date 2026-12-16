@@ -20,7 +20,17 @@ _LOCK = threading.Lock()
 _SERVER: ThreadingHTTPServer | None = None
 
 
+class _Server(ThreadingHTTPServer):
+    # igv.js opens many connections at once (every track, several byte ranges each). The default backlog of 5
+    # makes macOS refuse the extra connections outright, which igv.js reports as "could not be reached".
+    request_queue_size = 256
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keep-alive: fewer new connections per track
+
     def log_message(self, *args) -> None:  # quiet
         pass
 
@@ -33,6 +43,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:  # noqa: N802 - http.server API
         self.send_response(204)
         self._cors()
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_HEAD(self) -> None:  # noqa: N802
@@ -69,6 +80,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path is None or not path.is_file():
             self.send_response(404)
             self._cors()
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         size = path.stat().st_size
@@ -85,6 +97,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{size}")
                 self._cors()
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             self.send_response(206)
@@ -118,8 +131,7 @@ def _start() -> ThreadingHTTPServer:
     global _SERVER
     with _LOCK:
         if _SERVER is None:
-            srv = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("LABSEQ_FILE_PORT", "0"))), _Handler)
-            srv.daemon_threads = True
+            srv = _Server(("127.0.0.1", int(os.environ.get("LABSEQ_FILE_PORT", "0"))), _Handler)
             threading.Thread(target=srv.serve_forever, daemon=True, name="iblabseq-files").start()
             _SERVER = srv
     return _SERVER

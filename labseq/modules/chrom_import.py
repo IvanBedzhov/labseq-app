@@ -98,8 +98,9 @@ class ChromImport(Module):
 
     # ------------------------------------------------------------------ sources
     def _folder(self, ws: Workspace, assay: str) -> None:
-        path = st.text_input("Path to the results folder", key=f"cimp_path_{assay}",
-                             placeholder="/data/project/results   or   C:\\data\\atac\\results")
+        path = ui.path_input("Path to the results folder", f"cimp_path_{assay}", kind="folder", drop=False,
+                             placeholder="/data/project/results   or   C:\\data\\atac\\results",
+                             prompt="nf-core results folder")
         if not path:
             return
         try:
@@ -115,9 +116,10 @@ class ChromImport(Module):
         with st.expander(f"Files found ({len(scan.peaks)} peaks, {len(scan.bigwigs)} bigWigs)"):
             st.dataframe(pd.DataFrame({"peaks": pd.Series(scan.peaks), "bigWig": pd.Series(scan.bigwigs)}),
                          width="stretch")
-        c = st.columns(2)
-        gtf = c[0].text_input("GTF file (if not in the folder)", scan.gtf, key=f"cimp_gtf_{assay}")
-        fasta = c[1].text_input("Genome FASTA for motifs (optional)", scan.fasta, key=f"cimp_fa_{assay}")
+        gtf = ui.path_input("GTF file (if not in the folder)", f"cimp_gtf_{assay}", value=scan.gtf, drop=False,
+                            prompt="Gene annotation (GTF)")
+        fasta = ui.path_input("Genome FASTA for motifs (optional)", f"cimp_fa_{assay}", value=scan.fasta,
+                              drop=False, prompt="Genome FASTA")
         if st.button("Load", type="primary", key=f"cimp_load_{assay}", icon=":material/upload:"):
             scan.gtf, scan.fasta = gtf.strip().strip('"'), fasta.strip().strip('"')
             try:
@@ -287,10 +289,11 @@ class ChromImport(Module):
                     st.rerun()
                 except InputError as e:
                     st.error(str(e))
-            fa = c[1].text_input("Path to the genome FASTA (.fa, .fa.gz)", cd.genome_fasta,
-                                 key=f"cimp_addfa_{CU.dsid(ws)}",
-                                 help="The same genome the reads were aligned to. A large genome takes a while "
-                                      "to read the first time.")
+            with c[1]:
+                fa = ui.path_input("Path to the genome FASTA (.fa, .fa.gz)", f"cimp_addfa_{CU.dsid(ws)}",
+                                   value=cd.genome_fasta or "", drop=False, prompt="Genome FASTA",
+                                   help="The same genome the reads were aligned to. A large genome takes a while "
+                                        "to read the first time.")
             if fa != cd.genome_fasta and c[1].button("Use this FASTA", key=f"cimp_addfa_go_{CU.dsid(ws)}"):
                 if Path(fa.strip().strip('"')).is_file():
                     cd.genome_fasta = fa.strip().strip('"')

@@ -204,6 +204,9 @@ def check_modules() -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from labseq import net
+
+    net.use_certifi_everywhere()  # the packaged app has no CA store of its own (SSL CERTIFICATE_VERIFY_FAILED)
     frozen = getattr(sys, "frozen", False)
     log_path = None
     if frozen:

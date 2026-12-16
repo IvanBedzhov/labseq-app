@@ -6,6 +6,7 @@ import io
 import os
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -108,7 +109,10 @@ def problem(message: Any, details: str = "", what: str = "This step could not be
         details = details or "".join(traceback.format_exception(message))[-4000:]
         message = friendly(message)
     st.warning(f"**{what}.** {message}", icon=":material/info:")
-    if details:
+    if details:  # kept for Help > Report a problem
+        errs = st.session_state.setdefault("recent_errors", [])
+        errs.append(f"{what}: {message}\n{details[-1500:]}")
+        del errs[:-5]
         with st.expander("Technical details (for reporting a problem)", icon=":material/code:"):
             st.code(details, language=None)
 
@@ -1019,58 +1023,6 @@ def undo_reset(prefix: str, where=None, exclude: tuple[str, ...] = (), keys: tup
                 help="All settings of this panel back to their defaults (Undo brings them back).")
 
 
-# --------------------------------------------------------------------------- "what next" hints
-
-NEXT: dict[str, list[tuple[str, str]]] = {
-    "import": [("rnaseq_qc", "Check the samples: PCA, correlation, outliers and batch effects.")],
-    "rnaseq_qc": [("rnaseq_de", "Compare groups: differential expression.")],
-    "rnaseq_de": [("enrich_ora", "Which pathways are in the changed genes (GO / KEGG / Reactome)."),
-                  ("enrich_gsea", "Pathways shifting as a whole, without a cut-off (GSEA)."),
-                  ("tf_activity", "Which transcription factors drive the changes.")],
-    "compare_de": [("enrich_ora", "Test the genes shared or unique to comparisons for pathways.")],
-    "enrich_ora": [("figure_studio", "Polish figures for a paper."), ("report", "Collect everything in a report.")],
-    "enrich_gsea": [("tf_activity", "Transcription factor activity."), ("report", "Report and methods text.")],
-    "tf_activity": [("coexpression", "Find co-expressed gene modules (WGCNA)."), ("report", "Report and methods.")],
-    "coexpression": [("report", "Report, methods text and the Excel bundle.")],
-    "chrom_import": [("chrom_qc", "Check the samples: FRiP, PCA, signal at TSSs.")],
-    "chrom_qc": [("chrom_diff", "Find peaks that change between groups.")],
-    "chrom_diff": [("chrom_annot", "Where the changed peaks are (promoters, introns, distal)."),
-                   ("chrom_motifs", "Which transcription factor motifs are in them."),
-                   ("chrom_great", "GO terms of the genes near them (GREAT).")],
-    "chrom_annot": [("chrom_signal", "Signal profiles and heatmaps over peak sets.")],
-    "chrom_signal": [("chrom_browser", "Look at single regions in the genome browser.")],
-    "chrom_motifs": [("chrom_great", "GO terms near the changed peaks."),
-                     ("integrate", "Combine with RNA-seq or other marks.")],
-    "chrom_great": [("integrate", "Combine with RNA-seq or other marks.")],
-    "integrate": [("report", "Report, methods text and the Excel bundle.")],
-}
-
-
-def what_next(ws: Workspace, page_id: str) -> None:
-    """A small box under the page pointing to the usual next steps (switch off under Appearance)."""
-    from labseq import settings
-
-    if not settings.load().get("hints", True):
-        return
-    if page_id in ("import", "chrom_import") and not (ws.counts is not None if page_id == "import"
-                                                       else ws.chrom_data() is not None):
-        return
-    if page_id == "rnaseq_de" and not ws.has("de"):
-        return
-    if page_id == "chrom_diff" and not ws.has("cde"):
-        return
-    steps = [(m, t) for m, t in NEXT.get(page_id, []) if m in PAGES]
-    if not steps:
-        return
-    st.divider()
-    with st.container(border=True):
-        st.markdown(":material/lightbulb: **What next**")
-        for m, text in steps:
-            c = st.columns([2, 5])
-            c[0].page_link(PAGES[m], label=PAGES[m].title, icon=PAGES[m].icon)
-            c[1].caption(text)
-
-
 # --------------------------------------------------------------------------- sample sheet checker
 
 
@@ -1094,3 +1046,62 @@ def sheet_check(samples, data_samples=None, factors=None, where: str = "") -> li
             (st.error if i.level == "error" else st.warning if i.level == "warning" else st.info)(i.text, icon=icon)
         st.caption("Fix the sheet in the table above (or in your file) and the check runs again.")
     return issues
+
+
+# ------------------------------------------------------------------ path fields with Browse and drag-and-drop
+def _save_drop(key: str) -> None:
+    """file_uploader callback: copy the dropped file to the app's folder and put its path in the text field."""
+    from labseq import paths
+
+    up = st.session_state.get(f"{key}_drop")
+    if up is None:
+        return
+    d = paths.user_dir() / "dropped"
+    d.mkdir(parents=True, exist_ok=True)
+    target = d / Path(up.name).name
+    if not (target.exists() and target.stat().st_size == up.size):
+        with open(target, "wb") as fh:
+            for chunk in iter(lambda: up.read(8 << 20), b""):
+                fh.write(chunk)
+    st.session_state[key] = str(target)
+
+
+def path_input(label: str, key: str, *, kind: str = "file", placeholder: str = "", help: str | None = None,
+               value: str | None = None, drop: bool = True, drop_types: list[str] | None = None,
+               prompt: str | None = None) -> str:
+    """A path box with a **Browse…** button (the computer's own file or folder window) and, for files, a drop
+    zone. Typing a path or a web address still works. ``kind``: "file", "folder" or "any" (both buttons).
+    Returns the stripped path (quotes removed)."""
+    from labseq.project import can_pick_folder, pick_file, pick_folder
+
+    if value and key not in st.session_state:
+        st.session_state[key] = value
+    n_btn = 2 if kind == "any" else 1
+    c = st.columns([5] + [1] * n_btn, vertical_alignment="bottom")
+    text = c[0].text_input(label, key=key, placeholder=placeholder, help=help)
+    start = text.strip().strip('"') or None
+    if start and not Path(start).expanduser().exists():
+        start = None
+    elif start and Path(start).expanduser().is_file():
+        start = str(Path(start).expanduser().parent)
+
+    def _browse(folder: bool) -> None:
+        p = (pick_folder(start, prompt or label) if folder else pick_file(start, prompt or label))
+        if p:
+            st.session_state[key] = p
+
+    ok = can_pick_folder()
+    tip = "Open your computer's own window to pick it." if ok else \
+        "No file window is available here (on Linux, install zenity or kdialog). Type or drop the path instead."
+    if kind in ("file", "any"):
+        c[1].button("File…" if kind == "any" else "Browse…", key=f"{key}_browse", on_click=_browse, args=(False,),
+                    disabled=not ok, width="stretch", help=tip, icon=":material/description:")
+    if kind in ("folder", "any"):
+        c[-1].button("Folder…" if kind == "any" else "Browse…", key=f"{key}_browse_dir", on_click=_browse,
+                     args=(True,), disabled=not ok, width="stretch", help=tip, icon=":material/folder_open:")
+    if drop and kind in ("file", "any"):
+        st.file_uploader(f"…or drop a file here ({label.lower()})", key=f"{key}_drop", type=drop_types,
+                         on_change=_save_drop, args=(key,), label_visibility="collapsed",
+                         help="A dropped file is copied into IBlabSeq's own folder (browsers do not pass the "
+                              "original location); Browse… uses the file where it is.")
+    return text.strip().strip('"')

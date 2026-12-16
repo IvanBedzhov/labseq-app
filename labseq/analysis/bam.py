@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 _CONSUMES_REF = {0, 2, 3, 7, 8}  # M D N = X
 
@@ -120,6 +121,11 @@ class Bam:
     # ---- records
     def reads(self, chrom: str, start: int, end: int, min_mapq: int = 0, skip_flags: int = 0x704):
         """(start, end, is_reverse) of reads overlapping [start, end) on ``chrom`` (0-based, end-exclusive)."""
+        for a, b, flag, _tlen in self.records(chrom, start, end, min_mapq, skip_flags):
+            yield a, b, bool(flag & 0x10)
+
+    def records(self, chrom: str, start: int, end: int, min_mapq: int = 0, skip_flags: int = 0x704):
+        """(start, end, flag, template length) of reads overlapping [start, end) on ``chrom``."""
         rid = self.ref_id.get(chrom)
         if rid is None or rid >= len(self._linear) or not len(self._linear[rid]):
             return
@@ -147,7 +153,8 @@ class Bam:
                     return
                 pos = 0
             r = pos + 4
-            ref, rpos, l_name, mapq, _bin, n_cig, flag, _l_seq = struct.unpack_from("<iiBBHHHi", buf, r)
+            ref, rpos, l_name, mapq, _bin, n_cig, flag, _l_seq, _nref, _npos, tlen = struct.unpack_from(
+                "<iiBBHHHiiii", buf, r)
             pos = r + size
             if ref != rid:
                 if ref > rid or ref < 0:
@@ -161,7 +168,7 @@ class Bam:
             rlen = sum(c >> 4 for c in cig if (c & 0xF) in _CONSUMES_REF) or 1
             if rpos + rlen <= start:
                 continue
-            yield rpos, rpos + rlen, bool(flag & 0x10)
+            yield rpos, rpos + rlen, flag, tlen
 
 
 def cut_sites(bam: Bam, chrom: str, start: int, end: int, shift: bool = True) -> np.ndarray:
@@ -194,3 +201,48 @@ def footprint(bams: dict[str, str], sites, flank: int = 100, max_sites: int = 30
         flanks = np.r_[prof[:20], prof[-20:]].mean()
         out[name] = pd.Series(prof / flanks if flanks > 0 else prof, index=np.arange(-flank, flank + 1))
     return out
+
+
+def fragment_sizes(path: str | Path, max_pairs: int = 300_000, max_len: int = 2000, n_windows: int = 60,
+                   window: int = 2_000_000, min_mapq: int = 10) -> pd.Series:
+    """Fragment-length histogram of a paired-end, indexed BAM (Picard CollectInsertSizeMetrics-like).
+
+    Samples ``n_windows`` windows spread over the chromosomes (in proportion to their length) and counts the
+    template length of properly paired first mates (one count per pair) until ``max_pairs``. Index = length (bp),
+    values = number of pairs. Raises ValueError for single-end data."""
+    counts = np.zeros(max_len + 1, dtype=np.int64)
+    seen = paired = 0
+    with Bam(path) as b:
+        refs = [(c, ln) for c, ln in b.refs if ln > 0 and not c.lower().startswith(("chrun", "un", "chrm", "mt"))
+                and "_" not in c] or [(c, ln) for c, ln in b.refs if ln > 0]
+        total = sum(ln for _c, ln in refs) or 1
+        for c, ln in refs:
+            k = max(1, round(n_windows * ln / total))
+            starts = np.linspace(0, max(0, ln - window), k).astype(int)
+            done_to = 0
+            for st_ in starts:
+                lo, hi = max(int(st_), done_to), int(st_) + window
+                if lo >= hi:
+                    continue
+                done_to = hi
+                for a, _b, flag, tlen in b.records(c, lo, hi, min_mapq, 0x904):
+                    if a < lo:  # started in the previous window: counted there
+                        continue
+                    seen += 1
+                    if not flag & 0x1:
+                        continue
+                    paired += 1
+                    if flag & 0x2 and flag & 0x40 and 0 < abs(tlen) <= max_len:
+                        counts[abs(tlen)] += 1
+                    if counts.sum() >= max_pairs:
+                        break
+                if counts.sum() >= max_pairs:
+                    break
+            if counts.sum() >= max_pairs:
+                break
+    if seen and paired == 0:
+        raise ValueError("These BAM files hold single-end reads, which have no fragment length.")
+    if counts.sum() == 0:
+        raise ValueError("No properly paired reads were found in the BAM file.")
+    s = pd.Series(counts, index=pd.RangeIndex(0, max_len + 1, name="length"), name="pairs")
+    return s[s.index > 0]

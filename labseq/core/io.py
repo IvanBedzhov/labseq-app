@@ -108,10 +108,14 @@ def read_table(src: str | Path | IO[bytes] | bytes, name: str | None = None) -> 
     # featureCounts writes a "# Program:featureCounts ..." line first.
     body_lines = [ln for ln in lines if not ln.startswith("#")]
     header = body_lines[0]
-    sep = "\t" if header.count("\t") >= max(header.count(","), 1) else ","
-    if header.count("\t") == 0 and header.count(",") == 0:
+    counts = {"\t": header.count("\t"), ",": header.count(","), ";": header.count(";")}
+    sep = max(counts, key=lambda k: (counts[k], k == "\t"))
+    if counts[sep] == 0:
         sep = r"\s+"
-    return pd.read_csv(io.StringIO("\n".join(body_lines)), sep=sep, engine="python" if sep == r"\s+" else "c")
+    # European Excel writes "1;2,5;3": semicolon-separated with decimal commas
+    decimal = "," if sep == ";" else "."
+    return pd.read_csv(io.StringIO("\n".join(body_lines)), sep=sep, decimal=decimal,
+                       engine="python" if sep == r"\s+" else "c")
 
 
 def _clean_sample_name(col: str) -> str:

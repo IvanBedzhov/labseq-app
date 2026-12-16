@@ -57,15 +57,17 @@ class _Remote:
     """Reads bases from a remote, indexed (.fai) FASTA with HTTP range requests."""
 
     def __init__(self, url: str):
-        import urllib.request
+        from labseq import net
 
         self.url = url
-        with urllib.request.urlopen(url + ".fai", timeout=30) as r:  # noqa: S310 - fixed public host
+        with net.urlopen(url + ".fai", timeout=30) as r:
             rows = [ln.split("\t") for ln in r.read().decode().splitlines() if ln.strip()]
         self.fai = {c[0]: (int(c[1]), int(c[2]), int(c[3]), int(c[4])) for c in rows}
 
     def fetch(self, chrom: str, start: int, end: int) -> str | None:
         import urllib.request
+
+        from labseq import net
 
         if chrom not in self.fai:
             return None
@@ -78,7 +80,7 @@ class _Remote:
             return off + (i // per_line) * per_bytes + i % per_line
 
         req = urllib.request.Request(self.url, headers={"Range": f"bytes={pos(start)}-{pos(end - 1)}"})
-        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+        with net.urlopen(req, timeout=30) as r:
             return r.read().decode().replace("\n", "").replace("\r", "").upper()
 
 

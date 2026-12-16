@@ -202,3 +202,114 @@ def batch_strength(values: pd.DataFrame, samples: pd.DataFrame, batch: str, n_pc
         acc += w * r2
         tot += w
     return acc / tot if tot else 0.0
+
+
+# ---------------------------------------------------------------- batch-effect check
+@dataclass
+class BatchCheck:
+    """How strong a batch effect is and what to do about it."""
+
+    batch: str
+    group: str | None
+    shares: pd.DataFrame          # per PC: batch, group, shared, residual (fractions) + weight
+    summary: dict                 # weighted shares over the PCs
+    silhouette: float             # mean silhouette of samples by batch on the main PCs (-1..1)
+    confounding: float            # Cramér's V between batch and group (0 = balanced, 1 = fully confounded)
+    verdict: str                  # "not needed" | "covariate" | "combat" | "confounded"
+    title: str
+    reason: str
+    notes: list[str] = field(default_factory=list)
+
+
+def _r2(X: np.ndarray, y: np.ndarray) -> float:
+    X = np.column_stack([np.ones(len(y)), X]) if X.size else np.ones((len(y), 1))
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    ss = ((y - y.mean()) ** 2).sum()
+    return float(1 - ((y - X @ beta) ** 2).sum() / ss) if ss > 0 else 0.0
+
+
+def _dummies(s: pd.Series) -> np.ndarray:
+    return pd.get_dummies(s.astype(str), drop_first=True, dtype=float).to_numpy()
+
+
+def silhouette(points: np.ndarray, labels: np.ndarray) -> float:
+    """Mean silhouette width (Euclidean). Positive = samples sit with their own label."""
+    labels = np.asarray(labels).astype(str)
+    if len(set(labels)) < 2:
+        return 0.0
+    d = np.sqrt(((points[:, None, :] - points[None, :, :]) ** 2).sum(-1))
+    out = []
+    for i, li in enumerate(labels):
+        same = (labels == li)
+        same[i] = False
+        if not same.any():
+            continue
+        a = d[i, same].mean()
+        b = min(d[i, labels == lj].mean() for lj in set(labels) if lj != li)
+        out.append((b - a) / max(a, b) if max(a, b) > 0 else 0.0)
+    return float(np.mean(out)) if out else 0.0
+
+
+def cramers_v(a: pd.Series, b: pd.Series) -> float:
+    tab = pd.crosstab(a.astype(str), b.astype(str)).to_numpy(float)
+    if min(tab.shape) < 2:
+        return 0.0
+    chi2 = stats.chi2_contingency(tab, correction=False)[0]
+    return float(np.sqrt(chi2 / (tab.sum() * (min(tab.shape) - 1))))
+
+
+def check_batch(values: pd.DataFrame, samples: pd.DataFrame, batch: str, group: str | None = None,
+                n_pcs: int = 5) -> BatchCheck:
+    """PVCA-style split of the main PCs into batch / group / shared / residual, plus a silhouette score by
+    batch and a confounding check, turned into a recommendation."""
+    r = Q.pca(values, n_components=min(n_pcs, values.shape[1] - 1))
+    sm = samples.loc[r.scores.index]
+    b = _dummies(sm[batch])
+    g = _dummies(sm[group]) if group else np.empty((len(sm), 0))
+    rows = []
+    for j, pc in enumerate(r.scores.columns):
+        y = r.scores[pc].to_numpy()
+        rb, rg = _r2(b, y), (_r2(g, y) if group else 0.0)
+        rbg = _r2(np.column_stack([b, g]) if group else b, y)
+        ub = max(rbg - rg, 0.0) if group else rb
+        ug = max(rbg - rb, 0.0) if group else 0.0
+        shared = max(rbg - ub - ug, 0.0)
+        rows.append({"PC": pc, "weight": float(r.variance_ratio.iloc[j]), batch: ub,
+                     **({group: ug} if group else {}), "shared": shared, "residual": max(1 - rbg, 0.0)})
+    shares = pd.DataFrame(rows).set_index("PC")
+    w = shares["weight"] / shares["weight"].sum()
+    summary = {c: float((shares[c] * w).sum()) for c in shares.columns if c != "weight"}
+    sil = silhouette(r.scores.to_numpy()[:, :min(3, r.scores.shape[1])], sm[batch].to_numpy())
+    conf = cramers_v(sm[batch], sm[group]) if group else 0.0
+    notes = []
+    fb = summary[batch]
+    fg = summary.get(group, 0.0) if group else 0.0
+    if group:
+        per_batch = sm.groupby(sm[batch].astype(str))[group].nunique()
+        only_one = bool((per_batch <= 1).all())
+    else:
+        only_one = False
+    if group and (only_one or conf > 0.9):
+        verdict, title = "confounded", "Cannot separate batch from groups"
+        reason = (f"Every {batch} holds only one {group} (or nearly so: Cramér's V {conf:.2f}). Any correction "
+                  f"would also remove your biology. Interpret results with care and balance the design next time.")
+    elif fb < 0.1 and sil < 0.15:
+        verdict, title = "not needed", "Correction not needed"
+        reason = (f"{batch} explains {fb:.0%} of the main PCs and samples do not cluster by it "
+                  f"(silhouette {sil:.2f}).")
+    elif fb < 0.3 and sil < 0.4:
+        verdict, title = "covariate", f"Add {batch} as a covariate in Differential expression"
+        reason = (f"{batch} explains {fb:.0%} of the main PCs (silhouette {sil:.2f}). That is moderate: modelling it "
+                  f"in DE (under 'Account for') handles it without changing the counts.")
+    else:
+        verdict, title = "combat", f"Correct with ComBat-seq (and keep {batch} as a DE covariate)"
+        reason = (f"{batch} explains {fb:.0%} of the main PCs" + (f", more than {group} ({fg:.0%})" if group and
+                  fb > fg else "") + f", and samples cluster by it (silhouette {sil:.2f}). Correct the counts for "
+                  f"PCA, clustering, heatmaps and WGCNA; for DE, modelling {batch} as a covariate is still the "
+                  f"statistically safer choice.")
+    if group and 0.5 < conf <= 0.9:
+        notes.append(f"{batch} and {group} are partly confounded (Cramér's V {conf:.2f}): some of the group "
+                     f"difference may be removed by a correction. A DE covariate is safer than ComBat-seq here.")
+    if sm[batch].astype(str).value_counts().min() < 2:
+        notes.append(f"At least one {batch} has a single sample; its batch effect cannot be estimated well.")
+    return BatchCheck(batch, group, shares, summary, sil, conf, verdict, title, reason, notes)

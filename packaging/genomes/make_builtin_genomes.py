@@ -22,7 +22,10 @@ SRC = {
              "fai": "https://s3.amazonaws.com/igv.broadinstitute.org/genomes/seq/hg38/hg38.fa.fai"},
     "mm39": {"genes": f"{S3}/mm39/ncbiRefSeq.txt.gz", "cytoband": f"{S3}/mm39/cytoBandIdeo.txt.gz",
              "alias": f"{S3}/mm39/mm39_alias.tab", "fai": f"{S3}/mm39/mm39.fa.fai"},
-    "mm10": {"genes": f"{S3}/mm10/ncbiRefSeq.txt.gz"},
+    "mm10": {"genes": f"{S3}/mm10/ncbiRefSeq.txt.gz",
+             # GRCm38 bands from the ideogram npm package (CC0): igv's own mm10 cytoband file is not public
+             "ideogram_bands": ("https://registry.npmjs.org/ideogram/-/ideogram-1.53.0.tgz",
+                                "package/dist/data/bands/native/mus-musculus-GCF_000001635.20.json")},
     "sacCer3": {"genes": f"{S3}/sacCer3/ncbiRefGene.txt.gz", "alias": f"{S3}/sacCer3/sacCer3_alias.tab",
                 "fai": f"{S3}/sacCer3/sacCer3.fa.fai"},
 }
@@ -69,6 +72,19 @@ def build(gid: str, work: Path, out: Path) -> None:
             keep = [ln for ln in f if MAIN.match(ln.split("\t")[0])]
         with gzip.open(out / "cytoband.txt.gz", "wt") as f:
             f.writelines(keep)
+    if "ideogram_bands" in src:
+        import json
+        import tarfile
+
+        url, member = src["ideogram_bands"]
+        with tarfile.open(fetch(url, work / "ideogram.tgz")) as tf:
+            bands = json.load(tf.extractfile(member))["chrBands"]
+        with gzip.open(out / "cytoband.txt.gz", "wt") as f:
+            for b in bands:  # "1 q A1 1 18 2 8840440 gpos 100": chrom arm band iscn_start iscn_end bp_start bp_end stain
+                x = b.split()
+                c, arm, name, s_, e_ = x[0], x[1], x[2], int(x[5]), x[6]
+                stain = "".join(x[7:9])
+                f.write(f"chr{c}\t{max(0, s_ - 1)}\t{e_}\t{arm + name if name == 'ter' else name}\t{stain}\n")
     if "alias" in src:
         lines = fetch(src["alias"], work / f"{gid}_alias.tab").read_text().splitlines()
         (out / "alias.tab").write_text("".join(ln + "\n" for ln in lines if MAIN.match(ln.split("\t")[0])))

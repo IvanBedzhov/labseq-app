@@ -1,13 +1,21 @@
 # PyInstaller spec for the portable IBlabSeq app.  Build with:
 #   pyinstaller packaging/labseq.spec --noconfirm
 # Output: dist/IBlabSeq/ (folder app; on macOS also dist/IBlabSeq.app)
+import re
 import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
 datas, binaries, hiddenimports = [], [], []
 
+_root = Path(SPECPATH).parent
+_version = re.search(r'__version__ = "([^"]+)"', (_root / "labseq" / "__init__.py").read_text()).group(1)
+_b = _root / "labseq" / "_build.py"
+_build_no = (re.search(r"'number': (\d+)", _b.read_text()).group(1) if _b.exists() else "0")
+
 for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata",
-            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart", "pybigtools"):
+            "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart", "pybigtools", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -48,7 +56,8 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-icon = None
+ICONS = Path(SPECPATH) / "icons"
+icon = str(ICONS / ("iblabseq.icns" if sys.platform == "darwin" else "iblabseq.ico"))
 exe = EXE(
     pyz,
     a.scripts,
@@ -65,5 +74,8 @@ if sys.platform == "darwin":
         coll,
         name="IBlabSeq.app",
         bundle_identifier="org.iblabseq.app",
-        info_plist={"NSHighResolutionCapable": True, "LSBackgroundOnly": False},
+        icon=str(ICONS / "iblabseq.icns"),
+        version=_version,
+        info_plist={"NSHighResolutionCapable": True, "LSBackgroundOnly": False,
+                    "CFBundleShortVersionString": _version, "CFBundleVersion": _build_no},
     )

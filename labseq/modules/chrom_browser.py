@@ -64,6 +64,17 @@ def chrom_sizes(cd) -> dict[str, int]:
     if cd.consensus is not None:
         for c, n in cd.consensus.groupby("chrom")["end"].max().items():
             sizes[str(c)] = max(sizes.get(str(c), 0), int(n) + 1000)
+    if cd.genome_build and sizes:  # the whole genome, also where the data has nothing (chromosome list, search)
+        ref = GN.sizes(cd.genome_build)
+        covered = set(GN.rename_to(list(ref), list(sizes)).values())
+        chr_style = any(str(c).lower().startswith("chr") for c in sizes)
+        for r, n in ref.items():
+            if r in covered or "_" in r or r.lower().startswith(("chrun", "un")):
+                continue
+            d = r if chr_style or not r.lower().startswith("chr") else r[3:]
+            if not chr_style and d == "M":
+                d = "MT"
+            sizes.setdefault(d, int(n))
     show = GN.display_names(list(sizes))
     return dict(sorted(sizes.items(), key=lambda kv: GN.natural_key(show[kv[0]])))
 
@@ -111,6 +122,32 @@ class Genome:
 
     def shown(self, chrom: str, start: int, end: int) -> str:
         return f"{self.show.get(chrom, chrom)}:{start + 1}-{end}"
+
+
+GO_SEP = "  ·  "
+
+
+def data_chroms(cd) -> list[str]:
+    """Chromosomes the loaded data covers (bigWigs, peaks), in the data's names."""
+    from labseq.core import chromatin as C
+
+    try:
+        have = list(C.data_chroms(cd))
+    except Exception:  # noqa: BLE001
+        have = []
+    return sorted(have, key=GN.natural_key)
+
+
+def go_options(cd, genome, have: list[str], only: bool) -> list[str]:
+    """Gene names for the Go to box ('Sox9  ·  11'), genes on chromosomes with data first."""
+    if cd.genes is None:
+        return []
+    g = cd.genes.genes[["gene_name", "chrom"]].dropna().astype(str).drop_duplicates("gene_name")
+    on = g["chrom"].isin(set(have)) if have else pd.Series(True, index=g.index)
+    if only:
+        g, on = g[on], on[on]
+    g = g.assign(_on=~on.to_numpy()).sort_values(["_on", "gene_name"])
+    return [f"{n}{GO_SEP}{genome.show.get(c, c)}" for n, c in zip(g["gene_name"], g["chrom"], strict=True)]
 
 
 def parse_locus(text: str, cd, sizes: dict[str, int], back: dict[str, str] | None = None) -> tuple[str, int, int] | None:
@@ -375,7 +412,7 @@ class ChromBrowser(Module):
 
     # ------------------------------------------------------------------ navigation
     def _navigation(self, ws, cd, k, genome: Genome) -> tuple[str, int, int]:
-        loc_key, cur_key, nav_key = f"{k}_locus", f"{k}_cur", f"{k}_nav"
+        cur_key, nav_key = f"{k}_cur", f"{k}_nav"
         sizes = genome.sizes
         if cur_key not in st.session_state:
             st.session_state[cur_key] = parse_locus(self._default_locus(cd, sizes), cd, sizes)
@@ -386,22 +423,18 @@ class ChromBrowser(Module):
                 self._jump(k, p, genome)
         if nav_key not in st.session_state:
             self._jump(k, st.session_state[cur_key], genome)
-        pending = st.session_state.pop(f"{k}_pending_text", None)
-        if pending:
-            st.session_state[loc_key] = pending
 
-        def typed():
-            p = parse_locus(st.session_state.get(loc_key, ""), cd, sizes, genome.back)
+        def go():
+            t = st.session_state.get(f"{k}_go")
+            if not t:
+                return
+            name = str(t).split(GO_SEP)[0].strip()
+            p = parse_locus(name, cd, sizes, genome.back)
             if p is None:
-                st.session_state[f"{k}_notfound"] = st.session_state.get(loc_key, "")
+                st.session_state[f"{k}_notfound"] = name
             else:
                 self._jump(k, p, genome)
-
-        def gene():
-            g = st.session_state.get(f"{k}_gene")
-            p = parse_locus(g, cd, sizes) if g else None
-            if p:
-                self._jump(k, p, genome)
+            st.session_state[f"{k}_go"] = None
 
         def shift(f: float, zoom: float = 1.0):
             c, s, e = st.session_state[cur_key]
@@ -410,28 +443,41 @@ class ChromBrowser(Module):
             nw = max(50, w * zoom)
             self._jump(k, (c, max(0, int(mid - nw / 2)), min(sizes.get(c, int(mid + nw)), int(mid + nw / 2))), genome)
 
-        c = st.columns([3, 2, 0.7, 0.7, 1, 1, 1])
-        c[0].text_input("Go to (gene, peak, chromosome or chr:start-end)", key=loc_key, on_change=typed,
-                        help="A gene name or ID (any chromosome), a peak ID (peak_12), a chromosome (2) or "
-                             "coordinates (2:10,000-20,000).")
-        names = sorted(cd.genes.genes["gene_name"].astype(str).unique()) if cd.genes is not None else []
-        c[1].selectbox("Find a gene", names, index=None, key=f"{k}_gene", placeholder="Gene… (all chromosomes)",
-                       on_change=gene)
-        c[2].button("◀", key=f"{k}_left", on_click=shift, args=(-0.5,), width="stretch", help="Move left")
-        c[3].button("▶", key=f"{k}_right", on_click=shift, args=(0.5,), width="stretch", help="Move right")
-        c[4].button("Zoom out", key=f"{k}_out", on_click=shift, args=(0, 3.0), width="stretch")
+        have = data_chroms(cd)
+        partial = cd.genes is not None and bool(have) and len(have) < len(sizes)
+        only = bool(st.session_state.get(f"{k}_only_data", True)) if partial else False
+        c = st.columns([5, 0.7, 0.7, 1, 1, 1], vertical_alignment="bottom")
+        c[0].selectbox("Go to: gene, peak, chromosome or chr:start-end", go_options(cd, genome, have, only),
+                       index=None, key=f"{k}_go", on_change=go, accept_new_options=True,
+                       placeholder="Type a gene, a peak ID, a chromosome (11) or 11:1,000,000-1,200,000",
+                       help="Pick a gene from the list or type anything and press Enter: a gene name or ID (all "
+                            "chromosomes), a peak ID (peak_12), a chromosome (2) or coordinates (2:10,000-20,000). "
+                            "The chromosome list and search box inside the viewer work too.")
+        c[1].button("◀", key=f"{k}_left", on_click=shift, args=(-0.5,), width="stretch", help="Move left")
+        c[2].button("▶", key=f"{k}_right", on_click=shift, args=(0.5,), width="stretch", help="Move right")
+        c[3].button("Zoom out", key=f"{k}_out", on_click=shift, args=(0, 3.0), width="stretch")
         chrom, start, end = st.session_state[cur_key]
         build = cd.genome_build
         if build in GN.UCSC_DB:
             ucsc_c = GN.rename_to(list(GN.sizes(build)), [chrom]).get(chrom, chrom)
-            c[5].link_button("UCSC", f"https://genome.ucsc.edu/cgi-bin/hgTracks?db={GN.UCSC_DB[build]}&position="
+            c[4].link_button("UCSC", f"https://genome.ucsc.edu/cgi-bin/hgTracks?db={GN.UCSC_DB[build]}&position="
                                      f"{ucsc_c}:{start + 1}-{end}", width="stretch", help="This place in the UCSC "
                                      "Genome Browser (opens a web page)")
             ens_c = re.sub(r"^chr", "", chrom)
             ens_c = {"M": "MT", "Mito": "Mito"}.get(ens_c, ens_c)
             host = GN.ENSEMBL_HOST.get(build, "www.ensembl.org")
-            c[6].link_button("Ensembl", f"https://{host}/{GN.ENSEMBL[build]}/Location/View?r={ens_c}:{start + 1}-{end}",
+            c[5].link_button("Ensembl", f"https://{host}/{GN.ENSEMBL[build]}/Location/View?r={ens_c}:{start + 1}-{end}",
                              width="stretch", help="This place in Ensembl (opens a web page)")
+        info = st.columns([3, 2], vertical_alignment="center")
+        info[0].caption(f"Showing **{genome.shown(chrom, start, end)}** ({(end - start) / 1000:,.1f} kb)")
+        if partial:
+            shown = ", ".join(genome.show.get(x, x) for x in have[:6]) + ("…" if len(have) > 6 else "")
+            info[1].toggle(f"List genes on {shown} only", True, key=f"{k}_only_data",
+                           help="Your data covers only part of the genome. Genes elsewhere can still be typed: the "
+                                "viewer moves there, but there is no data to show.")
+            if chrom not in have:
+                st.info(f"Your data has nothing on {genome.show.get(chrom, chrom)}: it covers {shown}. The genome "
+                        "and gene models are shown, the tracks are empty here.", icon=":material/info:")
         nf = st.session_state.pop(f"{k}_notfound", None)
         if nf:
             st.warning(f"'{nf}' was not found. Use a gene name, a peak ID, a chromosome or chr:start-end.",
@@ -443,7 +489,6 @@ class ChromBrowser(Module):
         st.session_state[f"{k}_cur"] = p
         nav = st.session_state.get(f"{k}_nav", {"n": 0})
         st.session_state[f"{k}_nav"] = {"locus": genome.shown(*p), "n": int(nav["n"]) + 1}
-        st.session_state[f"{k}_pending_text"] = genome.shown(*p)
 
     @staticmethod
     def _from_igv(value, k: str, cd, genome: Genome) -> None:
@@ -459,7 +504,6 @@ class ChromBrowser(Module):
         if p and p != st.session_state.get(f"{k}_cur"):
             st.session_state[f"{k}_cur"] = p
             st.session_state[f"{k}_nav"]["locus"] = value["locus"]
-            st.session_state[f"{k}_pending_text"] = genome.shown(*p)
             st.rerun()
 
     @staticmethod

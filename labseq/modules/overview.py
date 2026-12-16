@@ -77,10 +77,6 @@ def chrom_overview(ws: Workspace) -> None:
 
 class Overview(Module):
     def render(self, ws: Workspace) -> None:
-        from labseq import tour
-
-        if st.sidebar.button("Take the quick tour", icon=":material/tour:", key="ov_tour", width="stretch"):
-            tour.restart()
         if ws.assay != "rna":
             chrom_overview(ws)
             return

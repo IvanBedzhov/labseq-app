@@ -31,13 +31,14 @@ def external_picker(ws, cd, k: str) -> list[dict]:
                    "a public H3K27ac track over your ATAC peaks. Each external track gets its own purple colour "
                    "scale and is marked *external, not comparable in magnitude*. It is never used for sorting, "
                    "clustering or any statistic. The genome build must match your data.")
-        c = st.columns([3, 2, 2, 1])
-        src = c[0].text_input("Add a bigWig: path or web address", key=f"{k}_ext_src",
-                              placeholder="/data/H3K27ac_liver.bigWig or https://…/ENCFF123ABC.bigWig")
-        stype = c[1].selectbox("Signal type", EX.SIGNAL_TYPES, index=EX.SIGNAL_TYPES.index(EX.guess_type(src)),
+        src = ui.path_input("Add a bigWig: path or web address", f"{k}_ext_src", kind="file",
+                            placeholder="/data/H3K27ac_liver.bigWig or https://…/ENCFF123ABC.bigWig",
+                            drop_types=["bw", "bigwig", "bigWig"], prompt="bigWig file to add")
+        c = st.columns([2, 2, 1], vertical_alignment="bottom")
+        stype = c[0].selectbox("Signal type", EX.SIGNAL_TYPES, index=EX.SIGNAL_TYPES.index(EX.guess_type(src)),
                                key=f"{k}_ext_type")
-        cell = c[2].text_input("Cell type / tissue", key=f"{k}_ext_cell", placeholder="e.g. liver, K562")
-        if c[3].button("Add", key=f"{k}_ext_add", icon=":material/add:", width="stretch", disabled=not src.strip()):
+        cell = c[1].text_input("Cell type / tissue", key=f"{k}_ext_cell", placeholder="e.g. liver, K562")
+        if c[2].button("Add", key=f"{k}_ext_add", icon=":material/add:", width="stretch", disabled=not src.strip()):
             path = src.strip().strip('"')
             is_url = path.startswith(("http://", "https://"))
             if not is_url and not Path(path).expanduser().is_file():

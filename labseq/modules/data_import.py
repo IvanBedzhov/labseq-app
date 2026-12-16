@@ -39,9 +39,9 @@ class DataImport(Module):
                 except lio.InputError as e:
                     st.error(str(e))
         with tab_folder:
-            path = st.text_input("Path to an nf-core results folder, a Salmon folder or a count file",
-                                 placeholder="/data/project/results  or  C:\\data\\results",
-                                 key="imp_path")
+            path = ui.path_input("Path to an nf-core results folder, a Salmon folder or a count file", "imp_path",
+                                 kind="any", drop=False, placeholder="/data/project/results  or  C:\\data\\results",
+                                 prompt="Results folder or count file")
             if path and st.button("Load from folder", type="primary", key="imp_load_path"):
                 try:
                     self._set_counts(ws, lio.read_path(path.strip().strip('"')))

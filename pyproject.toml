@@ -24,6 +24,7 @@ dependencies = [
     "PyWGCNA>=2.2",
     "pybigtools>=0.3",
     "psutil>=5.9",
+    "certifi>=2024.2",
 ]
 
 [project.optional-dependencies]

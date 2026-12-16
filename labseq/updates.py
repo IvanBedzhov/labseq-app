@@ -8,32 +8,50 @@ import re
 import threading
 import time
 
-from labseq import __version__, settings
+from labseq import settings, version_tuple
 
 REPO = "IvanBedzhov/labseq-app"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_ALL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 PAGE = f"https://github.com/{REPO}/releases/latest"
+PAGE_ALL = f"https://github.com/{REPO}/releases"
 DAY = 24 * 3600
 _lock = threading.Lock()
 
 
 def parse(v: str) -> tuple[int, ...]:
+    """'v0.2.0' -> (0, 2, 0); 'v0.2.0-beta.57' -> (0, 2, 0, 57)."""
     nums = re.findall(r"\d+", v or "")
-    return tuple(int(x) for x in nums[:3]) if nums else ()
+    return tuple(int(x) for x in nums[:4]) if nums else ()
 
 
-def newer(latest: str, current: str = __version__) -> bool:
-    a, b = parse(latest), parse(current)
-    return bool(a) and bool(b) and a > b
+def newer(latest: str, current: str | tuple[int, ...] | None = None) -> bool:
+    """Is release ``latest`` newer than this app (version + build number)? A stable tag (no build number) is
+    compared on the version only."""
+    a = parse(latest)
+    b = parse(current) if isinstance(current, str) else (current or version_tuple())
+    if not a or not b:
+        return False
+    if len(a) <= 3:
+        return a > b[:3]
+    return a > (b + (0,))[:4]
 
 
 def _fetch() -> None:
     try:
         import requests
 
-        r = requests.get(API, timeout=2, headers={"Accept": "application/vnd.github+json",
-                                                   "User-Agent": "IBlabSeq update check"})
-        tag = r.json().get("tag_name", "") if r.ok else ""
+        beta = settings.load().get("update_channel", "stable") == "beta"
+        r = requests.get(API_ALL if beta else API, timeout=2,
+                         headers={"Accept": "application/vnd.github+json", "User-Agent": "IBlabSeq update check"})
+        tag = ""
+        if r.ok:
+            js = r.json()
+            if beta:  # newest of all releases, pre-releases (beta builds) included
+                tags = [x.get("tag_name", "") for x in js if not x.get("draft")]
+                tag = max(tags, key=lambda t: parse(t) + (0,) * (4 - len(parse(t))), default="")
+            else:
+                tag = js.get("tag_name", "")
         settings.save(update_checked=time.time(), update_latest=tag)
     except Exception:  # noqa: BLE001 - offline: try again tomorrow
         settings.save(update_checked=time.time())

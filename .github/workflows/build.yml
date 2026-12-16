@@ -11,6 +11,16 @@ on:
     paths: ["packaging/**", ".github/workflows/build.yml", "pyproject.toml", "uv.lock", "labseq/cli.py",
             "labseq/static_plots.py"]
   workflow_dispatch:
+    inputs:
+      beta_release:
+        description: "Also publish this build as a beta (pre-release) on the Releases page"
+        type: boolean
+        default: false
+      clickthrough:
+        description: "Click through every page of the built app (full = every assay, quick = RNA only)"
+        type: choice
+        options: [full, quick, off]
+        default: full
 
 permissions:
   contents: write
@@ -40,6 +50,10 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: uv sync --extra build
+      - name: Stamp version, build number, date and commit
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=beta; fi
+          uv run python packaging/stamp_build.py "${{ github.run_number }}" "${{ github.sha }}" "$CHANNEL"
       - name: Build
         working-directory: packaging
         run: uv run pyinstaller labseq.spec --noconfirm --distpath ../dist --workpath ../build
@@ -80,27 +94,74 @@ jobs:
           done
           cat ~/.labseq/labseq.log || true
           curl -sf http://127.0.0.1:8598/_stcore/health
-      - name: Package
+      - name: Package (app + README)
         run: |
           VERSION=$(uv run python -c "import labseq; print(labseq.__version__)")
-          OUT="IBlabSeq-${VERSION}-${{ matrix.name }}"
+          LABEL=$(uv run python -c "import labseq; print(labseq.version_label())")
+          OUT="IBlabSeq-${VERSION}-b${{ github.run_number }}-${{ matrix.name }}"
+          DATE=$(date -u +"%d %b %Y")
+          sed -e "s/{VERSION}/${VERSION} build ${{ github.run_number }}/" -e "s/{DATE}/${DATE}/" \
+              -e "s/{COMMIT}/${GITHUB_SHA::7}/" packaging/README_download.txt > README.txt
           if [ "$RUNNER_OS" = "macOS" ]; then
-            (cd dist && ditto -c -k --keepParent IBlabSeq.app "../$OUT.zip")
+            mkdir -p "stage/$OUT" && cp -R dist/IBlabSeq.app README.txt "stage/$OUT/"
+            (cd stage && ditto -c -k --keepParent "$OUT" "../$OUT.zip")
           elif [ "$RUNNER_OS" = "Windows" ]; then
+            cp README.txt dist/IBlabSeq/README.txt
             (cd dist && 7z a -tzip "../$OUT.zip" IBlabSeq > /dev/null)
           else
+            cp README.txt dist/IBlabSeq/README.txt
+            cp packaging/IBlabSeq.desktop dist/IBlabSeq/
+            cp packaging/icons/iblabseq_512.png dist/IBlabSeq/iblabseq.png
             tar -C dist -czf "$OUT.tar.gz" IBlabSeq
           fi
           echo "OUT=$OUT" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Built $LABEL"
           ls -la "$OUT".*
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.OUT }}
           path: ${{ env.OUT }}.*
           retention-days: 30
-      - name: Publish release
+      - name: Click-through test of the built app (every page, tab, button and dropdown)
+        if: github.event_name != 'workflow_dispatch' || inputs.clickthrough != 'off'
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
+          export LABSEQ_HOME="$RUNNER_TEMP/ct_home"
+          "$BIN" --no-browser --port 8597 > ct_app.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8597/_stcore/health && break; sleep 2; done
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null && npm i playwright@1 > /dev/null
+          if [ "$RUNNER_OS" = "Linux" ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+          cd "$GITHUB_WORKSPACE"
+          MODE=""
+          if [ "${{ inputs.clickthrough }}" = "quick" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
+            MODE="--quick --assays=rna"; fi
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node packaging/clickthrough/clickthrough.cjs \
+            http://127.0.0.1:8597 clickthrough $MODE
+      - name: Upload click-through screenshots and report
+        if: always() && hashFiles('clickthrough/report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: clickthrough-${{ matrix.name }}
+          path: |
+            clickthrough/
+            ct_app.log
+          retention-days: 14
+      - name: Publish beta (pre-release)
+        if: github.event_name == 'workflow_dispatch' && inputs.beta_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-beta.${{ github.run_number }}
+          name: IBlabSeq ${{ env.VERSION }} beta ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: ${{ env.OUT }}.*
+          body_path: labseq/data/CHANGELOG.md
+      - name: Publish release (stable)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.OUT }}.*
-          generate_release_notes: true
+          body_path: labseq/data/CHANGELOG.md

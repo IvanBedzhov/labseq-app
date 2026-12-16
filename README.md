@@ -66,7 +66,7 @@ Add `--port 8600` to use another port and `--no-browser` to not open a browser.
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
 | **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. Also a PDF report and one Excel workbook with a sheet per analysis; the Methods text covers batch correction, chromatin analyses and promoter motifs with versions and references. |
 | **Analysis history** | Every analysis with its settings and outcome; re-run one on the current data (after excluding a sample or correcting a batch) or reopen its page with the same settings. |
-| **Help** | A short guided tour on first start (again from the Overview), *What next* hints under each page, Undo / Reset on settings panels, and a notice when a newer version is on GitHub (once a day, can be switched off). |
+| **Help** | Undo / Reset on settings panels, and a notice when a newer version is on GitHub (once a day, can be switched off). |
 
 ### ChIP-seq, CUT&RUN and ATAC-seq (bulk)
 

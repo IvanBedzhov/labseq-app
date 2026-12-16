@@ -79,7 +79,7 @@ def clean_folder(folder: str | Path) -> Path:
     return path
 
 
-def pick_folder(start: str | Path | None = None) -> str | None:
+def pick_folder(start: str | Path | None = None, prompt: str = "Folder for IBlabSeq projects") -> str | None:
     """Open the computer's own folder picker (macOS, Windows, or Linux with zenity). Returns the chosen path,
     or None when it was cancelled or no picker is available."""
     import shutil
@@ -89,17 +89,20 @@ def pick_folder(start: str | Path | None = None) -> str | None:
     start = str(start or default_folder())
     try:
         if sys.platform == "darwin":
-            script = ('set p to POSIX path of (choose folder with prompt "Folder for IBlabSeq projects"'
+            script = (f'set p to POSIX path of (choose folder with prompt "{prompt}"'
                       + (f' default location (POSIX file "{start}")' if Path(start).is_dir() else "") + ")")
             out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
         elif sys.platform == "win32":
             ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
-                  "$d.Description='Folder for IBlabSeq projects';$d.ShowNewFolderButton=$true;"
+                  f"$d.Description='{prompt}';$d.ShowNewFolderButton=$true;"
                   "if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}")
             out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
                                  timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif shutil.which("zenity"):
-            out = subprocess.run(["zenity", "--file-selection", "--directory", f"--filename={start}/"],
+            out = subprocess.run(["zenity", "--file-selection", "--directory", f"--title={prompt}",
+                                  f"--filename={start}/"], capture_output=True, text=True, timeout=600)
+        elif shutil.which("kdialog"):
+            out = subprocess.run(["kdialog", "--getexistingdirectory", start, "--title", prompt],
                                  capture_output=True, text=True, timeout=600)
         else:
             return None
@@ -109,7 +112,7 @@ def pick_folder(start: str | Path | None = None) -> str | None:
     return path.rstrip("/\\") or path if out.returncode == 0 and path else None
 
 
-def pick_file(start: str | Path | None = None) -> str | None:
+def pick_file(start: str | Path | None = None, prompt: str = "File to add") -> str | None:
     """Open the computer's own file picker. Returns the chosen file's path, or None."""
     import shutil
     import subprocess
@@ -118,16 +121,19 @@ def pick_file(start: str | Path | None = None) -> str | None:
     start = str(start or Path.home())
     try:
         if sys.platform == "darwin":
-            out = subprocess.run(["osascript", "-e", 'set p to POSIX path of (choose file with prompt "File to add")'],
+            out = subprocess.run(["osascript", "-e", f'set p to POSIX path of (choose file with prompt "{prompt}")'],
                                  capture_output=True, text=True, timeout=600)
         elif sys.platform == "win32":
             ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;"
-                  "if($d.ShowDialog() -eq 'OK'){Write-Output $d.FileName}")
+                  f"$d.Title='{prompt}';if($d.ShowDialog() -eq 'OK'){{Write-Output $d.FileName}}")
             out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
                                  timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif shutil.which("zenity"):
-            out = subprocess.run(["zenity", "--file-selection", f"--filename={start}/"], capture_output=True,
-                                 text=True, timeout=600)
+            out = subprocess.run(["zenity", "--file-selection", f"--title={prompt}", f"--filename={start}/"],
+                                 capture_output=True, text=True, timeout=600)
+        elif shutil.which("kdialog"):
+            out = subprocess.run(["kdialog", "--getopenfilename", start, "--title", prompt],
+                                 capture_output=True, text=True, timeout=600)
         else:
             return None
     except (OSError, subprocess.SubprocessError):
@@ -140,7 +146,7 @@ def can_pick_folder() -> bool:
     import shutil
     import sys
 
-    return sys.platform in ("darwin", "win32") or bool(shutil.which("zenity"))
+    return sys.platform in ("darwin", "win32") or bool(shutil.which("zenity") or shutil.which("kdialog"))
 
 
 def save_to(ws: Workspace, folder: str | Path, name: str, widgets: dict[str, Any] | None = None) -> Path:

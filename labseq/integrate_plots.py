@@ -192,48 +192,106 @@ def s_tf_network(edges, tf_lfc=None, title=""):
 
 
 
+def _arc_rows(links: pd.DataFrame, tss: int, score: str):
+    top = float(links[score].max()) or 1.0
+    lfc = links["peak_lfc"] if "peak_lfc" in links else pd.Series(np.nan, index=links.index)
+    lim = float(np.nanmax(np.abs(lfc.to_numpy(float)))) if lfc.notna().any() else 1.0
+    for r, v in zip(links.itertuples(index=False), lfc.to_numpy(float), strict=True):
+        x0 = int(getattr(r, "mid", tss + int(getattr(r, "pos_offset", 0) or 0)))
+        yield r, x0, float(getattr(r, score)) / top, v, max(lim, 0.5)
+
+
+def _lfc_color(v: float, lim: float) -> str:
+    import matplotlib.colors as mc
+    from matplotlib import colormaps
+
+    if not np.isfinite(v):
+        return "#8a8f98"
+    return mc.to_hex(colormaps["RdBu_r"](0.5 + 0.5 * max(-1.0, min(1.0, v / lim))))
+
+
 @ST.styled("compare", after=P._tag)
-def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str = "abc", title: str = "") -> go.Figure:
-    """Enhancer -> gene links of one gene as arcs from each element to the TSS (height = link score)."""
+def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str = "abc", title: str = "",
+              genes: pd.DataFrame | None = None, peaks: pd.DataFrame | None = None) -> go.Figure:
+    """Elements linked to one gene: arcs to the TSS (height = score; solid = distal enhancer, dashed = promoter;
+    colour = the element's log2FC), with the elements and the genes of the window drawn underneath."""
+    from plotly.subplots import make_subplots
+
     from labseq.chrom_plots import _arc
 
-    s = ST.get()
-    fig = go.Figure()
     if links.empty:
         return P.placeholder(ValueError(f"No linked elements for {gene}."))
-    top = float(links[score].max()) or 1.0
-    for r in links.itertuples(index=False):
-        x0 = tss + int(getattr(r, "pos_offset", 0) or 0)
-        x, y = _arc(min(x0, tss), max(x0, tss), float(getattr(r, score)) / top)
-        col = s.colors[0] if getattr(r, "kind", "distal") == "distal" else s.colors[1 % len(s.colors)]
-        fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=col, width=1 + 4 * float(getattr(r, score)) / top),
-                                 hovertemplate=f"{r.peak}<br>{score} {float(getattr(r, score)):.3f}"
-                                               f"<br>{int(r.distance):+,} bp from the TSS<extra></extra>",
-                                 showlegend=False))
-    fig.add_vline(x=tss, line=dict(color=ST.ink(), width=1.5))
-    fig.add_annotation(x=tss, y=1.05, text=f"{gene} TSS", showarrow=False, yref="y")
-    fig.update_xaxes(title=f"{chrom} position")
-    fig.update_yaxes(title=f"{score.upper()} score (relative)", range=[0, 1.15])
-    return P._layout(fig, title or f"Regulatory elements linked to {gene}", height=340)
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.14, 0.24], vertical_spacing=0.03)
+    for r, x0, h, v, lim in _arc_rows(links, tss, score):
+        x, y = _arc(min(x0, tss), max(x0, tss), h)
+        prom = getattr(r, "kind", "distal") == "promoter"
+        fig.add_trace(go.Scatter(
+            x=x, y=y, mode="lines", showlegend=False,
+            line=dict(color=_lfc_color(v, lim), width=1.5 + 4 * h, dash="dash" if prom else "solid"),
+            hovertemplate=(f"{r.peak} ({'promoter' if prom else 'distal'})<br>ABC {float(r.abc):.3f}"
+                           + (f" · raw {float(r.abc_raw):.3g}" if hasattr(r, "abc_raw") else "")
+                           + f"<br>{int(r.distance):+,} bp from the TSS"
+                           + (f"<br>log2FC {v:+.2f}" if np.isfinite(v) else "") + "<extra></extra>")), row=1, col=1)
+        fig.add_trace(go.Scatter(x=[x0], y=[h], mode="markers+text", text=[str(r.peak)[-12:]],
+                                 textposition="top center", textfont=dict(size=9), showlegend=False,
+                                 marker=dict(size=6, color=_lfc_color(v, lim)), hoverinfo="skip"), row=1, col=1)
+    fig.add_vline(x=tss, line=dict(color=ST.ink(), width=1.5), row=1, col=1)
+    fig.add_annotation(x=tss, y=1.12, text=f"{gene} TSS", showarrow=False, row=1, col=1)
+    if peaks is not None and len(peaks):
+        lim = float(np.nanmax(np.abs(peaks["lfc"].to_numpy(float)))) if peaks["lfc"].notna().any() else 1.0
+        for pk in peaks.itertuples():
+            fig.add_shape(type="rect", x0=pk.start, x1=pk.end, y0=0.15, y1=0.85, line_width=0,
+                          fillcolor=_lfc_color(float(pk.lfc), max(lim, 0.5)), row=2, col=1)
+        fig.add_trace(go.Scatter(x=((peaks["start"] + peaks["end"]) // 2).to_numpy(), y=[0.5] * len(peaks),
+                                 mode="markers", marker=dict(size=10, opacity=0), showlegend=False,
+                                 text=[f"{i}<br>log2FC {v:+.2f}" for i, v in zip(peaks.index, peaks["lfc"], strict=True)],
+                                 hovertemplate="%{text}<extra></extra>"), row=2, col=1)
+    if genes is not None and len(genes):
+        for i, g in enumerate(genes.itertuples(index=False)):
+            y = 0.3 + 0.4 * (i % 2)
+            bold = str(g.gene_name).upper() == gene.upper()
+            fig.add_trace(go.Scatter(x=[g.start, g.end], y=[y, y], mode="lines", showlegend=False,
+                                     line=dict(color=ST.ink() if bold else "#8a8f98", width=4 if bold else 2),
+                                     hovertemplate=f"{g.gene_name} ({g.strand})<extra></extra>"), row=3, col=1)
+            fig.add_annotation(x=(g.start + g.end) / 2, y=y + 0.18, text=f"{g.gene_name} {'→' if g.strand == '+' else '←'}",
+                               showarrow=False, font=dict(size=9), row=3, col=1)
+    fig.update_yaxes(title=f"{score.upper()} (relative)", range=[0, 1.25], row=1, col=1)
+    fig.update_yaxes(visible=False, range=[0, 1], row=2, col=1)
+    fig.update_yaxes(visible=False, range=[0, 1.2], row=3, col=1)
+    fig.update_xaxes(title=f"{chrom} position", row=3, col=1)
+    fig.add_annotation(xref="paper", yref="paper", x=1, y=-0.18, showarrow=False, font=dict(size=10),
+                       text="solid = distal element, dashed = promoter · colour = element log2FC (red up, blue down)")
+    return P._layout(fig, title or f"Regulatory elements linked to {gene}", height=520)
 
 
 @ST.styled("compare", after=S._finish)
-def s_link_arcs(links, gene, tss, chrom, score="abc", title=""):
+def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peaks=None):
     from labseq.chrom_plots import _arc
 
-    s = ST.get()
-    fig, ax = S._subplots((5, 2.4))
+    fig, (ax, axp, axg) = S.plt.subplots(3, 1, figsize=(5.5, 3.6), sharex=True,
+                                        gridspec_kw={"height_ratios": [4, 0.8, 1.4], "hspace": 0.08})
     if not links.empty:
-        top = float(links[score].max()) or 1.0
-        for r in links.itertuples(index=False):
-            x0 = tss + int(getattr(r, "pos_offset", 0) or 0)
-            x, y = _arc(min(x0, tss), max(x0, tss), float(getattr(r, score)) / top)
-            col = s.colors[0] if getattr(r, "kind", "distal") == "distal" else s.colors[1 % len(s.colors)]
-            ax.plot(x, y, color=col, lw=0.6 + 2.5 * float(getattr(r, score)) / top)
+        for r, x0, h, v, lim in _arc_rows(links, tss, score):
+            x, y = _arc(min(x0, tss), max(x0, tss), h)
+            ax.plot(x, y, color=_lfc_color(v, lim), lw=0.6 + 2.5 * h,
+                    ls="--" if getattr(r, "kind", "distal") == "promoter" else "-")
     ax.axvline(tss, color="#333333", lw=1)
-    ax.set_xlabel(f"{chrom} position")
     ax.set_ylabel(f"{score.upper()} (relative)")
-    ax.set_ylim(0, 1.15)
+    ax.set_ylim(0, 1.2)
+    if peaks is not None and len(peaks):
+        lim = float(np.nanmax(np.abs(peaks["lfc"].to_numpy(float)))) if peaks["lfc"].notna().any() else 1.0
+        for pk in peaks.itertuples():
+            axp.axvspan(pk.start, pk.end, 0.15, 0.85, color=_lfc_color(float(pk.lfc), max(lim, 0.5)), lw=0)
+    axp.set_yticks([])
+    if genes is not None and len(genes):
+        for i, g in enumerate(genes.itertuples(index=False)):
+            y = 0.3 + 0.4 * (i % 2)
+            bold = str(g.gene_name).upper() == gene.upper()
+            axg.plot([g.start, g.end], [y, y], color="#222222" if bold else "#8a8f98", lw=3 if bold else 1.5)
+            axg.text((g.start + g.end) / 2, y + 0.12, str(g.gene_name), ha="center", fontsize=5)
+    axg.set_ylim(0, 1.1)
+    axg.set_yticks([])
+    axg.set_xlabel(f"{chrom} position")
     S._title(ax, title or f"Regulatory elements linked to {gene}")
     return fig
 

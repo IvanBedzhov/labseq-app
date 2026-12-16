@@ -920,6 +920,7 @@ wheels = [
 name = "labseq"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "gseapy" },
     { name = "matplotlib" },
     { name = "numpy" },
@@ -947,6 +948,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi", specifier = ">=2024.2" },
     { name = "gseapy", specifier = ">=1.1" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },

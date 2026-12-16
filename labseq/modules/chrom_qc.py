@@ -32,18 +32,7 @@ class ChromQC(Module):
         with tabs["Summary"], ui.guarded("Summary"):
             self._summary(ws, cd, groups)
         with tabs["Fragment sizes"], ui.guarded("Fragment sizes"):
-            if not cd.insert_sizes:
-                st.info("No fragment-size reports found. nf-core writes them as Picard "
-                        "`*.CollectMultipleMetrics.insert_size_metrics` files; load the results folder to see them.",
-                        icon=":material/info:")
-            else:
-                st.caption(CU.HELP["nfr"])
-                c = st.columns(3)
-                mx = c[0].number_input("Up to (bp)", 200, 2000, 800, 100, key=CU.key(ws, "frag_max"))
-                log = c[1].toggle("Log scale", False, key=CU.key(ws, "frag_log"))
-                ins = dict(cd.insert_sizes)
-                ui.figure(ws, CU.key(ws, "fragsizes"), CP.fragment_sizes(ins, groups, mx, log),
-                          lambda: CP.s_fragment_sizes(ins, groups, mx, log), section=SECTION, title="Fragment sizes")
+            self._fragments(ws, cd, groups)
         with tabs["TSS enrichment"], ui.guarded("TSS enrichment"):
             self._tss(ws, cd, groups)
         with tabs["PCA"], ui.guarded("PCA"):
@@ -77,6 +66,55 @@ class ChromQC(Module):
                             cd.log.append(f"TSS enrichment failed for {s}: {e}")
             ws.cache[ck] = out
         return ws.cache[ck]
+
+    def _fragments(self, ws: Workspace, cd, groups: dict) -> None:
+        """Picard insert-size reports when present; otherwise computed from the indexed BAM files."""
+        from labseq.analysis import bam as BM
+
+        ins = dict(cd.insert_sizes or {})
+        source = "Picard insert-size reports"
+        if not ins:
+            bams = dict(getattr(cd, "bams", {}) or {})
+            if not bams:
+                st.info("No fragment-size reports and no indexed BAM files are loaded. nf-core writes the reports "
+                        "as Picard `*.CollectMultipleMetrics.insert_size_metrics` files; load the results folder, "
+                        "or add indexed BAM files (.bam with .bai) and the fragment sizes are computed from them.",
+                        icon=":material/info:")
+                return
+            ck = CU.key(ws, "frag_from_bam")
+            done = ws.cache.get(ck, {})
+            todo = [s_ for s_ in bams if s_ not in done]
+            if todo:
+                st.caption(f"No Picard reports: fragment sizes can be computed from the {len(bams)} indexed BAM "
+                           "files (about 300,000 read pairs sampled across the genome per sample).")
+                if st.button("Compute from the BAM files", type="primary", icon=":material/play_arrow:",
+                             key=CU.key(ws, "frag_bam_go")):
+                    errs = {}
+
+                    def _run(paths):
+                        out = {}
+                        for s_, p_ in paths.items():
+                            try:
+                                out[s_] = BM.fragment_sizes(p_)
+                            except Exception as e:  # noqa: BLE001
+                                errs[s_] = str(e)
+                        return out
+
+                    done = {**done, **ui.long_task("Reading fragment lengths from the BAM files", _run,
+                                                   {s_: bams[s_] for s_ in todo}, estimate=4 * len(todo))}
+                    ws.cache[ck] = done
+                    for s_, e in errs.items():
+                        st.warning(f"{s_}: {e}", icon=":material/warning:")
+            if not done:
+                return
+            ins = done
+            source = "computed from the BAM files (sampled read pairs)"
+        st.caption(CU.HELP["nfr"] + f" Source: {source}.")
+        c = st.columns(3)
+        mx = c[0].number_input("Up to (bp)", 200, 2000, 800, 100, key=CU.key(ws, "frag_max"))
+        log = c[1].toggle("Log scale", False, key=CU.key(ws, "frag_log"))
+        ui.figure(ws, CU.key(ws, "fragsizes"), CP.fragment_sizes(ins, groups, mx, log),
+                  lambda: CP.s_fragment_sizes(ins, groups, mx, log), section=SECTION, title="Fragment sizes")
 
     def _summary(self, ws, cd, groups) -> None:
         rows = []

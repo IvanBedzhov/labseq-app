@@ -81,15 +81,22 @@ class RnaseqQC(Module):
                     "batches). Add it on the Import page.", icon=":material/info:")
             return
         with st.container(border=True):
-            c = st.columns(3)
+            c = st.columns(2)
             guess = next((i for i, f in enumerate(factors) if "batch" in f.lower() or "run" in f.lower()), 0)
             batch = c[0].selectbox("Batch column", factors, index=guess, key="qc_bc_batch")
             others = [f for f in factors if f != batch]
             group = c[1].selectbox("Keep the differences between", [None, *others], key="qc_bc_group",
                                    index=1 if others else 0, format_func=lambda x: "(nothing)" if x is None else x,
                                    help="Your biological groups. They are protected: only the batch is removed.")
-            method = c[2].segmented_control("Method", ["ComBat-seq", "RUVg"], default="ComBat-seq",
-                                            key="qc_bc_method")
+        before_key = f"qc_bc_vst_{id(ws.counts)}_{'_'.join(sorted(ws.excluded))}"
+        if ws.cache.get("qc_bc_vst", (None,))[0] != before_key:
+            ws.cache["qc_bc_vst"] = (before_key, qc.vst(qc.filter_low_counts(counts)))
+        before = ws.cache["qc_bc_vst"][1]
+        self._batch_check(ws, before, samples, batch, group, "Batch-effect check", "qc_bc_chk")
+        with st.container(border=True):
+            st.markdown("**Correct the counts**")
+            method = st.segmented_control("Method", ["ComBat-seq", "RUVg"], default="ComBat-seq",
+                                          key="qc_bc_method")
             k = 1
             if method == "RUVg":
                 k = st.number_input("Unwanted factors (k)", 1, max(1, min(5, len(samples) - 3)), 1, key="qc_bc_k",
@@ -110,7 +117,6 @@ class RnaseqQC(Module):
         if not last or last[0] != key:
             return
         res = last[1]
-        before = qc.vst(qc.filter_low_counts(counts))
         after = res.corrected_log
         r2b, r2a = BA.batch_strength(before, samples, batch), BA.batch_strength(after, samples, batch)
         msg = f"Share of the main PCs explained by {batch}: {r2b:.0%} before, {r2a:.0%} after."
@@ -123,14 +129,20 @@ class RnaseqQC(Module):
         pb, pa = qc.pca(before), qc.pca(after)
         c = st.columns(2)
         with c[0]:
-            ui.figure(ws, "qc_bc_before", P.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch),
-                      lambda: S.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch),
+            ui.figure(ws, "qc_bc_before", P.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch,
+                                                 title="Before correction"),
+                      lambda: S.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch,
+                                    title="Before correction"),
                       section=SECTION, title=f"PCA before batch correction ({batch})")
         with c[1]:
-            ui.figure(ws, "qc_bc_after", P.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch),
-                      lambda: S.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch),
+            ui.figure(ws, "qc_bc_after", P.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch,
+                                                title=f"After correction ({res.method})"),
+                      lambda: S.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch,
+                                    title=f"After correction ({res.method})"),
                       section=SECTION, title=f"PCA after {res.method}")
         st.caption("Colour = groups, shape = batch. After a good correction the shapes mix within each colour.")
+        self._batch_check(ws, after, samples, batch, group, f"Re-check after {res.method}", "qc_bc_rechk",
+                          after=True)
         if res.method == "ComBat-seq":
             if st.button("Use the corrected counts for all analyses", type="primary", key="qc_bc_apply",
                          icon=":material/check:", disabled=ws.raw_counts is not None,
@@ -157,6 +169,53 @@ class RnaseqQC(Module):
                 history.record(ws, "batch", f"RUVg k={res.settings['k']}", res)
                 st.toast("Added. Pick them under 'Account for' in Differential expression.")
                 st.rerun()
+
+    def _batch_check(self, ws: Workspace, values: pd.DataFrame, samples: pd.DataFrame, batch: str,
+                     group: str | None, heading: str, key: str, after: bool = False) -> None:
+        """PVCA-style variance split, silhouette, confounding and a recommendation."""
+        from labseq.analysis import batch as BA
+
+        with st.container(border=True):
+            st.markdown(f"**{heading}**")
+            try:
+                chk = BA.check_batch(values, samples, batch, group)
+            except Exception as e:  # noqa: BLE001
+                ui.problem(f"The batch check could not run on these samples: {e}")
+                return
+            box = {"not needed": st.success, "covariate": st.info, "combat": st.warning,
+                   "confounded": st.error}[chk.verdict]
+            if after:
+                title = ("The batch effect is gone" if chk.verdict == "not needed" else
+                         "Some batch effect remains" if chk.verdict in ("covariate", "combat") else chk.title)
+            else:
+                title = chk.title
+            box(f"**{title}.** {chk.reason}", icon=":material/fact_check:")
+            for n in chk.notes:
+                st.caption(n)
+            m = st.columns(4)
+            m[0].metric(f"Explained by {batch}", f"{chk.summary[batch]:.0%}")
+            if group:
+                m[1].metric(f"Explained by {group}", f"{chk.summary[group]:.0%}")
+            m[2].metric("Silhouette by batch", f"{chk.silhouette:.2f}",
+                        help="How well samples cluster by batch on PCs 1-3: about 0 = mixed, 1 = separate clusters.")
+            if group:
+                m[3].metric("Confounding", f"{chk.confounding:.2f}",
+                            help=f"Cramér's V between {batch} and {group}: 0 = balanced design, 1 = each batch "
+                                 "holds only one group.")
+            c = st.columns(2)
+            with c[0]:
+                ui.figure(ws, f"{key}_shares", P.batch_shares(chk.shares, batch, group, title=heading),
+                          lambda: S.batch_shares(chk.shares, batch, group, title=heading), section=SECTION,
+                          title=f"{heading}: variance by source")
+            with c[1]:
+                r = qc.pca(values)
+                t = "PCA coloured by batch" + (" (after correction)" if after else "")
+                ui.figure(ws, f"{key}_pca", P.pca(r.scores, r.variance_ratio, samples, batch, group, title=t),
+                          lambda: S.pca(r.scores, r.variance_ratio, samples, batch, group, title=t),
+                          section=SECTION, title=t)
+            st.caption("Bars split each main principal component into the part explained by the batch only, by "
+                       "your groups only, by both together (shared, from an unbalanced design) and by neither "
+                       "(PVCA-style). Colour = batch in the PCA.")
 
     # ---------------------------------------------------------- samples
     def _samples(self, ws: Workspace, counts: pd.DataFrame, factors: list[str]) -> None:

@@ -373,6 +373,12 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     no_errors(at)
     keys = {c.key for c in at.get("plotly_chart")}
     assert any("cmp_lfc" in k or "cmp_mh" in k for k in keys)
+    # the interaction test runs on its own tab (it used to jump to the Differential expression page)
+    at.selectbox(key="cmp_int_f1").select("genotype").run()
+    at.selectbox(key="cmp_int_f2").select("treatment").run()
+    at.button(key="cmp_int_go").click().run()
+    no_errors(at)
+    assert any(k.startswith("plot_cmp_int_volcano") for k in {c.key for c in at.get("plotly_chart")})
 
     # TF activity with an offline network
     wt_ko = next(r for r in ws.store("de").values() if r.settings.engine == "limma")

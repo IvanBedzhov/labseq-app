@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IBlabSeq
+Comment=Sequencing data analysis (Bedzhov lab)
+Exec=/path/to/IBlabSeq/IBlabSeq
+Icon=/path/to/IBlabSeq/iblabseq.png
+Terminal=true
+Categories=Science;Biology;

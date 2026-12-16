@@ -243,8 +243,11 @@ def abc_links(regions: pd.DataFrame, activity: pd.Series, genes: pd.DataFrame, w
     links["ac"] = links["activity"] * links["contact"]
     links["abc"] = links["ac"] / links.groupby("sym")["ac"].transform("sum").replace(0, np.nan)
     links["kind"] = np.where(links["distance"].abs() <= promoter, "promoter", "distal")
-    out = links[links["abc"] >= min_score].drop(columns="ac")
-    return out.sort_values("abc", ascending=False)
+    links["n_elements"] = links.groupby("sym")["peak"].transform("size")
+    out = links[links["abc"] >= min_score].rename(columns={"ac": "abc_raw"})
+    # the raw score (activity x contact) ranks links across genes; the relative ABC (share of the gene's
+    # total) is 1.0 whenever a gene has a single element in the window
+    return out.sort_values(["abc_raw", "abc"], ascending=False)
 
 
 def link_correlation(links: pd.DataFrame, peak_values: pd.DataFrame, expr: pd.DataFrame,
@@ -370,10 +373,14 @@ def tf_edges(hits: pd.DataFrame, links: pd.DataFrame, rna: pd.DataFrame, alpha: 
     r = rna_by_symbol(rna)
     c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc)
     de = set(c[c != ""].index)
+    # motif names repeat (several matrices per TF): one column per TF, any of its matrices
+    hits = pd.DataFrame(np.asarray(hits, dtype=bool), index=list(hits.index), columns=[str(c) for c in hits.columns])
+    hits = hits.T.groupby(level=0, sort=False).any().T
     lk = links[links["sym"].isin(de) & links["peak"].isin(hits.index)]
     rows = []
+    idx = np.asarray(hits.index, dtype=object)
     for tf in hits.columns:
-        pk = set(hits.index[hits[tf].to_numpy(bool)])
+        pk = set(idx[np.asarray(hits[tf], dtype=bool)])
         sub = lk[lk["peak"].isin(pk)]
         for sym, g in sub.groupby("sym"):
             rows.append((tf, r.loc[sym, "gene_name"], len(g), float(r.loc[sym, "log2FoldChange"]), c[sym]))

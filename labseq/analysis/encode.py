@@ -35,7 +35,9 @@ class OfflineError(RuntimeError):
 def _get(url: str, timeout: float = 20.0) -> bytes:
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "IBlabSeq"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        from labseq import net
+
+        with net.urlopen(req, timeout=timeout) as r:
             return r.read()
     except Exception as e:  # noqa: BLE001 - shown as a plain note
         raise OfflineError(f"Could not reach {urllib.parse.urlparse(url).netloc} ({e}). Public tracks need an "

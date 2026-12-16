@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from labseq import __version__, project, settings, ui, views
+from labseq import project, settings, ui, version_label, views
 from labseq import style as figure_style
 from labseq.core.registry import CATEGORIES, Module, discover_modules
 from labseq.core.workspace import Workspace
@@ -172,13 +172,73 @@ def theme_picker() -> None:
                   help="Messages, badges and the accent use the Okabe-Ito colours, which stay distinct with red-"
                        "green colour blindness. (Plot colours are set in the Figure studio.)")
         saved = settings.load()
-        ui._sync("ui_hints", bool(saved.get("hints", True)))
-        st.toggle("'What next' hints under each page", key="ui_hints",
-                  on_change=lambda: settings.save(hints=bool(st.session_state["ui_hints"])))
         ui._sync("ui_updates", bool(saved.get("check_updates", True)))
         st.toggle("Check for new versions (once a day)", key="ui_updates",
                   on_change=lambda: settings.save(check_updates=bool(st.session_state["ui_updates"])),
                   help="Asks GitHub for the latest release number; nothing about you or your data is sent.")
+
+
+def help_panel(ws) -> None:
+    """Version, What's new, Check my installation, Report a problem, update channel."""
+    from labseq import about
+
+    st.markdown(f"**{APP_NAME}**, Bedzhov lab  \n{version_label()}")
+    t = st.segmented_control("Help", ["What's new", "Check installation", "Report a problem", "Updates"],
+                             default="What's new", key="help_tab", label_visibility="collapsed")
+    if t == "What's new":
+        st.markdown(about.changelog())
+    elif t == "Check installation":
+        st.caption("Checks the libraries, secure-connection certificates, folders and file windows this app needs.")
+        net_ok = st.toggle("Also test the internet connection", False, key="help_check_net",
+                           help="Contacts GitHub and the genome-sequence server once. Nothing about you is sent.")
+        if st.button("Check my installation", key="help_check", icon=":material/fact_check:", width="stretch"):
+            st.session_state["help_check_res"] = about.check_installation(network=net_ok)
+        res = st.session_state.get("help_check_res")
+        if res is not None:
+            bad = int((res[""] == "❌").sum())
+            (st.error if bad else st.success)(f"{bad} problem(s) found." if bad else "Everything this app needs is "
+                                              "in place.", icon=":material/fact_check:")
+            st.dataframe(res, hide_index=True, width="stretch")
+    elif t == "Report a problem":
+        st.caption("Describe what happened, download the report (versions, checks and the app's log; none of your "
+                   "data) and send it with the GitHub form or by e-mail to the lab's bioinformatics contact.")
+        desc = st.text_area("What happened, and what did you expect?", key="help_problem_text", height=110)
+        title = st.text_input("Short title", key="help_problem_title", placeholder="e.g. Volcano plot is empty")
+        page = ws.ui.get("last_page", "")
+        st.download_button("Download the problem report",
+                           lambda: about.problem_report(desc, page, st.session_state.get("recent_errors"),
+                                                        about.check_installation()),
+                           "IBlabSeq_problem_report.txt", "text/plain", key="help_problem_dl",
+                           icon=":material/download:", width="stretch")
+        st.link_button("Open the GitHub problem form", about.issue_url(title, page), icon=":material/bug_report:",
+                       width="stretch", help="Needs a free GitHub account. Drag the downloaded report into the form.")
+    else:
+        ch = about.channel()
+        new = st.radio("Update channel", ["stable", "beta"], index=0 if ch == "stable" else 1, key="help_channel",
+                       captions=["Tested releases only.", "Every new build as soon as it passes the checks: new "
+                                 "features earlier, more likely to have problems."])
+        if new != ch:
+            about.set_channel(new)
+            st.toast(f"Update channel: {new}. Checking for updates now.")
+            from labseq import updates
+
+            updates.check_in_background(force=True)
+
+
+def whats_new_notice() -> None:
+    """Once after an update: point to What's new."""
+    seen = settings.load().get("seen_version", "")
+    now = version_label(short=True)
+    if not seen:  # first start: nothing to announce
+        settings.save(seen_version=now)
+        return
+    if seen == now:
+        return
+    with st.container(border=True):
+        st.markdown(f":material/celebration: **Updated to {now}.** See *Help > What's new*.")
+        if st.button("OK", key="ui_whatsnew_ok", width="stretch"):
+            settings.save(seen_version=now)
+            st.rerun()
 
 
 def update_notice() -> None:
@@ -189,14 +249,18 @@ def update_notice() -> None:
     if not tag:
         return
     with st.container(border=True):
+        page = updates.PAGE_ALL if "beta" in tag else updates.PAGE
         st.markdown(f":material/new_releases: **{APP_NAME} {tag.lstrip('v')} is available** "
-                    f"(you have {__version__}). [Download it]({updates.PAGE})")
+                    f"(you have {version_label(short=True)}). [Download it]({page})")
         if st.button("Not now", key="ui_update_dismiss", width="stretch"):
             settings.save(update_dismissed=tag)
             st.rerun()
 
 
 def main() -> None:
+    from labseq import net
+
+    net.use_certifi_everywhere()
     st.set_page_config(page_title=APP_NAME, page_icon=str(paths_data("logo_icon.svg")), layout="wide")
     p = _prefs()
     if apply_theme(p["name"], p["accent"], p["contrast"], p["cb_safe"]):
@@ -259,11 +323,15 @@ def main() -> None:
         project.sidebar(ws)
         views.sidebar(ws)
         theme_picker()
-        with st.popover("Glossary", icon=":material/help:", width="stretch"):
+        c = st.columns(2)
+        with c[0].popover("Glossary", icon=":material/menu_book:", width="stretch"):
             ui.glossary()
+        with c[1].popover("Help", icon=":material/help:", width="stretch"):
+            help_panel(ws)
         ui.resource_status()
         update_notice()
-        st.caption(f"{APP_NAME} {__version__}")
+        whats_new_notice()
+        st.caption(f"{APP_NAME} {version_label()}")
     page_id = nav.url_path or "overview"
     ws.ui["last_page"] = nav.title
     ws.ui["page_id"] = page_id
@@ -279,15 +347,8 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001 - one page's problem should explain itself, not crash the app
         ui.problem(e, what=f"{nav.title} could not finish")
     ui.remember_widgets(restore=False)
-    try:
-        ui.what_next(ws, page_id)
-    except Exception:  # noqa: BLE001 - hints are optional
-        pass
     ui.references(page=page_id)
-    from labseq import tour
 
-    if tour.due():
-        tour.show()
 
 
 def paths_data(name: str):

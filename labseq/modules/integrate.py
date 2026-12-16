@@ -66,6 +66,19 @@ def available(ws: Workspace) -> bool:
     return len(src) >= 2 and any(s.kind != "rna" for s in src)
 
 
+# well-studied genes offered first in gene pickers (mouse chr11 example and common markers)
+WELL_KNOWN = ["SOX9", "TRP53", "STAT3", "STAT5A", "NF1", "COL1A1", "IGF2BP1", "HOXB4", "HOXB13", "BRCA1", "ERBB2",
+              "TOP2A", "KRT14", "GFAP", "NEUROD2", "MPO", "CCL2", "TNS4", "ALB", "AFP", "FOXG1", "APOA1", "GATA1",
+              "MYC", "HBA-A1", "SERPINF1", "SERPINF2", "SOCS3", "EGFR", "IKZF1", "CDK12", "HOXB9", "WNT3", "TBX2"]
+
+
+def _anonymous(name: str) -> bool:
+    """Predicted or unnamed genes (Gm12345, 1700001C19Rik, LOC…, Olfr…) are poor defaults."""
+    import re
+
+    return bool(re.match(r"^(Gm\d|LOC\d|Olfr\d|\d+[A-Za-z]\d+Rik|A\d{6}|AC\d|AL\d)", name, re.I) or name.endswith("Rik"))
+
+
 def load_example(ws: Workspace, progress=None) -> None:
     """Load the bundled ENCODE mouse example (embryonic liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
     mm10 chromosome 11) and run the three comparisons (liver vs forebrain)."""
@@ -964,6 +977,9 @@ class Integrate(Module):
             return
         rp = IG.regulatory_potential(reg, comb.genes, int(dist) * 1000)
         res = IG.beta(rp, comb.rna.res.table, comb.rna.alpha, comb.rna.lfc)
+        st.caption(f"Regions in use: {len(reg):,} {which.split(' (')[0]} of {p.label}, genes within {int(dist)} kb. "
+                   f"Up: p = {res.pvalues.get('up', float('nan')):.2g}; down: p = "
+                   f"{res.pvalues.get('down', float('nan')):.2g}.")
         verdict = {"activator": f"**{p.label} looks like an activator:** genes with more {p.label} regions nearby "
                                 "tend to go up.",
                    "repressor": f"**{p.label} looks like a repressor:** genes with more {p.label} regions nearby tend "
@@ -973,8 +989,9 @@ class Integrate(Module):
                    "unclear": f"**No clear effect:** genes near {p.label} regions are not more often up or down than "
                               "unchanged genes."}[res.function]
         st.info(verdict, icon=":material/lightbulb:")
-        ui.figure(ws, "ig_beta", IP.beta_curves(res, p.label), lambda: IP.s_beta_curves(res, p.label),
-                  section=SECTION, title=f"BETA: {p.label}",
+        tag = f"{p.label} ({which.split(' (')[0]}, {int(dist)} kb)"
+        ui.figure(ws, f"ig_beta_{ui.slug(tag)}", IP.beta_curves(res, tag), lambda: IP.s_beta_curves(res, tag),
+                  section=SECTION, title=f"BETA: {tag}",
                   caption="Genes ranked by regulatory potential (many close regions = high rank, left). A curve above "
                           "the dashed unchanged-gene curve means that group is enriched near the regions. p: one-sided "
                           "Kolmogorov-Smirnov test vs unchanged genes (BETA, Wang et al. 2013).")
@@ -1050,28 +1067,51 @@ class Integrate(Module):
         c[0].metric("Element-gene links", f"{len(links):,}")
         c[1].metric("Distal (enhancer) links", f"{len(dist):,}")
         c[2].metric("Genes with an enhancer", f"{dist['sym'].nunique():,}")
-        genes_ = list(dict.fromkeys(dist.sort_values("abc", ascending=False)["sym"]))[:2000]
+        by_n = dist.groupby("sym").size().sort_values(ascending=False)
+        known = [g for g in WELL_KNOWN if g in by_n.index]
+        plain = [g for g in by_n.index if not _anonymous(str(comb.table["gene_name"].get(g, g)))]
+        genes_ = list(dict.fromkeys([*known, *plain, *by_n.index]))[:3000]
+        sub = links.iloc[0:0]
         if genes_:
-            sym = st.selectbox("Gene", genes_, format_func=lambda s_: str(
-                comb.table["gene_name"].get(s_, s_)), key="ig_abc_gene")
+            sym = st.selectbox("Gene", genes_, format_func=lambda s_: str(comb.table["gene_name"].get(s_, s_)),
+                               key="ig_abc_gene", help="Well-studied genes first, then genes with the most distal "
+                                                       "elements.")
             sub = links[links["sym"] == sym].copy()
             gg = comb.genes[comb.genes["gene_name"].astype(str).str.upper() == sym]
             if len(gg):
                 tss = int(IG.tss_table(gg).iloc[0]["tss"])
                 strand = gg.iloc[0]["strand"]
+                chrom = str(gg.iloc[0]["chrom"])
                 sub["pos_offset"] = sub["distance"] * (-1 if strand == "-" else 1)
+                mids = ((regs["start"] + regs["end"]) // 2).reindex(sub["peak"])
+                sub["mid"] = mids.to_numpy()
+                lfc = base.res.table["log2FoldChange"]
+                sub["peak_lfc"] = lfc.reindex(sub["peak"]).to_numpy()
+                lo = int(min(sub["mid"].min(), tss)) - 5_000
+                hi = int(max(sub["mid"].max(), tss)) + 5_000
+                pk = regs[(regs["chrom"].astype(str) == chrom) & (regs["end"] > lo) & (regs["start"] < hi)]
+                pk = pk[["start", "end"]].assign(lfc=lfc.reindex(pk.index).to_numpy())
+                gw = comb.genes[(comb.genes["chrom"].astype(str) == chrom) & (comb.genes["end"] > lo)
+                                & (comb.genes["start"] < hi)][["gene_name", "start", "end", "strand"]]
+                gw = gw.drop_duplicates("gene_name").head(40)
                 nm = str(gg.iloc[0]["gene_name"])
-                ui.figure(ws, "ig_abc_arcs", IP.link_arcs(sub, nm, tss, str(gg.iloc[0]["chrom"])),
-                          lambda: IP.s_link_arcs(sub, nm, tss, str(gg.iloc[0]["chrom"])), section=SECTION,
+                ui.figure(ws, f"ig_abc_arcs_{ui.slug(nm)}", IP.link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk),
+                          lambda: IP.s_link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk), section=SECTION,
                           title=f"Elements linked to {nm}")
-        show = links.drop(columns=["sym"]).rename(columns={"abc": "ABC score"})
+        all_genes = st.toggle("Table: all genes", False, key="ig_abc_all",
+                              help="Off: the elements of the chosen gene. On: every link, ranked by the raw score.")
+        tab = links if all_genes or sub.empty else sub
+        show = tab.drop(columns=[c_ for c_ in ("sym", "pos_offset", "mid") if c_ in tab.columns]).rename(
+            columns={"abc": "ABC (share of gene)", "abc_raw": "ABC raw (activity × contact)",
+                     "n_elements": "elements near gene", "peak_lfc": "element log2FC"})
         st.dataframe(show, hide_index=True, width="stretch", height=300,
-                     column_config={"ABC score": st.column_config.NumberColumn(format="%.3f"),
+                     column_config={"ABC (share of gene)": st.column_config.NumberColumn(format="%.3f"),
+                                    "ABC raw (activity × contact)": st.column_config.NumberColumn(format="%.3g"),
                                     "activity": st.column_config.NumberColumn(format="%.1f"),
                                     "contact": st.column_config.NumberColumn(format="%.2f")})
         ui.table_download(show, "enhancer gene links", "ig_abc_tbl")
-        st.caption("ABC-style score (Fulco et al. 2019): activity × contact, divided by the sum over all elements near "
-                   "the gene. Contact is estimated from distance (power law), not measured Hi-C, so treat links as "
+        st.caption("ABC-style score (Fulco et al. 2019): activity × contact (raw), and its share of the sum over all "
+                   "elements near the gene (1.0 when the gene has a single element in the window). Contact is estimated from distance (power law), not measured Hi-C, so treat links as "
                    "candidates to test (e.g. CRISPRi).")
         if st.button("Save the enhancers as a peak set", key="ig_abc_save", icon=":material/bookmark_add:"):
             self._save_peaks(ws, base, "ABC enhancers", regs.loc[regs.index.intersection(dist["peak"].unique())])
