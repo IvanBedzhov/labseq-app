@@ -25,14 +25,24 @@ let shot = 0;
 
 function log(...a) { console.log(new Date().toISOString().slice(11, 19), ...a); }
 
+// Is the page's script still running? The packaged app hides the toolbar (client.toolbarMode=minimal), which
+// can hide the status widget, so also read the run state Streamlit puts on the app element.
+async function running(p) {
+  return p.evaluate(() => {
+    if (document.querySelector('[data-testid="stStatusWidget"]')) return true;
+    const app = document.querySelector('[data-testid="stApp"]');
+    const s = app ? app.getAttribute("data-test-script-state") : null;
+    return s === "running" || s === "rerunRequested";
+  }).catch(() => false);
+}
+
 async function idle(p, max = 240000) {
   await p.waitForTimeout(500);
   const t0 = Date.now();
   while (Date.now() - t0 < max) {
-    const running = await p.locator('[data-testid="stStatusWidget"]').count().catch(() => 0);
-    if (!running) {
+    if (!(await running(p))) {
       await p.waitForTimeout(700);
-      if (!(await p.locator('[data-testid="stStatusWidget"]').count().catch(() => 0))) return true;
+      if (!(await running(p))) return true;
     }
     await p.waitForTimeout(500);
   }
