@@ -107,6 +107,11 @@ async function goto(p, url) {
   await idle(p);
 }
 
+async function mainText(p, n = 400) {
+  const t = await p.locator('[data-testid="stMain"]').innerText().catch(() => "");
+  return t.replace(/\s+/g, " ").slice(0, n);
+}
+
 async function setAssay(p, assay) {
   if (assay === "integration") assay = "rna";
   await goto(p, BASE + "/");
@@ -203,6 +208,7 @@ async function page(p, assay, pth, jsErrors) {
   visited.push(where);
   const tabs = p.locator('[data-testid="stMain"] [role="tab"]');
   const nt = Math.min(await tabs.count(), MAX_TABS);
+  if (!nt) log("  no tabs:", await mainText(p));
   if (!nt) { await exercise(p, where, jsErrors); return; }
   const names = [];
   for (let i = 0; i < nt; i++) names.push(await tabs.nth(i).evaluate((el) => {
@@ -250,8 +256,12 @@ try {
       await check(p, "integration/load example", jsErrors);
       const comb = p.locator('[data-testid="stMain"] button', { hasText: /Combine/ });
       if (await comb.count() && !(await comb.first().isDisabled())) { await comb.first().click(); await idle(p, 900000); }
-      else issues.push({ key: "integration|combine", where: "integration", kind: "test step",
-                         text: "Combine was missing or disabled after loading the integration example." });
+      else {
+        const txt = await mainText(p, 1500);
+        issues.push({ key: "integration|combine", where: "integration", kind: "test step",
+                      text: "Combine was missing or disabled after loading the integration example. Page: " + txt });
+        log("  integration page:", txt);
+      }
       try { await page(p, "integration", "integrate", jsErrors); } catch (e) {
         issues.push({ key: "integration|crash", where: "integration", kind: "test step", text: String(e).slice(0, 800) });
       }
@@ -260,7 +270,7 @@ try {
       await goto(p, `${BASE}/chrom_import`);
       const ex = p.locator('[data-testid="stMain"] [role="tab"]', { hasText: /Example/ });
       if (await ex.count()) { await ex.first().click(); await idle(p); }
-      await clickButton(p, /Load example data/);
+      if (!(await clickButton(p, /Load example data/))) log("  no 'Load example data' button:", await mainText(p));
     }
     await check(p, `${assay}/load example`, jsErrors);
     const paths = await navPaths(p);
