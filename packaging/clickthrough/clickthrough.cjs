@@ -99,7 +99,9 @@ async function check(p, where, jsErrors) {
 }
 
 async function goto(p, url) {
-  await p.goto(url, { waitUntil: "domcontentloaded" });
+  // slow runners (Intel Macs) can take over 30 s to answer while the previous page's work finishes: retry once
+  try { await p.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 }); }
+  catch (e) { log("  slow page load, retrying", url); await p.goto(url, { waitUntil: "domcontentloaded", timeout: 180000 }); }
   await p.waitForSelector('[data-testid="stMain"]', { timeout: 120000 });
   // the page title is drawn once the page's script has started: wait for it, then for the run to finish
   await p.waitForSelector('[data-testid="stMain"] h1', { timeout: 120000 }).catch(() => {});
