@@ -101,6 +101,9 @@ async function check(p, where, jsErrors) {
 async function goto(p, url) {
   await p.goto(url, { waitUntil: "domcontentloaded" });
   await p.waitForSelector('[data-testid="stMain"]', { timeout: 120000 });
+  // the page title is drawn once the page's script has started: wait for it, then for the run to finish
+  await p.waitForSelector('[data-testid="stMain"] h1', { timeout: 120000 }).catch(() => {});
+  await p.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
   await idle(p);
 }
 
@@ -277,6 +280,7 @@ try {
   const md = [`# Click-through: ${issues.length} issue(s), ${visited.length} views, ${mins} min`, "",
     ...issues.map((i) => `- **${i.where}** (${i.kind}, ${i.screenshot || ""}): ${i.text.split("\n").slice(0, 3).join(" / ").slice(0, 400)}`)];
   fs.writeFileSync(path.join(OUT, "report.md"), md.join("\n"));
+  for (const i of issues) log("ISSUE", i.where, i.kind, i.text.split("\n").slice(0, 2).join(" / ").slice(0, 300));
   log(`done: ${issues.length} issue(s), ${visited.length} views, ${mins} min`);
   await b.close();
   process.exit(issues.length ? 1 : 0);
