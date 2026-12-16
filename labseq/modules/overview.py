@@ -24,7 +24,7 @@ CHROM_NEXT = {
     "chrom_annot": "Annotate the peaks with genes",
     "chrom_signal": "Plot signal profiles and heatmaps",
     "chrom_motifs": "Look for enriched motifs",
-    "chrom_rna": "Link chromatin changes to expression changes",
+    "integrate": "Combine RNA-seq and chromatin datasets",
 }
 
 

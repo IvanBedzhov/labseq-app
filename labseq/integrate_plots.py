@@ -1,0 +1,272 @@
+"""Figures for the Integrate page (interactive ``fn`` and publication ``s_fn`` twins with the same arguments)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+
+from labseq import plots as P
+from labseq import static_plots as S
+from labseq import style as ST
+from labseq.analysis.integrate import STATE_COLORS
+
+
+def _beta_cols():
+    s = ST.get()
+    return {"up": s.up, "down": s.down, "static": "#9a9a9a"}
+
+
+@ST.styled("compare", after=P._tag)
+def beta_curves(res, name: str = "", title: str = "") -> go.Figure:
+    """BETA: cumulative fraction of up / down / unchanged genes by the factor's regulatory potential rank."""
+    cols = _beta_cols()
+    fig = go.Figure()
+    for k, c in res.curves.items():
+        p = res.pvalues.get(k)
+        lab = f"{k} ({res.n_genes.get(k, 0):,})" + (f", p = {p:.1e}" if p is not None and p == p else "")
+        fig.add_trace(go.Scatter(x=c.index, y=c.to_numpy(), mode="lines", name=lab,
+                                 line=dict(color=cols[k], width=2 if k != "static" else 1.4,
+                                           dash="dash" if k == "static" else None)))
+    fig.update_xaxes(title=f"Genes ranked by regulatory potential of {name}" if name else "Regulatory potential rank")
+    fig.update_yaxes(title="Cumulative fraction of genes", range=[0, 1.02])
+    return P._layout(fig, title or f"Is {name or 'it'} an activator or a repressor?", height=420)
+
+
+@ST.styled("compare", after=S._finish)
+def s_beta_curves(res, name="", title=""):
+    cols = _beta_cols()
+    fig, ax = S._subplots((4, 3))
+    for k, c in res.curves.items():
+        p = res.pvalues.get(k)
+        lab = f"{k} ({res.n_genes.get(k, 0):,})" + (f", p = {p:.1e}" if p is not None and p == p else "")
+        ax.plot(c.index, c.to_numpy(), color=cols[k], lw=1.4, ls="--" if k == "static" else "-", label=lab)
+    ax.set_xlabel("Regulatory potential rank")
+    ax.set_ylabel("Cumulative fraction of genes")
+    ax.set_ylim(0, 1.02)
+    ax.legend(frameon=False, fontsize="small")
+    S._title(ax, title or f"Is {name or 'it'} an activator or a repressor?")
+    return fig
+
+
+def _state_color(name: str, i: int) -> str:
+    return STATE_COLORS.get(name) or ST.get().colors[i % len(ST.get().colors)]
+
+
+@ST.styled("compare", after=P._tag)
+def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Figure:
+    """How regions change chromatin state from condition ``a`` (left) to ``b`` (right)."""
+    left = list(dict.fromkeys(trans.sort_values("n", ascending=False)["from"]))
+    right = list(dict.fromkeys(trans.sort_values("n", ascending=False)["to"]))
+    labels = [f"{x} ({a})" for x in left] + [f"{x} ({b})" for x in right]
+    colors = [_state_color(x, i) for i, x in enumerate(left)] + [_state_color(x, i) for i, x in enumerate(right)]
+    src = [left.index(f) for f in trans["from"]]
+    dst = [len(left) + right.index(t) for t in trans["to"]]
+    link_col = [("rgba(150,150,150,0.25)" if f == t else "rgba(230,120,40,0.45)") for f, t in
+                zip(trans["from"], trans["to"], strict=True)]
+    fig = go.Figure(go.Sankey(node=dict(label=labels, color=colors, pad=12, thickness=14),
+                              link=dict(source=src, target=dst, value=trans["n"].tolist(), color=link_col)))
+    return P._layout(fig, title or f"Chromatin states: {a} → {b}", height=max(420, 26 * max(len(left), len(right))))
+
+
+@ST.styled("compare", after=S._finish)
+def s_state_sankey(trans, a, b, title=""):
+    """Static version: stacked bars of each starting state split by its end state."""
+    piv = trans.pivot_table(index="from", columns="to", values="n", aggfunc="sum", fill_value=0)
+    piv = piv.loc[piv.sum(axis=1).sort_values().index]
+    fig, ax = S._subplots((5, max(2.2, 0.35 * len(piv) + 1)))
+    left = np.zeros(len(piv))
+    for i, col in enumerate(piv.columns):
+        ax.barh(range(len(piv)), piv[col], left=left, color=_state_color(col, i), label=col, lw=0)
+        left += piv[col].to_numpy()
+    ax.set_yticks(range(len(piv)), list(piv.index))
+    ax.set_xlabel(f"Regions (state in {a}, coloured by state in {b})")
+    ax.legend(frameon=False, fontsize="x-small", bbox_to_anchor=(1, 1), loc="upper left", title=b)
+    S._title(ax, title or f"Chromatin states: {a} → {b}")
+    return fig
+
+
+@ST.styled("compare", after=P._tag)
+def state_bars(states: pd.DataFrame, conds: list[str], title: str = "") -> go.Figure:
+    fig = go.Figure()
+    names = list(dict.fromkeys(v for c in conds for v in states[f"state {c}"]))
+    for i, n in enumerate(names):
+        fig.add_trace(go.Bar(x=conds, y=[int((states[f"state {c}"] == n).sum()) for c in conds], name=n,
+                             marker_color=_state_color(n, i)))
+    fig.update_layout(barmode="stack")
+    fig.update_yaxes(title="Regions")
+    return P._layout(fig, title or "Chromatin states per condition", height=400)
+
+
+@ST.styled("compare", after=S._finish)
+def s_state_bars(states, conds, title=""):
+    names = list(dict.fromkeys(v for c in conds for v in states[f"state {c}"]))
+    fig, ax = S._subplots((max(2.5, 1.0 * len(conds) + 2), 3))
+    bottom = np.zeros(len(conds))
+    for i, n in enumerate(names):
+        y = np.array([int((states[f"state {c}"] == n).sum()) for c in conds])
+        ax.bar(conds, y, bottom=bottom, color=_state_color(n, i), label=n)
+        bottom += y
+    ax.set_ylabel("Regions")
+    ax.legend(frameon=False, fontsize="x-small", bbox_to_anchor=(1, 1), loc="upper left")
+    S._title(ax, title or "Chromatin states per condition")
+    return fig
+
+
+def _layout_network(edges: pd.DataFrame, seed: int = 1):
+    import networkx as nx
+
+    g = nx.Graph()
+    for r in edges.itertuples(index=False):
+        g.add_edge(("tf", r.tf), ("gene", r.gene))
+    pos = nx.spring_layout(g, seed=seed, k=1.2 / max(np.sqrt(g.number_of_nodes()), 1))
+    return g, pos
+
+
+@ST.styled("compare", after=P._tag)
+def tf_network(edges: pd.DataFrame, tf_lfc: Mapping[str, float] | None = None, title: str = "") -> go.Figure:
+    """TF -> target network: diamonds = TF motifs (size = number of targets), circles = genes coloured by
+    their RNA change."""
+    s = ST.get()
+    if edges.empty:
+        return P.placeholder(ValueError("No TF-target links with these settings."))
+    g, pos = _layout_network(edges)
+    ex, ey = [], []
+    for u, v in g.edges():
+        ex += [pos[u][0], pos[v][0], None]
+        ey += [pos[u][1], pos[v][1], None]
+    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color=ST.faint(), width=0.6), hoverinfo="skip",
+                               showlegend=False))
+    genes = [n for n in g.nodes if n[0] == "gene"]
+    lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
+    fig.add_trace(go.Scatter(x=[pos[n][0] for n in genes], y=[pos[n][1] for n in genes], mode="markers",
+                             marker=dict(size=8 * s.point_size, color=[lfc.get(n[1], 0) for n in genes],
+                                         colorscale=s.div_scale, cmid=0, colorbar=dict(title="RNA log2FC"),
+                                         line=dict(width=0.4, color=ST.ink())),
+                             text=[n[1] for n in genes], name="genes",
+                             hovertemplate="%{text}<br>RNA log2FC %{marker.color:.2f}<extra></extra>"))
+    tfs = [n for n in g.nodes if n[0] == "tf"]
+    deg = dict(g.degree())
+    fig.add_trace(go.Scatter(x=[pos[n][0] for n in tfs], y=[pos[n][1] for n in tfs], mode="markers+text",
+                             marker=dict(symbol="diamond", size=[10 + 2.5 * np.sqrt(deg[n]) for n in tfs],
+                                         color=s.colors[1 % len(s.colors)], line=dict(width=0.6, color=ST.ink())),
+                             text=[n[1] for n in tfs], textposition="top center", name="TF motifs",
+                             customdata=[deg[n] for n in tfs],
+                             hovertemplate="%{text}<br>%{customdata} target genes<extra></extra>"))
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    return P._layout(fig, title or "TF → target genes", height=620)
+
+
+@ST.styled("compare", after=S._finish)
+def s_tf_network(edges, tf_lfc=None, title=""):
+    s = ST.get()
+    fig, ax = S._subplots((6, 5))
+    if edges.empty:
+        ax.text(0.5, 0.5, "No TF-target links", ha="center")
+        ax.set_axis_off()
+        return fig
+    g, pos = _layout_network(edges)
+    for u, v in g.edges():
+        ax.plot([pos[u][0], pos[v][0]], [pos[u][1], pos[v][1]], color="#bbbbbb", lw=0.4, zorder=1)
+    genes = [n for n in g.nodes if n[0] == "gene"]
+    lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
+    vals = np.array([lfc.get(n[1], 0) for n in genes])
+    lim = max(float(np.abs(vals).max()), 0.1)
+    sc = ax.scatter([pos[n][0] for n in genes], [pos[n][1] for n in genes], c=vals, cmap=s.div_cmap, vmin=-lim,
+                    vmax=lim, s=S._ps(14), edgecolors="#333333", linewidths=0.3, zorder=2)
+    tfs = [n for n in g.nodes if n[0] == "tf"]
+    deg = dict(g.degree())
+    ax.scatter([pos[n][0] for n in tfs], [pos[n][1] for n in tfs], marker="D",
+               s=[S._ps(20 + 6 * deg[n] ** 0.5) for n in tfs], color=s.colors[1 % len(s.colors)],
+               edgecolors="#333333", linewidths=0.4, zorder=3)
+    for n in tfs:
+        ax.annotate(n[1], pos[n], fontsize="x-small", xytext=(0, 5), textcoords="offset points", ha="center")
+    fig.colorbar(sc, ax=ax, label="RNA log2FC", shrink=0.6)
+    ax.set_axis_off()
+    S._title(ax, title or "TF → target genes")
+    return fig
+
+
+
+
+@ST.styled("compare", after=P._tag)
+def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str = "abc", title: str = "") -> go.Figure:
+    """Enhancer -> gene links of one gene as arcs from each element to the TSS (height = link score)."""
+    from labseq.chrom_plots import _arc
+
+    s = ST.get()
+    fig = go.Figure()
+    if links.empty:
+        return P.placeholder(ValueError(f"No linked elements for {gene}."))
+    top = float(links[score].max()) or 1.0
+    for r in links.itertuples(index=False):
+        x0 = tss + int(getattr(r, "pos_offset", 0) or 0)
+        x, y = _arc(min(x0, tss), max(x0, tss), float(getattr(r, score)) / top)
+        col = s.colors[0] if getattr(r, "kind", "distal") == "distal" else s.colors[1 % len(s.colors)]
+        fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=col, width=1 + 4 * float(getattr(r, score)) / top),
+                                 hovertemplate=f"{r.peak}<br>{score} {float(getattr(r, score)):.3f}"
+                                               f"<br>{int(r.distance):+,} bp from the TSS<extra></extra>",
+                                 showlegend=False))
+    fig.add_vline(x=tss, line=dict(color=ST.ink(), width=1.5))
+    fig.add_annotation(x=tss, y=1.05, text=f"{gene} TSS", showarrow=False, yref="y")
+    fig.update_xaxes(title=f"{chrom} position")
+    fig.update_yaxes(title=f"{score.upper()} score (relative)", range=[0, 1.15])
+    return P._layout(fig, title or f"Regulatory elements linked to {gene}", height=340)
+
+
+@ST.styled("compare", after=S._finish)
+def s_link_arcs(links, gene, tss, chrom, score="abc", title=""):
+    from labseq.chrom_plots import _arc
+
+    s = ST.get()
+    fig, ax = S._subplots((5, 2.4))
+    if not links.empty:
+        top = float(links[score].max()) or 1.0
+        for r in links.itertuples(index=False):
+            x0 = tss + int(getattr(r, "pos_offset", 0) or 0)
+            x, y = _arc(min(x0, tss), max(x0, tss), float(getattr(r, score)) / top)
+            col = s.colors[0] if getattr(r, "kind", "distal") == "distal" else s.colors[1 % len(s.colors)]
+            ax.plot(x, y, color=col, lw=0.6 + 2.5 * float(getattr(r, score)) / top)
+    ax.axvline(tss, color="#333333", lw=1)
+    ax.set_xlabel(f"{chrom} position")
+    ax.set_ylabel(f"{score.upper()} (relative)")
+    ax.set_ylim(0, 1.15)
+    S._title(ax, title or f"Regulatory elements linked to {gene}")
+    return fig
+
+
+@ST.styled("compare", after=P._tag)
+def gene_arrows(rows: pd.DataFrame, gene: str, title: str = "") -> go.Figure:
+    """One gene across datasets: a bar per dataset (log2FC), stars for adjusted p < 0.05."""
+    s = ST.get()
+    cols = [s.up if v > 0 else s.down for v in rows["lfc"]]
+    fig = go.Figure(go.Bar(x=rows["lfc"], y=rows["dataset"], orientation="h", marker_color=cols,
+                           text=[("▲ " if v > 0 else "▼ ") + f"{v:+.2f}" + (" *" if p < 0.05 else "")
+                                 for v, p in zip(rows["lfc"], rows["padj"].fillna(1), strict=True)],
+                           textposition="outside", hovertemplate="%{y}<br>log2FC %{x:.2f}<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color=ST.faint()))
+    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.4)
+    fig.update_xaxes(title="log2 fold change", range=[-lim, lim])
+    fig.update_yaxes(autorange="reversed")
+    return P._layout(fig, title or f"{gene} in every dataset", height=max(220, 50 * len(rows) + 100))
+
+
+@ST.styled("compare", after=S._finish)
+def s_gene_arrows(rows, gene, title=""):
+    s = ST.get()
+    fig, ax = S._subplots((4, max(1.6, 0.4 * len(rows) + 0.8)))
+    ax.barh(range(len(rows)), rows["lfc"], color=[s.up if v > 0 else s.down for v in rows["lfc"]])
+    for i, (v, p) in enumerate(zip(rows["lfc"], rows["padj"].fillna(1), strict=True)):
+        ax.annotate(f"{v:+.2f}" + (" *" if p < 0.05 else ""), (v, i), xytext=(3 if v >= 0 else -3, 0),
+                    textcoords="offset points", ha="left" if v >= 0 else "right", va="center", fontsize="small")
+    ax.axvline(0, color="#999999", lw=0.8)
+    ax.set_yticks(range(len(rows)), list(rows["dataset"]))
+    ax.invert_yaxis()
+    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.5)
+    ax.set_xlim(-lim, lim)
+    ax.set_xlabel("log2 fold change")
+    S._title(ax, title or f"{gene} in every dataset")
+    return fig

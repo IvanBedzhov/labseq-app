@@ -57,7 +57,7 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "chrom_import": "Data", "chrom_qc": "Quality control", "chrom_peaks": "Peaks",
             "chrom_diff": "Peaks", "chrom_annot": "Annotation & signal", "chrom_signal": "Annotation & signal",
             "chrom_browser": "Annotation & signal", "chrom_motifs": "Motifs & GO", "chrom_great": "Motifs & GO",
-            "chrom_rna": "Integration"}
+            "integrate": "Integration"}
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
 SHARED = {"overview", "gene_lists", "figure_studio", "report"}  # pages shown for every assay
@@ -208,15 +208,15 @@ def main() -> None:
     rna = ws.assay == "rna"
     ui.PAGES.clear()
     sections: dict[str, list] = {g: [] for g in (GROUPS if rna else CHROM_GROUPS)}
-    from labseq.modules.chrom_rna import available as integration_ready
+    from labseq.modules.integrate import available as integration_ready
 
     for m in mods:
         if not (ws.assay in m.assays or m.id in SHARED):
             continue
-        if m.id == "chrom_rna" and not integration_ready(ws):
+        if m.id == "integrate" and not integration_ready(ws):
             continue  # appears once RNA-seq and chromatin comparisons both exist
         group = GROUP_OF.get(m.id, m.category)
-        if rna and m.id == "chrom_rna":
+        if rna and m.id == "integrate":
             group = "Comparisons & modules"
         sections.setdefault(group, []).append(page_for(m))
     sections["Figures & report"].append(

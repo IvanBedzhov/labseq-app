@@ -794,7 +794,7 @@ CHROM_WORKFLOW = (("chrom_import", "Import", ":material/upload_file:"), ("chrom_
                   ("chrom_diff", "Differential", ":material/compare_arrows:"),
                   ("chrom_annot", "Annotation", ":material/label:"),
                   ("chrom_signal", "Signal", ":material/stacked_line_chart:"),
-                  ("chrom_motifs", "Motifs", ":material/pattern:"), ("chrom_rna", "Integration", ":material/merge_type:"))
+                  ("chrom_motifs", "Motifs", ":material/pattern:"), ("integrate", "Integration", ":material/merge_type:"))
 
 
 def workflow_done(ws: Workspace) -> dict[str, bool]:
@@ -806,7 +806,7 @@ def workflow_done(ws: Workspace) -> dict[str, bool]:
                 "chrom_annot": bool(ws.ui.get(f"visited_chrom_annot_{a}")),
                 "chrom_signal": bool(ws.ui.get(f"visited_chrom_signal_{a}")),
                 "chrom_motifs": bool(ws.results.get(ws.chrom_kind("motifs"))),
-                "chrom_rna": bool(ws.ui.get(f"visited_chrom_rna_{a}"))}
+                "integrate": bool(ws.ui.get("visited_integrate"))}
     return {"import": ws.counts is not None, "rnaseq_qc": bool(ws.ui.get("visited_rnaseq_qc")),
             "rnaseq_de": bool(ws.store("de")), "enrich_ora": bool(ws.store("ora") or ws.store("gsea"))}
 

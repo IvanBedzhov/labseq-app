@@ -24,7 +24,7 @@ BUILTIN = [
     "chrom_browser",
     "chrom_motifs",
     "chrom_great",
-    "chrom_rna",
+    "integrate",
     "figure_studio",
     "report_export",
 ]
