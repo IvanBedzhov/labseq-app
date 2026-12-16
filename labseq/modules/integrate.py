@@ -66,6 +66,51 @@ def available(ws: Workspace) -> bool:
     return len(src) >= 2 and any(s.kind != "rna" for s in src)
 
 
+def load_example(ws: Workspace, progress=None) -> None:
+    """Load the bundled ENCODE example (K562 vs HepG2: RNA-seq, ATAC-seq, H3K27ac ChIP-seq, chromosome 19) and run
+    the three comparisons (HepG2 vs K562)."""
+    from labseq.analysis.deseq import DESettings, run_de
+    from labseq.core import chromatin as C
+    from labseq.core import io as lio
+    from labseq.paths import data_dir
+
+    root = data_dir() / "example_integration"
+    if not root.is_dir():
+        raise C.InputError("The integration example is not part of this build.")
+
+    def step(f, t):
+        if progress is not None:
+            progress(f, t)
+
+    step(0.05, "RNA-seq")
+    counts = lio.read_counts(root / "rna" / "counts.tsv.gz")
+    counts.source = "Example: K562 vs HepG2 RNA-seq, chromosome 19 (ENCODE)"
+    samples = lio.read_samples(root / "rna" / "samples.csv", count_samples=counts.samples)
+    ws.set_data(counts, samples)
+    s = DESettings("cell", "K562", "HepG2", alpha=0.05, lfc_threshold=1.0)
+    res = run_de(counts.counts, samples, s, counts.gene_names)
+    ws.put("de", res.name, res)
+    for i, (folder, assay, label) in enumerate((("atac", "atac", "ATAC"), ("h3k27ac", "chip", "H3K27ac"))):
+        step(0.3 + 0.3 * i, label)
+        d = root / folder
+        cd = C.load_scan(C.scan_folder(d), assay, C.read_samplesheet(d / "samplesheet.csv"))
+        cd.label = label
+        cd.genome_name = "Human hg38, chromosome 19"
+        cd.source = f"Example: K562 vs HepG2 {label}, chromosome 19 (ENCODE)"
+        if (root / "sequences.fa.gz").exists():
+            cd.genome_fasta = str(root / "sequences.fa.gz")
+        C.use_builtin_genome(cd, "hg38")
+        # ENCODE gives fold-change signal, not reads: peak counts are estimated from it, scaled to read-like numbers
+        cd = C.prepare(cd, fragment=20)
+        dsid = assay if assay not in ws.chrom else ws.new_dataset_id(assay)
+        ws.set_chrom(dsid, cd)
+        r = run_de(cd.counts, cd.samples, DESettings("group", "K562", "HepG2", alpha=0.05, lfc_threshold=1.0),
+                   cd.peak_labels())
+        r.label = "HepG2 vs K562"
+        ws.results.setdefault(f"cde@{dsid}", {})[r.name] = r
+    ws.store("integration").pop("setup", None)
+
+
 def _organism(src: Source) -> str:
     if src.kind == "rna":
         return src.genome.rstrip("?")
@@ -190,6 +235,7 @@ class Integrate(Module):
         srcs = sources(ws)
         usable = {k: s for k, s in srcs.items() if s.results}
         if len(usable) < 2 or not any(s.kind != "rna" for s in usable.values()):
+            self._example_button(ws)
             ui.problem("Integration combines 2 or 3 datasets of one experiment, at least one of them chromatin "
                        "(ATAC-seq, ChIP-seq or CUT&RUN), e.g. RNA-seq + ATAC-seq + H3K27ac ChIP-seq. Load each "
                        "dataset and run a comparison (Differential expression / Differential peaks) on each. "
@@ -228,6 +274,20 @@ class Integrate(Module):
                       ("Chromatin states", self._states)):
             with tabs[n], ui.guarded(n):
                 fn(ws, comb, setup)
+
+    @staticmethod
+    def _example_button(ws: Workspace) -> None:
+        with st.container(border=True):
+            st.markdown("**Try it with example data:** K562 vs HepG2 cells, RNA-seq + ATAC-seq + H3K27ac ChIP-seq, two "
+                        "replicates each, human chromosome 19 (ENCODE).")
+            if ws.counts is not None or ws.chrom:
+                st.caption("Loading it replaces the RNA-seq data and adds two chromatin datasets.")
+            if st.button("Load the integration example", key="ig_example", icon=":material/play_arrow:"):
+                try:
+                    ui.long_task("Loading the example and running the comparisons", load_example, ws, estimate=60)
+                    st.rerun()
+                except (OSError, ValueError) as e:
+                    ui.problem(e)
 
     # ------------------------------------------------------------------ setup
     def _setup(self, ws: Workspace, srcs: dict[str, Source], saved: dict) -> None:

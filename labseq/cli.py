@@ -185,6 +185,17 @@ def check_modules() -> int:
         if not igv.exists():
             raise FileNotFoundError(igv)
         print("ok   genome browser (igv.js) files")
+        from labseq.core import genomes as GN
+
+        print(f"ok   built-in genomes: {', '.join(g for g in GN.BUILTIN if GN.sizes(g))}")
+        from labseq import resources
+
+        snap = resources.snapshot()
+        print(f"ok   resource indicator (psutil): memory {snap.mem_pct:.0f}%")
+        ex = Path(CH.__file__).parent.parent / "data" / "example_integration" / "rna" / "counts.tsv.gz"
+        if not ex.exists():
+            raise FileNotFoundError(ex)
+        print("ok   integration example files")
     except Exception as e:  # noqa: BLE001
         print(f"FAIL chromatin: {type(e).__name__}: {e}")
         failed += 1
