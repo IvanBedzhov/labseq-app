@@ -371,6 +371,9 @@ class Coexpression(Module):
                       title=f"Module eigengenes by {by}", caption="Group mean ± standard error of each eigengene.")
         else:
             st.caption("Pick a sample-sheet column under 'Group samples by' to plot eigengenes per group.")
+        if len(mes) < 3:
+            st.caption("Pick at least 3 modules to see the eigengene dendrogram and their correlations.")
+            return
         ui.figure(ws, f"cx_all_tree_{tag}", P.eigengene_dendrogram(mes, colors),
                   lambda: S.eigengene_dendrogram(mes, colors), section=SECTION,
                   title="Eigengene dendrogram and correlation",

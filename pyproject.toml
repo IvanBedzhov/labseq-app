@@ -14,6 +14,7 @@ dependencies = [
     "pandas>=2.2",
     "numpy>=1.26",
     "scipy>=1.12",
+    "statsmodels>=0.14",
     "scikit-learn>=1.4",
     "pydeseq2>=0.5",
     "gseapy>=1.1",

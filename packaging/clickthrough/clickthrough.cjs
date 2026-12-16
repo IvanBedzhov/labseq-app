@@ -66,7 +66,9 @@ async function check(p, where, jsErrors) {
   const warns = main.locator('[data-testid="stAlertContentWarning"], [data-testid="stAlertContentError"]');
   for (let i = 0; i < (await warns.count()); i++) {
     const t = (await warns.nth(i).innerText().catch(() => "")).trim();
-    if (/could not|failed|error|not be (read|loaded|reached)|unexpected/i.test(t) && !/Technical details/.test(t)) {
+    // "This step could not be completed" alone is a limitation note (missing input); failures name what broke
+    const failure = /could not be (read|loaded|reached|drawn|downloaded|found|built|computed|prepared)|could not download|failed|error|unexpected/i;
+    if (failure.test(t) && !/Technical details/.test(t)) {
       found.push(["warning note", t.slice(0, 600)]);
     }
   }
