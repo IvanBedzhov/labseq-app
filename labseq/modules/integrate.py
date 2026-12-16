@@ -79,7 +79,7 @@ def _anonymous(name: str) -> bool:
     return bool(re.match(r"^(Gm\d|LOC\d|Olfr\d|\d+[A-Za-z]\d+Rik|A\d{6}|AC\d|AL\d)", name, re.I) or name.endswith("Rik"))
 
 
-def load_example(ws: Workspace, progress=None) -> None:
+def load_example(ws: Workspace, progress=None) -> list[str]:
     """Load the bundled ENCODE mouse example (embryonic liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
     mm10 chromosome 11) and run the three comparisons (liver vs forebrain)."""
     from labseq.analysis.deseq import DESettings, run_de
@@ -103,6 +103,7 @@ def load_example(ws: Workspace, progress=None) -> None:
     s = DESettings("tissue", "forebrain", "liver", alpha=0.05, lfc_threshold=1.0)
     res = run_de(counts.counts, samples, s, counts.gene_names)
     ws.put("de", res.name, res)
+    picks, comps = ["rna"], {"rna": res.name}
     for i, (folder, assay, label) in enumerate((("atac", "atac", "ATAC"), ("h3k27ac", "chip", "H3K27ac"))):
         step(0.3 + 0.3 * i, label)
         d = root / folder
@@ -121,7 +122,11 @@ def load_example(ws: Workspace, progress=None) -> None:
                    cd.peak_labels())
         r.label = "liver vs forebrain"
         ws.results.setdefault(f"cde@{dsid}", {})[r.name] = r
-    ws.store("integration").pop("setup", None)
+        picks.append(dsid)
+        comps[dsid] = r.name
+    # the setup starts with the example's three datasets and comparisons (not ones loaded earlier)
+    ws.store("integration")["setup"] = {"picks": picks, "comparisons": comps, "done": False}
+    return picks
 
 
 def _organism(src: Source) -> str:
@@ -259,6 +264,8 @@ class Integrate(Module):
         setup = store.get("setup")
         if setup is None or not setup.get("done"):
             self._setup(ws, usable, setup or {})
+            with st.expander("Or try the example data", icon=":material/science:"):
+                self._example_button(ws)
             return
         if any(k not in usable for k in setup["picks"]):
             st.info("A dataset of the saved selection is gone or has no comparison any more: pick again.",
@@ -298,6 +305,8 @@ class Integrate(Module):
             if st.button("Load the integration example", key="ig_example", icon=":material/play_arrow:"):
                 try:
                     ui.long_task("Loading the example and running the comparisons", load_example, ws, estimate=60)
+                    for key in [x for x in st.session_state if str(x).startswith(("ig_use_", "ig_cmp_"))]:
+                        del st.session_state[key]
                     st.rerun()
                 except (OSError, ValueError) as e:
                     ui.problem(e)

@@ -165,12 +165,12 @@ class ChromMotifs(Module):
     def _across_sets(self, ws, k) -> None:
         store = CU.store(ws, "motifs")
         if len(store) < 2:
-            ui.problem("Run the motif search on at least two peak sets (e.g. gained and lost peaks, or two "
-                       "comparisons) to compare them here.")
+            st.info("Run the motif search on at least two peak sets (e.g. gained and lost peaks, or two "
+                       "comparisons) to compare them here.", icon=":material/info:")
             return
         pick = st.multiselect("Results to compare", list(store), default=list(store)[-4:], key=f"{k}_across")
         if len(pick) < 2:
-            ui.problem("Pick at least two results.")
+            st.info("Pick at least two results.", icon=":material/info:")
             return
         c = st.columns(2)
         n = c[0].slider("Motifs (best in any set)", 5, 80, 25, key=f"{k}_across_n")
@@ -276,8 +276,8 @@ class ChromMotifs(Module):
                 cd.bams = {r.sample: r.bam.strip() for r in out.itertuples() if str(r.bam or "").strip()}
                 st.rerun()
         if not bams:
-            ui.problem("No BAM files are attached to this dataset, so footprints can't be computed. Add the "
-                       "sorted, indexed BAM files (with .bai) above, or import an nf-core folder that has them.")
+            st.info("No BAM files are attached to this dataset, so footprints can't be computed. Add the "
+                       "sorted, indexed BAM files (with .bai) above, or import an nf-core folder that has them.", icon=":material/info:")
             return
         missing = [s_ for s_, p in bams.items() if BA.index_path(p) is None]
         if missing:

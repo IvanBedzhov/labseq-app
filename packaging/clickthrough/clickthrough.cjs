@@ -238,10 +238,17 @@ try {
       await clickButton(p, /Load example data/);
     } else if (assay === "integration") {
       await goto(p, `${BASE}/integrate`);
-      await clickButton(p, /Load the integration example/);
+      const exp = p.locator('[data-testid="stExpander"] summary', { hasText: /try the example/i });
+      if (await exp.count()) { await exp.first().click(); await p.waitForTimeout(500); }
+      if (!(await clickButton(p, /Load the integration example/))) {
+        issues.push({ key: "integration|no example", where: "integration", kind: "test step",
+                      text: "The 'Load the integration example' button was not found." });
+      }
       await check(p, "integration/load example", jsErrors);
-      const comb = p.locator('[data-testid="stMain"] button', { hasText: /^Combine$/ });
-      if (await comb.count()) { await comb.first().click(); await idle(p, 900000); }
+      const comb = p.locator('[data-testid="stMain"] button', { hasText: /Combine/ });
+      if (await comb.count() && !(await comb.first().isDisabled())) { await comb.first().click(); await idle(p, 900000); }
+      else issues.push({ key: "integration|combine", where: "integration", kind: "test step",
+                         text: "Combine was missing or disabled after loading the integration example." });
       try { await page(p, "integration", "integrate", jsErrors); } catch (e) {
         issues.push({ key: "integration|crash", where: "integration", kind: "test step", text: String(e).slice(0, 800) });
       }
