@@ -21,6 +21,9 @@ def design_matrix(meta: pd.DataFrame, terms: list[str]) -> pd.DataFrame:
     cols = {"Intercept": np.ones(len(meta))}
     for t in terms:
         v = meta[t]
+        if pd.api.types.is_float_dtype(v):  # continuous covariate (e.g. RUV factors): one slope
+            cols[t] = v.astype(float).values
+            continue
         cats = list(v.cat.categories) if hasattr(v, "cat") else sorted(v.unique())
         for lvl in cats[1:]:
             col = (v.astype(str) == str(lvl)).astype(float).values

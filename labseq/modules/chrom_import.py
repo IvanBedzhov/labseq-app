@@ -315,6 +315,8 @@ class ChromImport(Module):
         st.write("Groups: " + ", ".join(f"**{g}** ({n})" for g, n in groups.value_counts().items()))
         if groups.nunique() < 2:
             st.info("Differential peaks need at least two groups. Fill in the *group* column.", icon=":material/info:")
+        else:
+            ui.sheet_check(edited, None, [c for c in edited.columns if c not in ("control", "replicate")])
 
         if cd.peaks:
             with st.expander("Consensus peaks", icon=":material/join:"):

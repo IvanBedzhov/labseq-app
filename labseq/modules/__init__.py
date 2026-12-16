@@ -27,4 +27,5 @@ BUILTIN = [
     "integrate",
     "figure_studio",
     "report_export",
+    "history",
 ]

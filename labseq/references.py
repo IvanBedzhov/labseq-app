@@ -120,6 +120,16 @@ REFS.update({
                     "975-978 (2017).", "10.1038/nmeth.4401"),
     "great": Ref("GREAT (region GO)", "McLean CY et al. GREAT improves functional interpretation of cis-regulatory "
                  "regions. Nat Biotechnol 28, 495-501 (2010).", "10.1038/nbt.1630"),
+    "combatseq": Ref("ComBat-seq (batch correction)", "Zhang Y, Parmigiani G, Johnson WE. ComBat-seq: batch effect "
+                     "adjustment for RNA-seq count data. NAR Genom Bioinform 2, lqaa078 (2020).",
+                     "10.1093/nargab/lqaa078"),
+    "ruv": Ref("RUVg (unwanted variation)", "Risso D, Ngai J, Speed TP, Dudoit S. Normalization of RNA-seq data using "
+               "factor analysis of control genes or samples. Nat Biotechnol 32, 896-902 (2014).", "10.1038/nbt.2931"),
+    "cistarget": Ref("Motif enrichment in promoters (cisTarget approach)", "Aibar S et al. SCENIC: single-cell "
+                     "regulatory network inference and clustering. Nat Methods 14, 1083-1086 (2017).",
+                     "10.1038/nmeth.4463"),
+    "encode": Ref("ENCODE (example data)", "ENCODE Project Consortium et al. Expanded encyclopaedias of DNA elements "
+                  "in the human and mouse genomes. Nature 583, 699-710 (2020).", "10.1038/s41586-020-2493-4"),
     "pybigtools": Ref("bigWig reading (pybigtools)", "Huey JD, Abdennur N. Bigtools: a high-performance BigWig and "
                       "BigBed library in Rust. Bioinformatics 40, btae350 (2024).", "10.1093/bioinformatics/btae350"),
 })
@@ -137,13 +147,13 @@ PAGE_REFS: dict[str, list[str]] = {
     "import": ["nfcore", "deseq2"],
     "overview": ["pydeseq2", "deseq2", "limma"],
     "gene_lists": ["hcop"],
-    "rnaseq_qc": ["deseq2", "pydeseq2", "scipy"],
+    "rnaseq_qc": ["deseq2", "pydeseq2", "scipy", "combatseq", "ruv"],
     "rnaseq_de": ["pydeseq2", "deseq2", "apeglm", "limma", "voom", "bh"],
     "compare_de": ["rrho", "upset", "scipy"],
     "coexpression": ["wgcna", "pywgcna", "dynamictreecut", "deseq2"],
     "enrich_ora": ["enrichr", "gseapy", "msigdb", "hcop", "bh"],
     "enrich_gsea": ["gsea", "gseapy", "enrichr", "msigdb"],
-    "tf_activity": ["decoupler", "collectri", "progeny", "scipy"],
+    "tf_activity": ["decoupler", "collectri", "progeny", "cistarget", "jaspar", "scipy"],
     "signature_scores": ["gsva", "ssgsea", "enrichr", "scipy"],
     "figure_studio": ["matplotlib", "plotly", "seaborn", "cividis", "upset"],
     "report": ["deseq2", "pydeseq2", "limma", "gseapy"],

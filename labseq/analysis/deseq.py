@@ -123,6 +123,12 @@ def _prepare(counts: pd.DataFrame, samples: pd.DataFrame, s: DESettings):
         raise ValueError(f"Column(s) not in sample sheet: {', '.join(missing)}")
     meta = samples.loc[[c for c in counts.columns if c in samples.index], cols].astype(str)
     meta = meta[(meta != "").all(axis=1) & (meta.ne("nan")).all(axis=1)]
+    for c in s.covariates:  # continuous covariates (RUV factors, age…) stay numbers: one slope each
+        if c in (s.factor, s.factor2):
+            continue
+        num = pd.to_numeric(meta[c], errors="coerce")
+        if num.notna().all() and (c.startswith("RUV_") or num.nunique() > 4):
+            meta[c] = num.astype(float)
     levels = set(meta[s.factor])
     if s.test != "lrt":
         for lvl in (s.reference, s.target):
@@ -179,7 +185,7 @@ def _prepare(counts: pd.DataFrame, samples: pd.DataFrame, s: DESettings):
             continue
         if s.test == "interaction" and c == s.factor2:
             meta[rename[c]] = pd.Categorical(meta[rename[c]], categories=[s.reference2, s.target2])
-        else:
+        elif not pd.api.types.is_float_dtype(meta[rename[c]]):
             meta[rename[c]] = pd.Categorical(meta[rename[c]])
     sub = counts[meta.index]
     min_samples = s.min_samples if s.min_samples is not None else min(n_ref, n_tgt)

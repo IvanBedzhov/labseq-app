@@ -1,0 +1,118 @@
+"""Analysis history: every result that is computed is logged with its settings, so it can be re-run (for example
+after excluding a sample or correcting a batch) or reopened with the same settings."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+
+SKIP_WIDGETS = ("app_", "ui_", "_", "FormSubmitter")
+RERUN: dict[str, Callable[[Any, dict], str]] = {}
+
+
+def entries(ws) -> list[dict]:
+    """The history list (older project files have none)."""
+    return ws.__dict__.setdefault("history", [])
+
+
+def _params(obj: Any) -> dict:
+    s = getattr(obj, "settings", None)
+    if dataclasses.is_dataclass(s) and not isinstance(s, type):
+        try:
+            return dataclasses.asdict(s)
+        except Exception:  # noqa: BLE001 - not plain data
+            return {}
+    if isinstance(s, dict):
+        return dict(s)
+    return {}
+
+
+def _widgets() -> dict:
+    """The current values of the app's simple widgets (to reopen a page with the same settings)."""
+    try:
+        import streamlit as st
+
+        from labseq import ui
+
+        out = {}
+        for k in list(st.session_state.keys()):
+            if not isinstance(k, str) or k.startswith(SKIP_WIDGETS) or ui._READ_ONLY.search(k):
+                continue
+            v = st.session_state[k]
+            if isinstance(v, (str, int, float, bool)) or (isinstance(v, (list, tuple)) and len(v) < 200 and all(
+                    isinstance(x, (str, int, float, bool)) for x in v)):
+                out[k] = v
+        return out
+    except Exception:  # noqa: BLE001 - outside a Streamlit run (tests, scripts)
+        return {}
+
+
+def record(ws, kind: str, name: str, obj: Any = None, summary: str = "") -> None:
+    page = ws.ui.get("page_id", "")
+    if not summary and obj is not None and hasattr(obj, "summary"):
+        try:
+            s = obj.summary()
+            if isinstance(s, dict) and {"up", "down"} <= set(s):
+                summary = f"{s['up']:,} up, {s['down']:,} down"
+        except Exception:  # noqa: BLE001
+            summary = ""
+    entries(ws).append({"time": datetime.now(), "kind": kind, "name": name, "page": page, "assay": ws.assay,
+                        "params": _params(obj), "widgets": _widgets(), "summary": summary,
+                        "excluded": sorted(getattr(ws, "excluded", set()))})
+    del entries(ws)[:-500]
+
+
+def can_rerun(entry: dict) -> bool:
+    return entry["kind"].split("@")[0] in RERUN and bool(entry.get("params"))
+
+
+def rerun(ws, entry: dict) -> str:
+    """Run the analysis again on the current data with the same settings. Returns the new result's name."""
+    fn = RERUN[entry["kind"].split("@")[0]]
+    return fn(ws, entry)
+
+
+def _rerun_de(ws, entry: dict) -> str:
+    from labseq.analysis.deseq import DESettings
+    from labseq.modules.rnaseq_de import run_and_store
+
+    names = {f.name for f in dataclasses.fields(DESettings)}
+    s = DESettings(**{k: v for k, v in entry["params"].items() if k in names})
+    if ws.counts is None:
+        raise ValueError("No RNA-seq counts are loaded.")
+    return run_and_store(ws, s)
+
+
+def _rerun_cde(ws, entry: dict) -> str:
+    from labseq import ui
+    from labseq.analysis.deseq import DESettings, run_de
+    from labseq.core import chromatin as C
+
+    dsid = entry["kind"].split("@", 1)[1]
+    cd = ws.chrom.get(dsid)
+    if cd is None or cd.counts is None:
+        raise ValueError(f"The {dsid} dataset is not loaded (or has no peak counts).")
+    names = {f.name for f in dataclasses.fields(DESettings)}
+    s = DESettings(**{k: v for k, v in entry["params"].items() if k in names})
+    sf = C.spikein_size_factors(cd) if cd.use_spikein else None
+    res = ui.long_task(f"DESeq2 on peaks: {s.name}", run_de, cd.counts, cd.samples, s, cd.peak_labels(),
+                       estimate=20, size_factors=sf)
+    res.label = entry["name"]
+    ws.results.setdefault(f"cde@{dsid}", {})[res.label] = res
+    record(ws, entry["kind"], res.label, res)
+    return res.label
+
+
+RERUN.update({"de": _rerun_de, "cde": _rerun_cde})
+
+
+def table(ws):
+    import pandas as pd
+
+    rows = [{"When": e["time"].strftime("%d %b %H:%M"), "Analysis": e["kind"].split("@")[0],
+             "Dataset": e["kind"].split("@")[1] if "@" in e["kind"] else e.get("assay", ""),
+             "Result": e["name"], "Outcome": e.get("summary", ""),
+             "Samples left out": ", ".join(e.get("excluded", []))} for e in entries(ws)]
+    return pd.DataFrame(rows)

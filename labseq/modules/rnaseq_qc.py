@@ -41,7 +41,8 @@ class RnaseqQC(Module):
         factors = ws.factor_columns()
         columns = list(ws.samples.columns) if ws.samples is not None else []
 
-        tabs = ui.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Male or Female check"])
+        tabs = ui.tabs(["Samples & outliers", "PCA", "Correlation", "Counts & variance", "Male or Female check",
+                        "Batch correction"])
         with tabs[0]:
             self._samples(ws, all_counts, factors)
         with tabs[1]:
@@ -52,6 +53,110 @@ class RnaseqQC(Module):
             self._distributions(ws, counts, samples, factors)
         with tabs[4]:
             self._sex(ws, counts, samples)
+        with tabs[5], ui.guarded("Batch correction"):
+            self._batch(ws, counts, samples, factors)
+
+    # ---------------------------------------------------------- batch correction
+    def _batch(self, ws: Workspace, counts: pd.DataFrame, samples: pd.DataFrame, factors: list[str]) -> None:
+        from labseq import history
+        from labseq.analysis import batch as BA
+        from labseq.core.io import CountData
+
+        st.write("Remove a known batch (sequencing run, litter, day of preparation) from the counts. "
+                 "**ComBat-seq** returns corrected counts that every page then uses. **RUVg** estimates hidden "
+                 "unwanted factors from genes that do not change between your groups; they are added to the sample "
+                 "sheet and you include them under *Account for* in Differential expression (the safer choice "
+                 "for statistics).")
+        if ws.raw_counts is not None:
+            c = st.columns([4, 1])
+            c[0].info(f"The counts in use are batch-corrected: {ws.counts.source}.", icon=":material/info:")
+            if c[1].button("Undo the correction", key="qc_bc_undo", icon=":material/undo:", width="stretch"):
+                ws.counts, ws.raw_counts = ws.raw_counts, None
+                for k in [k for k in ws.cache if k.startswith(("qc", "norm"))]:
+                    del ws.cache[k]
+                ws.note("batch correction undone: original counts restored")
+                st.rerun()
+        if not factors:
+            st.info("The sample sheet needs a column that names the batch of each sample (and at least two "
+                    "batches). Add it on the Import page.", icon=":material/info:")
+            return
+        with st.container(border=True):
+            c = st.columns(3)
+            guess = next((i for i, f in enumerate(factors) if "batch" in f.lower() or "run" in f.lower()), 0)
+            batch = c[0].selectbox("Batch column", factors, index=guess, key="qc_bc_batch")
+            others = [f for f in factors if f != batch]
+            group = c[1].selectbox("Keep the differences between", [None, *others], key="qc_bc_group",
+                                   index=1 if others else 0, format_func=lambda x: "(nothing)" if x is None else x,
+                                   help="Your biological groups. They are protected: only the batch is removed.")
+            method = c[2].segmented_control("Method", ["ComBat-seq", "RUVg"], default="ComBat-seq",
+                                            key="qc_bc_method")
+            k = 1
+            if method == "RUVg":
+                k = st.number_input("Unwanted factors (k)", 1, max(1, min(5, len(samples) - 3)), 1, key="qc_bc_k",
+                                    help="Start with 1; add one at a time while the PCA still shows the batch.")
+            issues = BA.check_design(samples, batch, group) if method == "ComBat-seq" else []
+            for i in issues:
+                st.warning(i, icon=":material/warning:")
+            run = st.button("Run", type="primary", icon=":material/play_arrow:", key="qc_bc_run",
+                            disabled=bool(issues) or method is None)
+        key = f"bc_{method}_{batch}_{group}_{k}_{id(ws.counts)}_{'_'.join(sorted(ws.excluded))}"
+        if run:
+            if method == "ComBat-seq":
+                res = ui.long_task("ComBat-seq", BA.combat_seq, counts, samples, batch, group, estimate=20)
+            else:
+                res = ui.long_task("RUVg", BA.ruvg, counts, samples, int(k), group, batch=batch, estimate=5)
+            ws.cache["qc_bc_last"] = (key, res)
+        last = ws.cache.get("qc_bc_last")
+        if not last or last[0] != key:
+            return
+        res = last[1]
+        before = qc.vst(qc.filter_low_counts(counts))
+        after = res.corrected_log
+        r2b, r2a = BA.batch_strength(before, samples, batch), BA.batch_strength(after, samples, batch)
+        msg = f"Share of the main PCs explained by {batch}: {r2b:.0%} before, {r2a:.0%} after."
+        if group:
+            g_b, g_a = BA.batch_strength(before, samples, group), BA.batch_strength(after, samples, group)
+            msg += f" By {group}: {g_b:.0%} before, {g_a:.0%} after."
+        st.markdown(msg)
+        for n in res.notes:
+            st.caption(n)
+        pb, pa = qc.pca(before), qc.pca(after)
+        c = st.columns(2)
+        with c[0]:
+            ui.figure(ws, "qc_bc_before", P.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch),
+                      lambda: S.pca(pb.scores, pb.variance_ratio, samples, group or batch, batch),
+                      section=SECTION, title=f"PCA before batch correction ({batch})")
+        with c[1]:
+            ui.figure(ws, "qc_bc_after", P.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch),
+                      lambda: S.pca(pa.scores, pa.variance_ratio, samples, group or batch, batch),
+                      section=SECTION, title=f"PCA after {res.method}")
+        st.caption("Colour = groups, shape = batch. After a good correction the shapes mix within each colour.")
+        if res.method == "ComBat-seq":
+            if st.button("Use the corrected counts for all analyses", type="primary", key="qc_bc_apply",
+                         icon=":material/check:", disabled=ws.raw_counts is not None,
+                         help="Earlier results stay as they are; new ones use the corrected counts. Undo above."):
+                full = ws.counts.counts.copy()
+                full.loc[res.counts.index, res.counts.columns] = res.counts
+                ws.raw_counts = ws.counts
+                ws.counts = CountData(full, ws.counts.gene_names, f"{ws.raw_counts.source} (ComBat-seq corrected "
+                                      f"for {batch}" + (f", keeping {group}" if group else "") + ")")
+                for kk in [kk for kk in ws.cache if kk.startswith(("qc", "norm"))]:
+                    del ws.cache[kk]
+                ws.note(f"ComBat-seq batch correction applied (batch {batch}, group {group})")
+                history.record(ws, "batch", f"ComBat-seq ({batch})", res)
+                st.rerun()
+        else:
+            st.dataframe(res.factors.round(3), width="stretch")
+            if st.button("Add the factors to the sample sheet", type="primary", key="qc_bc_add",
+                         icon=":material/playlist_add:"):
+                sheet = ws.samples.copy()
+                for col in res.factors.columns:
+                    sheet[col] = res.factors[col].reindex(sheet.index)
+                ws.set_samples(sheet)
+                ws.note(f"RUVg: {', '.join(res.factors.columns)} added to the sample sheet")
+                history.record(ws, "batch", f"RUVg k={res.settings['k']}", res)
+                st.toast("Added. Pick them under 'Account for' in Differential expression.")
+                st.rerun()
 
     # ---------------------------------------------------------- samples
     def _samples(self, ws: Workspace, counts: pd.DataFrame, factors: list[str]) -> None:

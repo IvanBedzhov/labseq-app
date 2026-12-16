@@ -46,6 +46,8 @@ class Workspace:
     chrom: dict[str, Any] = field(default_factory=dict)  # dataset id (atac, atac-2, chip, ...) -> ChromData
     assay: str = "rna"  # the assay the pages show: rna / chip / cutrun / atac
     active: dict[str, str] = field(default_factory=dict)  # assay -> dataset id shown for it
+    history: list[dict] = field(default_factory=list)  # every analysis run, with its settings (labseq.history)
+    raw_counts: Any = None  # the counts before batch correction (CountData), to undo it
 
     # ------------------------------------------------------------- chromatin
     def datasets(self, assay: str | None = None) -> list[str]:
@@ -129,8 +131,11 @@ class Workspace:
         return self.results.setdefault(kind, {})
 
     def put(self, kind: str, name: str, obj: Any) -> None:
+        from labseq import history
+
         self.store(kind)[name] = obj
         self.note(f"{kind}: {name}")
+        history.record(self, kind, name, obj)
 
     def note(self, msg: str) -> None:
         self.log.append(f"{datetime.now():%Y-%m-%d %H:%M} {msg}")

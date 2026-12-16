@@ -7,10 +7,10 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
+from labseq import history, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis.deseq import DEResult, DESettings, all_pairs, run_de
 from labseq.core import chromatin as C
 from labseq.core.registry import CHROM_ASSAYS, Module
@@ -104,6 +104,7 @@ class ChromDiff(Module):
                         continue
                     res.label = s.name + (f" (+{', '.join(covs)})" if covs else "")
                     CU.store(ws, "cde")[res.label] = res
+                    history.record(ws, ws.chrom_kind("cde"), res.label, res)
                     self._auto_sets(ws, cd, res)
                     st.session_state[CU.key(ws, "de_pick")] = res.label
                 st.rerun()

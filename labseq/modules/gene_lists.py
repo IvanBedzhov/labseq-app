@@ -81,6 +81,8 @@ class GeneLists(Module):
                         st.toast(f"Saved '{used}' ({len(ids)} genes)")
                         st.rerun()
 
+        self._orthologs(ws, names)
+
         store = ws.store("genelists")
         if not store:
             return
@@ -125,6 +127,62 @@ class GeneLists(Module):
                 used = ui.save_gene_list(ws, nm, out, op.split(" ")[0].lower())
                 st.toast(f"Saved '{used}' ({len(out)} genes)")
                 st.rerun()
+
+
+    @staticmethod
+    def _orthologs(ws: Workspace, names: pd.Series) -> None:
+        from labseq.analysis import orthologs as OR
+
+        with st.expander("Convert mouse ↔ human", icon=":material/swap_horiz:"):
+            st.caption("Orthologs from HCOP (HGNC; pairs supported by at least 3 databases). Downloaded once "
+                       "(about 5 MB) and kept on this computer.")
+            store = ws.store("genelists")
+            de = ws.store("de")
+            srcs = ["Pasted genes", *[f"List: {n}" for n in store], *[f"DE table: {n}" for n in de]]
+            c = st.columns([2, 1, 1])
+            src = c[0].selectbox("Convert", srcs, key="gl_orth_src")
+            genes: list[str] = []
+            if src == "Pasted genes":
+                genes = parse_genes(st.text_area("Genes", key="gl_orth_text", height=100,
+                                                 placeholder="Symbols, one per line or separated by commas"))
+            elif src.startswith("List: "):
+                g = store[src[6:]]
+                genes = to_symbols(g.genes, names) if len(names) else list(g.genes)
+            else:
+                genes = list(de[src[10:]].table["gene_name"].astype(str))
+            guess = OR.guess_organism(genes) if genes else "mouse"
+            frm = c[1].selectbox("From", list(OR.ORGANISMS), index=list(OR.ORGANISMS).index(guess),
+                                 key=f"gl_orth_from_{guess}")
+            to = c[2].selectbox("To", [o for o in OR.ORGANISMS if o != frm], key=f"gl_orth_to_{frm}")
+            if not genes:
+                return
+            try:
+                tab = ui.long_task("Matching orthologs", OR.convert, genes, frm, to, estimate=5)
+            except Exception as e:  # noqa: BLE001 - explained
+                ui.problem(e, what="Orthologs could not be matched")
+                return
+            st.caption(OR.summary(tab))
+            if src.startswith("DE table: "):
+                t = de[src[10:]].table.copy()
+                t.insert(1, f"{to}_ortholog", tab["ortholog"].to_numpy())
+                t.insert(2, f"{to}_all_orthologs", tab["all_orthologs"].to_numpy())
+                st.dataframe(t.head(200), width="stretch", height=260)
+                st.download_button("Download the table with orthologs (CSV)", t.to_csv().encode(),
+                                   f"{ui.slug(src[10:])}_{to}_orthologs.csv", "text/csv", key="gl_orth_dl_de",
+                                   icon=":material/download:")
+                return
+            st.dataframe(tab, hide_index=True, width="stretch", height=240)
+            cc = st.columns([2, 1, 1])
+            nm = cc[0].text_input("Save as", f"{src.split(': ', 1)[-1]} ({to})", key="gl_orth_name")
+            out = [g for g in dict.fromkeys(tab["ortholog"]) if g]
+            if cc[1].button("Save list", key="gl_orth_save", icon=":material/bookmark_add:", disabled=not out,
+                            help="Kept as symbols of the other organism (for example to compare with a human "
+                                 "gene set or a published human list)."):
+                used = ui.save_gene_list(ws, nm, out, f"orthologs ({frm} -> {to})")
+                st.toast(f"Saved '{used}' ({len(out)} genes)")
+                st.rerun()
+            cc[2].download_button("CSV", tab.to_csv(index=False).encode(), "orthologs.csv", "text/csv",
+                                  key="gl_orth_dl", icon=":material/download:", width="stretch")
 
 
 MODULE = GeneLists(

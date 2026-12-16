@@ -52,7 +52,7 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
             "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
             "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
-            "report": "Figures & report",
+            "report": "Figures & report", "history": "Figures & report",
             # chromatin (ChIP-seq, CUT&RUN, ATAC-seq)
             "chrom_import": "Data", "chrom_qc": "Quality control", "chrom_peaks": "Peaks",
             "chrom_diff": "Peaks", "chrom_annot": "Annotation & signal", "chrom_signal": "Annotation & signal",
@@ -60,7 +60,7 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "integrate": "Integration"}
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
-SHARED = {"overview", "gene_lists", "figure_studio", "report"}  # pages shown for every assay
+SHARED = {"overview", "gene_lists", "figure_studio", "report", "history"}  # pages shown for every assay
 NO_WORKFLOW = {"modules"}
 
 # Colour-blind-safe status colours (Okabe & Ito) for the interface
@@ -171,6 +171,29 @@ def theme_picker() -> None:
         st.toggle("Colour-blind-safe interface", key="ui_cbsafe", on_change=_save_prefs,
                   help="Messages, badges and the accent use the Okabe-Ito colours, which stay distinct with red-"
                        "green colour blindness. (Plot colours are set in the Figure studio.)")
+        saved = settings.load()
+        ui._sync("ui_hints", bool(saved.get("hints", True)))
+        st.toggle("'What next' hints under each page", key="ui_hints",
+                  on_change=lambda: settings.save(hints=bool(st.session_state["ui_hints"])))
+        ui._sync("ui_updates", bool(saved.get("check_updates", True)))
+        st.toggle("Check for new versions (once a day)", key="ui_updates",
+                  on_change=lambda: settings.save(check_updates=bool(st.session_state["ui_updates"])),
+                  help="Asks GitHub for the latest release number; nothing about you or your data is sent.")
+
+
+def update_notice() -> None:
+    from labseq import updates
+
+    updates.check_in_background()
+    tag = updates.available()
+    if not tag:
+        return
+    with st.container(border=True):
+        st.markdown(f":material/new_releases: **{APP_NAME} {tag.lstrip('v')} is available** "
+                    f"(you have {__version__}). [Download it]({updates.PAGE})")
+        if st.button("Not now", key="ui_update_dismiss", width="stretch"):
+            settings.save(update_dismissed=tag)
+            st.rerun()
 
 
 def main() -> None:
@@ -239,9 +262,11 @@ def main() -> None:
         with st.popover("Glossary", icon=":material/help:", width="stretch"):
             ui.glossary()
         ui.resource_status()
+        update_notice()
         st.caption(f"{APP_NAME} {__version__}")
     page_id = nav.url_path or "overview"
     ws.ui["last_page"] = nav.title
+    ws.ui["page_id"] = page_id
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True
     if page_id.startswith("chrom_") and ws.assay != "rna":
@@ -254,7 +279,15 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001 - one page's problem should explain itself, not crash the app
         ui.problem(e, what=f"{nav.title} could not finish")
     ui.remember_widgets(restore=False)
+    try:
+        ui.what_next(ws, page_id)
+    except Exception:  # noqa: BLE001 - hints are optional
+        pass
     ui.references(page=page_id)
+    from labseq import tour
+
+    if tour.due():
+        tour.show()
 
 
 def paths_data(name: str):

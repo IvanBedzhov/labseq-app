@@ -130,6 +130,8 @@ class DataImport(Module):
                     for c in groups))
             else:
                 st.warning("No column has two or more groups yet. Fill in at least one, e.g. *condition*.")
+            if groups:
+                ui.sheet_check(edited, ws.counts.samples)
 
 
 MODULE = DataImport(

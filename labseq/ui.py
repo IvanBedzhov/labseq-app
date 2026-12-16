@@ -904,8 +904,10 @@ def plot_with_settings(key: str, ratio: tuple[int, int] = (5, 2)):
     if side:
         left, right = st.columns(list(ratio), gap="medium")
         box = right.container(border=True, height=720)
+        undo_reset(f"{key}_", box)
         return left, box, True
     box = st.expander("Plot settings", expanded=True, icon=":material/tune:")
+    undo_reset(f"{key}_", box)
     return st.container(), box, False
 
 
@@ -955,3 +957,140 @@ class guarded:  # noqa: N801 - used like a function: ``with tabs[x], ui.guarded(
             return False
         explain_error(e, f'"{self.where}"')
         return True
+
+
+# --------------------------------------------------------------------------- undo / reset of settings panels
+
+
+def _in_panel(k: Any, prefix: str, exclude: tuple[str, ...], keys: tuple[str, ...] | None) -> bool:
+    return (isinstance(k, str) and k.startswith(prefix) and k not in exclude and not _READ_ONLY.search(k)
+            and (keys is None or k in keys))
+
+
+def _apply_settings(prefix: str, values: dict[str, Any], exclude: tuple[str, ...],
+                    keys: tuple[str, ...] | None = None) -> None:
+    ss = st.session_state
+    kept = ss.setdefault("_kept_widgets", {})
+    for k in [k for k in list(ss.keys()) if _in_panel(k, prefix, exclude, keys)]:
+        if k not in values and _settable(ss[k]):
+            del ss[k]
+            kept.pop(k, None)
+    for k, v in values.items():
+        try:
+            ss[k] = v
+        except Exception:  # noqa: BLE001 - a widget that refuses to be set
+            pass
+
+
+def undo_reset(prefix: str, where=None, exclude: tuple[str, ...] = (), keys: tuple[str, ...] | None = None) -> None:
+    """Undo (step back through the last 20 changes) and Reset (all to defaults) for every widget whose key
+    starts with ``prefix`` (only ``keys`` if given). Call before the panel's widgets are drawn."""
+    ss = st.session_state
+    excl = (*exclude, f"{prefix}side", f"{prefix}undo", f"{prefix}reset")
+    snap = {k: ss[k] for k in list(ss.keys()) if _in_panel(k, prefix, excl, keys) and _settable(ss[k])}
+    hist = ss.setdefault(f"_undo_{prefix}", [])
+    last = ss.get(f"_last_{prefix}")
+    # a panel just reset to defaults ({}) gets its keys back as the widgets draw: not a change of its own
+    if last and last != snap and not (set(last) - set(snap)) and all(snap.get(k) == v for k, v in last.items()):
+        pass
+    elif last and last != snap:
+        hist.append(last)
+        del hist[:-20]
+    ss[f"_last_{prefix}"] = snap
+
+    def undo():
+        if hist:
+            prev = hist.pop()
+            _apply_settings(prefix, prev, excl, keys)
+            ss[f"_last_{prefix}"] = prev
+
+    def reset():
+        if snap:
+            hist.append(snap)
+        _apply_settings(prefix, {}, excl, keys)
+        ss[f"_last_{prefix}"] = {}
+
+    area = where if where is not None else st
+    c = area.columns(2)
+    c[0].button("Undo", key=f"{prefix}undo", on_click=undo, disabled=not hist, icon=":material/undo:",
+                width="stretch", help="Back to the settings before the last change.")
+    c[1].button("Reset", key=f"{prefix}reset", on_click=reset, disabled=not snap,
+                icon=":material/settings_backup_restore:", width="stretch",
+                help="All settings of this panel back to their defaults (Undo brings them back).")
+
+
+# --------------------------------------------------------------------------- "what next" hints
+
+NEXT: dict[str, list[tuple[str, str]]] = {
+    "import": [("rnaseq_qc", "Check the samples: PCA, correlation, outliers and batch effects.")],
+    "rnaseq_qc": [("rnaseq_de", "Compare groups: differential expression.")],
+    "rnaseq_de": [("enrich_ora", "Which pathways are in the changed genes (GO / KEGG / Reactome)."),
+                  ("enrich_gsea", "Pathways shifting as a whole, without a cut-off (GSEA)."),
+                  ("tf_activity", "Which transcription factors drive the changes.")],
+    "compare_de": [("enrich_ora", "Test the genes shared or unique to comparisons for pathways.")],
+    "enrich_ora": [("figure_studio", "Polish figures for a paper."), ("report", "Collect everything in a report.")],
+    "enrich_gsea": [("tf_activity", "Transcription factor activity."), ("report", "Report and methods text.")],
+    "tf_activity": [("coexpression", "Find co-expressed gene modules (WGCNA)."), ("report", "Report and methods.")],
+    "coexpression": [("report", "Report, methods text and the Excel bundle.")],
+    "chrom_import": [("chrom_qc", "Check the samples: FRiP, PCA, signal at TSSs.")],
+    "chrom_qc": [("chrom_diff", "Find peaks that change between groups.")],
+    "chrom_diff": [("chrom_annot", "Where the changed peaks are (promoters, introns, distal)."),
+                   ("chrom_motifs", "Which transcription factor motifs are in them."),
+                   ("chrom_great", "GO terms of the genes near them (GREAT).")],
+    "chrom_annot": [("chrom_signal", "Signal profiles and heatmaps over peak sets.")],
+    "chrom_signal": [("chrom_browser", "Look at single regions in the genome browser.")],
+    "chrom_motifs": [("chrom_great", "GO terms near the changed peaks."),
+                     ("integrate", "Combine with RNA-seq or other marks.")],
+    "chrom_great": [("integrate", "Combine with RNA-seq or other marks.")],
+    "integrate": [("report", "Report, methods text and the Excel bundle.")],
+}
+
+
+def what_next(ws: Workspace, page_id: str) -> None:
+    """A small box under the page pointing to the usual next steps (switch off under Appearance)."""
+    from labseq import settings
+
+    if not settings.load().get("hints", True):
+        return
+    if page_id in ("import", "chrom_import") and not (ws.counts is not None if page_id == "import"
+                                                       else ws.chrom_data() is not None):
+        return
+    if page_id == "rnaseq_de" and not ws.has("de"):
+        return
+    if page_id == "chrom_diff" and not ws.has("cde"):
+        return
+    steps = [(m, t) for m, t in NEXT.get(page_id, []) if m in PAGES]
+    if not steps:
+        return
+    st.divider()
+    with st.container(border=True):
+        st.markdown(":material/lightbulb: **What next**")
+        for m, text in steps:
+            c = st.columns([2, 5])
+            c[0].page_link(PAGES[m], label=PAGES[m].title, icon=PAGES[m].icon)
+            c[1].caption(text)
+
+
+# --------------------------------------------------------------------------- sample sheet checker
+
+
+def sheet_check(samples, data_samples=None, factors=None, where: str = "") -> list:
+    """Show the sample sheet checker's findings (typos, missing replicates, unbalanced design)."""
+    from labseq.analysis import sheetcheck as SC
+
+    issues = SC.check(samples, data_samples, factors)
+    label = "Sample sheet check" + (f" ({where})" if where else "")
+    if not issues:
+        st.success(f"{label}: no problems found.", icon=":material/check_circle:")
+        return issues
+    n_err = sum(i.level == "error" for i in issues)
+    n_warn = sum(i.level == "warning" for i in issues)
+    head = f"{label}: " + ", ".join(x for x in (f"{n_err} problem(s)" if n_err else "",
+                                                f"{n_warn} thing(s) to check" if n_warn else "",
+                                                "notes" if not (n_err or n_warn) else "") if x)
+    with st.expander(head, expanded=bool(n_err or n_warn), icon=":material/rule:"):
+        for i in issues:
+            icon = {"error": ":material/error:", "warning": ":material/warning:"}.get(i.level, ":material/info:")
+            (st.error if i.level == "error" else st.warning if i.level == "warning" else st.info)(i.text, icon=icon)
+        st.caption("Fix the sheet in the table above (or in your file) and the check runs again.")
+    return issues

@@ -24,6 +24,8 @@ def _stars(p: float) -> str:
 
 
 def _settings(ws: Workspace) -> tuple[str, tuple] | None:
+    ui.undo_reset("cx_", st.columns([1, 2])[0],
+                  keys=("cx_n", "cx_power", "cx_min", "cx_deep", "cx_signed", "cx_merge"))
     c = st.columns(5)
     n_genes = c[0].number_input("Most variable genes", 500, 10000, 2000, 500, key="cx_n",
                                 help="More genes take longer (time grows with the square).")
