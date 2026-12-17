@@ -82,24 +82,63 @@ PALETTE_UI = {
     "warm": {"theme.backgroundColor": figure_style.WARM_BG, "theme.secondaryBackgroundColor": "#241d15",
              "theme.textColor": "#fdf4ec", "theme.borderColor": "#5c4520", "theme.showWidgetBorder": True},
 }
-PALETTE_ACCENT = {"light": PRIMARY, "dark": "#6aa5e6", "navy": "#2e6fdc", "warm": "#eab308"}
-UI_KEYS = ("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.backgroundColor",
-           "theme.secondaryBackgroundColor", "theme.borderColor", "theme.showWidgetBorder", "theme.linkUnderline",
-           *CB_SAFE)
+# IBlabSeq Dark Yellow (the logo's colours), Gruvbox (the gruvbox dark palette) and Green (the "Scandinavian"
+# theme of st_yled, MIT licence, (c) st_yled contributors / Jonathan Alles, EVOBYTE Digital Biology).
+PALETTE_UI["darkyellow"] = {
+    "theme.backgroundColor": figure_style.DARKYELLOW_BG, "theme.secondaryBackgroundColor": "#333336",
+    "theme.textColor": "#ededed", "theme.borderColor": "#46464a", "theme.showWidgetBorder": True,
+    "theme.grayTextColor": "#a0a0a0", "theme.sidebar.backgroundColor": "#2a2a2c",
+    "theme.sidebar.secondaryBackgroundColor": "#333336", "theme.sidebar.textColor": "#ededed"}
+PALETTE_UI["gruvbox"] = {
+    "theme.backgroundColor": figure_style.GRUVBOX_BG, "theme.secondaryBackgroundColor": "#3c3836",
+    "theme.textColor": "#ebdbb2", "theme.borderColor": "#504945", "theme.showWidgetBorder": True,
+    "theme.grayTextColor": "#a89984", "theme.sidebar.backgroundColor": "#32302f",
+    "theme.sidebar.secondaryBackgroundColor": "#3c3836", "theme.sidebar.textColor": "#ebdbb2"}
+PALETTE_UI["green"] = {
+    "theme.backgroundColor": "#F7F7F2", "theme.secondaryBackgroundColor": "#E8ECE6", "theme.textColor": "#1E2421",
+    "theme.borderColor": "#CED7CE", "theme.showWidgetBorder": True, "theme.codeBackgroundColor": "#E3E8E1",
+    "theme.dataframeBorderColor": "#C8D1C8", "theme.dataframeHeaderBackgroundColor": "#D8E0D7",
+    "theme.sidebar.backgroundColor": "#EEF2EC", "theme.sidebar.secondaryBackgroundColor": "#E1E8E1",
+    "theme.sidebar.textColor": "#222925"}
+PALETTE_ACCENT = {"light": PRIMARY, "dark": "#6aa5e6", "navy": "#2e6fdc", "warm": "#eab308",
+                  "darkyellow": "#f5c518", "gruvbox": "#fabd2f", "green": "#5B8C7D"}
+PALETTE_LINK = {"green": "#4A7B6C"}
+_EXTRA_KEYS = sorted({k for v in PALETTE_UI.values() for k in v})
+UI_KEYS = tuple(dict.fromkeys(("theme.primaryColor", "theme.linkColor", "theme.textColor", "theme.backgroundColor",
+                               "theme.secondaryBackgroundColor", "theme.borderColor", "theme.showWidgetBorder",
+                               "theme.linkUnderline", "theme.sidebar.primaryColor", "theme.sidebar.linkColor",
+                               *_EXTRA_KEYS, *CB_SAFE)))
+
+
+def themed_logo(accent: str) -> str:
+    """The sidebar logo with "IB" and "Seq" in the theme's accent colour ("lab" stays grey)."""
+    import re
+
+    from labseq.paths import cache_dir
+
+    accent = accent if re.fullmatch(r"#[0-9a-fA-F]{6}", accent or "") else "#D19A1F"
+    out = cache_dir("logo") / f"logo_{accent[1:].lower()}.svg"
+    if not out.exists():
+        svg = paths_data("logo.svg").read_text(encoding="utf-8")
+        out.write_text(svg.replace('fill="#D19A1F"', f'fill="{accent}"'), encoding="utf-8")
+    return str(out)
 
 
 def ui_options(name: str, accent: str = "", contrast: bool = False, cb_safe: bool = False) -> dict:
     """Streamlit theme options for the app theme, accent colour and accessibility modes."""
     pal = figure_style.palette(name) if figure_style.palette(name) in PALETTE_ACCENT else "light"
-    base = "light" if pal == "light" else "dark"
+    base = "light" if pal in figure_style.LIGHT_PALETTES else "dark"
     primary = accent or PALETTE_ACCENT[pal]
     if cb_safe and not accent:
         primary = "#0072B2" if base == "light" else "#56B4E9"
     opts: dict = {k: None for k in UI_KEYS}
     opts["theme.base"] = base
     opts["theme.primaryColor"] = primary
-    opts["theme.linkColor"] = primary
+    opts["theme.linkColor"] = primary if accent else PALETTE_LINK.get(pal, primary)
     opts.update(PALETTE_UI.get(pal, {}))
+    if any(k.startswith("theme.sidebar.") for k in PALETTE_UI.get(pal, {})):
+        opts["theme.sidebar.primaryColor"] = primary
+        opts["theme.sidebar.linkColor"] = opts["theme.linkColor"]
     if contrast:
         opts.update(HIGH_CONTRAST[base])
     if cb_safe:
@@ -145,15 +184,17 @@ def theme_picker() -> None:
         def _set_theme():
             # clicking the selected theme again clears the control: keep the theme then
             pal = st.session_state.get("app_palette") or figure_style.palette(name)
-            white = pal != "light" and st.session_state.get("app_white_plots")
+            white = pal not in figure_style.LIGHT_PALETTES and st.session_state.get("app_white_plots")
             st.session_state["app_theme"] = pal + ("_white_plots" if white else "")
             _save_prefs()
 
         st.segmented_control("Theme", list(figure_style.UI_PALETTES), key="app_palette",
                              format_func=figure_style.UI_PALETTES.get, on_change=_set_theme,
-                             help="Navy is a blue dark theme, Warm dark a brown one with a yellow-orange accent.")
+                             help="Navy is a blue dark theme, Warm dark a brown one with a yellow-orange accent, "
+                                  "IBlabSeq Dark Yellow the logo's charcoal and yellow, Gruvbox the warm retro "
+                                  "palette, Green a calm light sage theme.")
         st.toggle("Plots on white", key="app_white_plots", on_change=_set_theme,
-                  disabled=figure_style.palette(name) == "light",
+                  disabled=figure_style.palette(name) in figure_style.LIGHT_PALETTES,
                   help="With a dark theme, keep plots and heatmaps on white, as they will be published. "
                        "Exports are always on white.")
         ui._sync("ui_accent_pick", p["accent"] or PRIMARY)
@@ -267,7 +308,7 @@ def main() -> None:
         st.rerun()
     from streamlit import config
 
-    dark = figure_style.palette(p["name"]) != "light"
+    dark = figure_style.palette(p["name"]) not in figure_style.LIGHT_PALETTES
     primary = config.get_option("theme.primaryColor") or PRIMARY
     ui.tab_css(primary, config.get_option("theme.secondaryBackgroundColor") or ("#262730" if dark else "#f0f2f6"),
                ui.text_on(primary))
@@ -307,7 +348,7 @@ def main() -> None:
                 url_path="modules"))
     nav = st.navigation({("" if g == "Home" else g): v for g, v in sections.items() if v})
 
-    st.logo(str(paths_data("logo.svg")), icon_image=str(paths_data("logo_icon.svg")), size="large")
+    st.logo(themed_logo(primary), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
         cd = ws.chrom_data()
         if not rna and cd is not None:

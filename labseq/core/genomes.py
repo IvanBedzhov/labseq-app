@@ -20,7 +20,9 @@ BUILTIN = {
 # NCBI / Ensembl / UCSC names for link-outs
 UCSC_DB = {"hg38": "hg38", "mm10": "mm10", "mm39": "mm39", "sacCer3": "sacCer3"}
 ENSEMBL = {"hg38": "Homo_sapiens", "mm39": "Mus_musculus", "mm10": "Mus_musculus", "sacCer3": "Saccharomyces_cerevisiae"}
-ENSEMBL_HOST = {"mm10": "nov2020.archive.ensembl.org"}
+# Builds Ensembl no longer serves coordinates for (its GRCm38 archive was retired and now redirects to a help
+# page): link to the gene in the current Ensembl instead (gene IDs and names carry over).
+ENSEMBL_NO_COORDS = {"mm10"}
 ORGANISM = {"hg38": "Human", "mm10": "Mouse", "mm39": "Mouse", "sacCer3": "Yeast"}
 
 

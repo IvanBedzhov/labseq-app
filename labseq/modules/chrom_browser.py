@@ -138,6 +138,34 @@ def data_chroms(cd) -> list[str]:
     return sorted(have, key=GN.natural_key)
 
 
+def centre_gene(cd, chrom: str, start: int, end: int) -> str | None:
+    """Name of the gene in the middle of the view (overlapping the centre, else the nearest TSS)."""
+    if cd.genes is None:
+        return None
+    g = cd.genes.genes
+    g = g[g["chrom"].astype(str) == str(chrom)]
+    if g.empty:
+        return None
+    mid = (start + end) / 2
+    over = g[(g["start"] <= mid) & (g["end"] >= mid)]
+    pick = over if not over.empty else g
+    tss = pick["tss"] if "tss" in pick else pick["start"]
+    i = (tss - mid).abs().idxmin()
+    name = pick.loc[i, "gene_name"] if "gene_name" in pick else i
+    return str(name) if pd.notna(name) else str(i)
+
+
+def ensembl_gene_url(gene: str, species: str) -> str:
+    """The gene's page in the current Ensembl: stable ID directly, a name through Ensembl's search."""
+    from urllib.parse import quote
+
+    gene = str(gene).split(".")[0] if str(gene).upper().startswith("ENS") else str(gene)
+    if gene.upper().startswith("ENS"):
+        return f"https://www.ensembl.org/id/{gene}"
+    return f"https://www.ensembl.org/{species}/Search/Results?q={quote(gene)};site=ensembl;facet_species=" \
+           f"{quote(species.replace('_', ' '))}"
+
+
 def go_options(cd, genome, have: list[str], only: bool) -> list[str]:
     """Gene names for the Go to box ('Sox9  ·  11'), genes on chromosomes with data first."""
     if cd.genes is None:
@@ -465,9 +493,17 @@ class ChromBrowser(Module):
                                      "Genome Browser (opens a web page)")
             ens_c = re.sub(r"^chr", "", chrom)
             ens_c = {"M": "MT", "Mito": "Mito"}.get(ens_c, ens_c)
-            host = GN.ENSEMBL_HOST.get(build, "www.ensembl.org")
-            c[5].link_button("Ensembl", f"https://{host}/{GN.ENSEMBL[build]}/Location/View?r={ens_c}:{start + 1}-{end}",
-                             width="stretch", help="This place in Ensembl (opens a web page)")
+            if build in GN.ENSEMBL_NO_COORDS:
+                g = centre_gene(cd, chrom, start, end)
+                c[5].link_button("Ensembl", ensembl_gene_url(g, GN.ENSEMBL[build]) if g else
+                                 f"https://www.ensembl.org/{GN.ENSEMBL[build]}/Info/Index", width="stretch",
+                                 help=(f"{g} in Ensembl. " if g else "") + f"Ensembl no longer shows {build} "
+                                 "coordinates, so this opens the gene in the middle of the view in the current "
+                                 "Ensembl (opens a web page).")
+            else:
+                c[5].link_button("Ensembl", f"https://www.ensembl.org/{GN.ENSEMBL[build]}/Location/View?r="
+                                            f"{ens_c}:{start + 1}-{end}", width="stretch",
+                                 help="This place in Ensembl (opens a web page)")
         info = st.columns([3, 2], vertical_alignment="center")
         info[0].caption(f"Showing **{genome.shown(chrom, start, end)}** ({(end - start) / 1000:,.1f} kb)")
         if partial:
