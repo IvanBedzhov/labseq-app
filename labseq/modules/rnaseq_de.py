@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis.deseq import ENGINES, SHRINK_METHODS, TESTS, DEResult, DESettings, all_pairs, run_de
@@ -30,6 +31,10 @@ NUM = {
 }
 
 
+DE_KEYS = ("de_test", "de_engine", "de_factor", "de_ref", "de_tgt", "de_f2", "de_ref2", "de_tgt2", "de_covs",
+           "de_alpha", "de_lfc", "de_minc", "de_shrink_m", "de_lfctest", "de_indep", "de_pairs_ref")
+
+
 def guess_reference(levels: list[str]) -> int:
     """Index of the level that looks like a control group (WT, control, DMSO…), else 0."""
     for i, lvl in enumerate(levels):
@@ -50,7 +55,8 @@ def run_and_store(ws: Workspace, s: DESettings) -> str:
     counts = ws.active_counts()
     samples = ws.active_samples()
     res = ui.long_task(f"{ENGINES.get(s.engine, s.engine)}: {s.name}", run_de, counts, samples, s,
-                       ws.counts.gene_names, estimate=60)
+                       ws.counts.gene_names, estimate=60,
+                       memory_gb=RS.estimate_deseq2(*counts.shape))
     name = s.name if not s.covariates else f"{s.name} (+{', '.join(s.covariates)})"
     if s.engine == "limma":
         name += " [limma]"
@@ -87,6 +93,7 @@ class RnaseqDE(Module):
     def _setup(self, ws: Workspace, factors: list[str]) -> None:
         samples = ws.active_samples()
         with st.expander("New comparison", expanded=not ws.has("de"), icon=":material/add:"):
+            ui.undo_reset("de_", st.columns([1, 2])[0], keys=DE_KEYS)
             c = st.columns([3, 2])
             test = c[0].radio("What do you want to test?", list(TESTS), format_func=TESTS.get, key="de_test",
                               help="Two groups: e.g. KO vs WT. Interaction: is the KO effect different in treated "

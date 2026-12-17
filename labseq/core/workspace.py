@@ -43,6 +43,70 @@ class Workspace:
     style: FigureStyle = field(default_factory=FigureStyle)
     excluded: set[str] = field(default_factory=set)  # samples left out of QC and new analyses
     ui: dict[str, Any] = field(default_factory=dict)  # page state worth keeping (e.g. the open figure)
+    chrom: dict[str, Any] = field(default_factory=dict)  # dataset id (atac, atac-2, chip, ...) -> ChromData
+    assay: str = "rna"  # the assay the pages show: rna / chip / cutrun / atac
+    active: dict[str, str] = field(default_factory=dict)  # assay -> dataset id shown for it
+    history: list[dict] = field(default_factory=list)  # every analysis run, with its settings (labseq.history)
+    raw_counts: Any = None  # the counts before batch correction (CountData), to undo it
+
+    # ------------------------------------------------------------- chromatin
+    def datasets(self, assay: str | None = None) -> list[str]:
+        """Dataset ids of one assay (all chromatin datasets when ``assay`` is "all")."""
+        a = assay or self.assay
+        return [k for k, v in self.chrom.items() if a == "all" or getattr(v, "assay", k.split("-")[0]) == a]
+
+    def dataset_id(self, assay: str | None = None) -> str:
+        """The dataset shown for an assay (its first one unless another was picked)."""
+        a = assay or self.assay
+        d = self.active.get(a)
+        if d in self.chrom:
+            return d
+        ids = self.datasets(a)
+        return ids[0] if ids else a
+
+    def new_dataset_id(self, assay: str) -> str:
+        if assay not in self.chrom:
+            return assay
+        n = 2
+        while f"{assay}-{n}" in self.chrom:
+            n += 1
+        return f"{assay}-{n}"
+
+    def dataset_label(self, dsid: str) -> str:
+        from labseq.core.chromatin import ASSAY_SHORT
+
+        cd = self.chrom.get(dsid)
+        a = getattr(cd, "assay", dsid.split("-")[0])
+        name = getattr(cd, "label", "") or ""
+        return f"{ASSAY_SHORT.get(a, a)}: {name}" if name else (ASSAY_SHORT.get(a, a) + (
+            f" ({dsid.split('-')[1]})" if "-" in dsid else ""))
+
+    def chrom_data(self, dsid: str | None = None):
+        return self.chrom.get(dsid or self.dataset_id())
+
+    def chrom_kind(self, kind: str, dsid: str | None = None) -> str:
+        """Result-store name for a chromatin result kind of one dataset (e.g. ``cde@atac``)."""
+        return f"{kind}@{dsid or self.dataset_id()}"
+
+    def set_chrom(self, dsid: str, data) -> None:
+        """New chromatin data for one dataset: its earlier results are dropped, other datasets are kept."""
+        self.chrom[dsid] = data
+        a = getattr(data, "assay", dsid.split("-")[0])
+        self.active[a] = dsid
+        for k in [k for k in self.results if k.endswith(f"@{dsid}")]:
+            del self.results[k]
+        for k in [k for k in self.cache if k.startswith(f"chrom_{dsid}_")]:
+            del self.cache[k]
+        for k in [k for k, v in self.report.items() if k.startswith(f"chrom_{dsid}_")]:
+            del self.report[k]
+        self.note(f"loaded {dsid} data: {getattr(data, 'source', '')}")
+
+    def drop_chrom(self, dsid: str) -> None:
+        self.chrom.pop(dsid, None)
+        for k in [k for k in self.results if k.endswith(f"@{dsid}")]:
+            del self.results[k]
+        for k in [k for k in self.cache if k.startswith(f"chrom_{dsid}_")]:
+            del self.cache[k]
 
     # ------------------------------------------------------------- data kinds
     def has(self, kind: str) -> bool:
@@ -50,14 +114,28 @@ class Workspace:
             return self.counts is not None
         if kind == "samples":
             return self.samples is not None and self.samples.shape[1] > 0
+        cd = self.chrom_data()
+        if kind == "chrom":
+            return cd is not None
+        if kind == "chrom_counts":
+            return cd is not None and cd.counts is not None
+        if kind == "chrom_bigwig":
+            return cd is not None and bool(cd.bigwigs)
+        if kind == "chrom_genes":
+            return cd is not None and cd.genes is not None
+        if kind in ("cde", "peaksets", "motifs", "great"):
+            return bool(self.results.get(self.chrom_kind(kind)))
         return bool(self.results.get(kind))
 
     def store(self, kind: str) -> dict[str, Any]:
         return self.results.setdefault(kind, {})
 
     def put(self, kind: str, name: str, obj: Any) -> None:
+        from labseq import history
+
         self.store(kind)[name] = obj
         self.note(f"{kind}: {name}")
+        history.record(self, kind, name, obj)
 
     def note(self, msg: str) -> None:
         self.log.append(f"{datetime.now():%Y-%m-%d %H:%M} {msg}")
@@ -67,12 +145,14 @@ class Workspace:
         self.counts = counts
         self.samples = samples
         self.excluded = set()
-        saved_lists = self.results.get("genelists", {})
+        # chromatin results (kind@assay) and typed / pasted gene lists are still useful with new data
+        keep = {k: v for k, v in self.results.items() if k == "genelists" or "@" in k}
         self.results.clear()
-        if saved_lists:  # typed / pasted gene lists are still useful with new data
-            self.results["genelists"] = saved_lists
-        self.cache.clear()
-        self.report.clear()
+        self.results.update(keep)
+        for k in [k for k in self.cache if not k.startswith("chrom_")]:
+            del self.cache[k]
+        for k in [k for k in self.report if not k.startswith("chrom_")]:
+            del self.report[k]
         if counts is not None:
             self.note(f"loaded counts: {counts.source} ({counts.counts.shape[0]} genes x {counts.counts.shape[1]} samples)")
 

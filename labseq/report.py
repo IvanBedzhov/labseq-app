@@ -204,16 +204,110 @@ def methods_text(ws: Workspace) -> str:
                 "module membership (kME) is each gene's correlation with its module eigengene, and intramodular "
                 "connectivity (kWithin) the sum of its adjacencies to the other genes of the module.", ""]
 
+    out += _batch_methods(ws, refs)
+    out += _promoter_methods(ws, refs)
+    out += _chromatin_methods(ws, refs)
+
     out += ["### Software", "",
             f"IBlabSeq {__version__} (Python), PyDESeq2 {_ver('pydeseq2')}, gseapy {_ver('gseapy')}, "
             f"scipy {_ver('scipy')}, scikit-learn {_ver('scikit-learn')}, pandas {_ver('pandas')}, "
             f"plotly {_ver('plotly')}, matplotlib {_ver('matplotlib')}"
-            + (f" and PyWGCNA {_ver('PyWGCNA')}" if mods else "") + ".", ""]
+            + (f", PyWGCNA {_ver('PyWGCNA')}" if mods else "")
+            + (f", pybigtools {_ver('pybigtools')} and igv.js 3.8" if ws.chrom else "") + ".", ""]
     refs = list(dict.fromkeys(refs))
     if refs:
         out += ["### References", ""]
         out += [f"{i}. {REFERENCES[k]}" for i, k in enumerate(refs, 1)]
     return "\n".join(out).strip() + "\n"
+
+
+def _batch_methods(ws: Workspace, refs: list[str]) -> list[str]:
+    from labseq import history
+
+    done = [e for e in history.entries(ws) if e["kind"] == "batch"]
+    if not done:
+        return []
+    out = ["### Batch correction", ""]
+    for e in done:
+        p = e.get("params", {})
+        if e["name"].startswith("ComBat"):
+            refs.append("combatseq")
+            out.append(f"Counts were corrected for {p.get('batch')} with ComBat-seq (negative binomial model, "
+                       "re-implemented in Python following sva's ComBat_seq with shrink = FALSE)"
+                       + (f", keeping the differences between levels of {p.get('group')}" if p.get("group") else "")
+                       + "; the corrected counts were used for the analyses that followed.")
+        else:
+            refs.append("ruv")
+            out.append(f"{p.get('k', 1)} factor(s) of unwanted variation were estimated with RUVg from "
+                       f"{p.get('n_controls', '')} empirical control genes (expressed genes with the smallest "
+                       "between-group F statistic on log counts) and included as covariates in the "
+                       "differential expression model.")
+    return [*out, ""]
+
+
+def _promoter_methods(ws: Workspace, refs: list[str]) -> list[str]:
+    pm = ws.store("promoter_motifs")
+    if not pm:
+        return []
+    refs += ["cistarget", "jaspar", "bh"]
+    r = list(pm.values())[-1]
+    st_ = r.settings or {}
+    return ["### Motifs in promoters of differentially expressed genes", "",
+            f"Promoter sequences ({st_.get('up', 500)} bp upstream to {st_.get('down', 100)} bp downstream of the "
+            f"TSS, {st_.get('build', '')}) of the up- or down-regulated genes were scanned with JASPAR CORE "
+            f"vertebrate matrices (log-odds scores at least {st_.get('min_rel', 0.85):g} of the maximum, both "
+            "strands), as in cisTarget-style promoter enrichment. Each motif was tested for being in more target "
+            "promoters than promoters of unchanged genes (one-sided Fisher's exact test, Benjamini-Hochberg). "
+            + " ".join(f"{n}: {x.n_target} target and {x.n_background} background promoters." for n, x in
+                       list(pm.items())[:6]), ""]
+
+
+def _chromatin_methods(ws: Workspace, refs: list[str]) -> list[str]:
+    from labseq.core.chromatin import ASSAYS
+
+    if not ws.chrom:
+        return []
+    out = ["### Chromatin data (ChIP-seq, CUT&RUN, ATAC-seq)", ""]
+    for dsid, cd in ws.chrom.items():
+        name = f"{ASSAYS.get(cd.assay, cd.assay)}" + (f" ({cd.label})" if getattr(cd, "label", "") else "")
+        n_peaks = len(cd.consensus) if cd.consensus is not None else 0
+        line = (f"**{name}.** {len(cd.samples)} samples; {cd.source or 'peaks and bigWig signal'}. "
+                f"Genome: {cd.genome_name or cd.genome_build or 'from the input files'}. ")
+        if n_peaks:
+            line += (f"Peaks of all samples were merged into {n_peaks:,} consensus regions; reads per region "
+                     f"were {cd.counts_source or 'taken from the featureCounts table'}. ")
+        if cd.genes is not None:
+            refs.append("chipseeker")
+            line += "Regions were assigned to the nearest gene TSS and to promoter, exon, intron or distal features. "
+        cde = ws.results.get(f"cde@{dsid}", {})
+        if cde:
+            refs += ["deseq2", "pydeseq2", "diffbind", "bh"]
+            r = next(iter(cde.values()))
+            s_ = r.settings
+            line += (f"Differential signal ({', '.join(cde)}) was tested with DESeq2 (PyDESeq2 {_ver('pydeseq2')}) "
+                     f"on the consensus counts as in DiffBind (design {s_.design}; adjusted p < {s_.alpha:g}, "
+                     f"|log2FC| ≥ {s_.lfc_threshold:g})"
+                     + ("; size factors from spike-in reads" if getattr(cd, "use_spikein", False) else "") + ". ")
+        mot = ws.results.get(f"motifs@{dsid}", {})
+        if mot:
+            refs += ["jaspar", "homer"]
+            m = next(iter(mot.values()))
+            w = (m.settings or {}).get("width", 200)
+            line += (f"Known motifs (JASPAR CORE) were counted in {w} bp around region centres and compared "
+                     "with GC-matched background regions (Fisher's exact test, Benjamini-Hochberg), as in HOMER's "
+                     "known-motif analysis. ")
+        if ws.results.get(f"great@{dsid}"):
+            refs.append("great")
+            line += ("Gene ontology of regions used GREAT's basal-plus-extension rule and a binomial test over "
+                     "the genome fraction of each term's regulatory domains. ")
+        if cd.bigwigs:
+            refs += ["deeptools", "pybigtools"]
+            line += "Signal profiles and heatmaps were computed from the bigWig files in bins around regions."
+        out += [line.strip(), ""]
+    if ws.store("integration"):
+        out += ["Datasets were integrated by linking regions to genes (promoter ± 2 kb, nearest gene or within "
+                "50 kb, as chosen) and comparing fold changes across assays.", ""]
+    return out
 
 
 def methods_plain(ws: Workspace) -> str:
@@ -338,4 +432,162 @@ def build_zip(ws: Workspace, figure_formats: tuple[str, ...] = ("svg", "pdf")) -
             for fmt in figure_formats:
                 z.writestr(f"figures/{slug(item.title)}.{fmt}", to_bytes(item.static(), fmt))
         z.writestr("log.txt", "\n".join(ws.log))
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------- Excel bundle
+
+
+def _sheet_name(name: str, used: set[str]) -> str:
+    import re
+
+    base = re.sub(r"[\[\]:*?/\\]", " ", name).strip()[:31] or "Sheet"
+    out, i = base, 2
+    while out.lower() in used:
+        suffix = f" ({i})"
+        out = base[: 31 - len(suffix)] + suffix
+        i += 1
+    used.add(out.lower())
+    return out
+
+
+def tables(ws: Workspace) -> list[tuple[str, pd.DataFrame, bool]]:
+    """Every result table of the project: (name, table, keep index)."""
+    out: list[tuple[str, pd.DataFrame, bool]] = []
+    if ws.samples is not None:
+        out.append(("Samples", ws.samples, True))
+    for name, r in ws.store("de").items():
+        out.append((f"DE {name}", r.table, True))
+    for name, r in ws.store("ora").items():
+        if getattr(r, "table", None) is not None and not r.table.empty:
+            out.append((f"GO-ORA {name}", r.table, False))
+    for name, r in ws.store("gsea").items():
+        if getattr(r, "table", None) is not None and not r.table.empty:
+            out.append((f"GSEA {name}", r.table, False))
+    for name, r in ws.store("activity").items():
+        t = r.get("table") if isinstance(r, dict) else getattr(r, "table", None)
+        if isinstance(t, pd.DataFrame):
+            out.append((f"TF activity {name}", t, True))
+    for name, r in ws.store("promoter_motifs").items():
+        out.append((f"Promoter motifs {name}", r.table, True))
+    for name, r in ws.store("scores").items():
+        t = getattr(r, "scores", r if isinstance(r, pd.DataFrame) else None)
+        if isinstance(t, pd.DataFrame):
+            out.append((f"Scores {name}", t, True))
+    for name, r in ws.store("modules").items():
+        t = getattr(r, "genes", None)
+        if isinstance(t, pd.DataFrame):
+            out.append((f"WGCNA genes {name}", t, True))
+    for name, g in ws.store("genelists").items():
+        out.append((f"List {name}", pd.DataFrame({"gene": list(g.genes)}), False))
+    for dsid, cd in ws.chrom.items():
+        label = ws.dataset_label(dsid)
+        if cd.consensus is not None:
+            out.append((f"{label} peaks", cd.consensus, True))
+        for name, r in ws.results.get(f"cde@{dsid}", {}).items():
+            out.append((f"{label} diff {name}", r.table, True))
+        for kind, title in (("motifs", "motifs"), ("great", "GREAT")):
+            for name, r in ws.results.get(f"{kind}@{dsid}", {}).items():
+                t = getattr(r, "table", None)
+                if isinstance(t, pd.DataFrame):
+                    out.append((f"{label} {title} {name}", t, kind != "great"))
+    return out
+
+
+def build_xlsx(ws: Workspace) -> bytes:
+    """One Excel workbook, one sheet per analysis, plus a contents sheet and the methods."""
+    buf = io.BytesIO()
+    items = tables(ws)
+    used: set[str] = {"contents", "methods"}
+    names = [_sheet_name(n, used) for n, _, _ in items]
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        toc = pd.DataFrame({"Sheet": names, "Analysis": [n for n, _, _ in items],
+                            "Rows": [len(t) for _, t, _ in items]})
+        toc.to_excel(xw, sheet_name="Contents", index=False)
+        for sheet, (_, t, keep) in zip(names, items, strict=True):
+            t = t.copy()
+            for c in t.columns:  # Excel cannot hold lists / sets
+                if t[c].dtype == object and t[c].map(lambda v: isinstance(v, (list, set, tuple))).any():
+                    t[c] = t[c].map(lambda v: ";".join(map(str, v)) if isinstance(v, (list, set, tuple)) else v)
+            t.head(1_000_000).to_excel(xw, sheet_name=sheet, index=keep)
+        pd.DataFrame({"Methods": methods_plain(ws).splitlines()}).to_excel(xw, sheet_name="Methods", index=False)
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------- PDF report
+
+
+def _text_pages(pdf, title: str, text: str, width: int = 100, lines_per_page: int = 58) -> None:
+    import textwrap
+
+    import matplotlib.pyplot as plt
+
+    wrapped: list[str] = []
+    for para in text.splitlines():
+        wrapped += textwrap.wrap(para, width) or [""]
+    for i in range(0, max(1, len(wrapped)), lines_per_page):
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(0.07, 0.96, title if i == 0 else f"{title} (continued)", fontsize=13, weight="bold", va="top")
+        fig.text(0.07, 0.93, "\n".join(wrapped[i:i + lines_per_page]), fontsize=8.2, va="top", family="DejaVu Sans")
+        pdf.savefig(fig)
+        plt.close(fig)
+
+
+def build_pdf(ws: Workspace, title: str | None = None) -> bytes:
+    """The report as a PDF: cover with a summary, the report figures (or standard ones), tables and methods."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    from labseq import static_plots as S
+
+    title = title or ws.project_name
+    buf = io.BytesIO()
+    with PdfPages(buf) as pdf:
+        lines = [f"IBlabSeq {__version__} · {datetime.now():%d %B %Y %H:%M}", ""]
+        if ws.counts is not None:
+            lines.append(f"RNA-seq: {ws.counts.counts.shape[1]} samples, {ws.counts.counts.shape[0]:,} genes "
+                         f"({ws.counts.source}).")
+        for name, r in ws.store("de").items():
+            sm = r.summary()
+            lines.append(f"  {name}: {sm['tested']:,} genes tested, {sm['up']:,} up, {sm['down']:,} down.")
+        for dsid, cd in ws.chrom.items():
+            n = len(cd.consensus) if cd.consensus is not None else 0
+            lines.append(f"{ws.dataset_label(dsid)}: {len(cd.samples)} samples, {n:,} consensus peaks.")
+            for name, r in ws.results.get(f"cde@{dsid}", {}).items():
+                sm = r.summary()
+                lines.append(f"  {name}: {sm['up']:,} up, {sm['down']:,} down.")
+        for kind, label in (("ora", "Over-representation"), ("gsea", "GSEA"), ("activity", "TF activity"),
+                            ("modules", "Co-expression modules")):
+            if ws.store(kind):
+                lines.append(f"{label}: {', '.join(list(ws.store(kind))[:4])}.")
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(0.07, 0.93, title, fontsize=22, weight="bold", va="top")
+        fig.text(0.07, 0.86, "\n".join(lines), fontsize=10, va="top")
+        pdf.savefig(fig)
+        plt.close(fig)
+        items = [i for i in ws.report.values() if i.static is not None]
+        if not items:  # nothing collected: the standard figure of each comparison
+            for name, r in ws.store("de").items():
+                s_ = r.settings
+                items.append(type("I", (), {"title": f"Volcano: {name}", "section": "Differential expression",
+                                            "static": (lambda r=r, s_=s_: S.volcano(
+                                                r.table, alpha=s_.alpha, lfc=s_.lfc_threshold, title=r.name,
+                                                n_labels=10)), "text": ""})())
+        for it in items:
+            try:
+                f = it.static()
+            except Exception:  # noqa: BLE001 - a figure that cannot be redrawn is skipped
+                continue
+            f.suptitle(f"{it.section}: {it.title}", fontsize=9, y=0.995)
+            pdf.savefig(f, bbox_inches="tight")
+            plt.close(f)
+        for name, r in list(ws.store("de").items())[:6]:
+            cols = [c for c in ("gene_name", "baseMean", "log2FoldChange", "padj") if c in r.table]
+            top = r.significant().head(40)[cols]
+            txt = top.to_string(float_format=lambda x: f"{x:.3g}") if len(top) else "No significant genes."
+            _text_pages(pdf, f"Top genes: {name}", txt, width=120)
+        _text_pages(pdf, "Methods", methods_plain(ws))
     return buf.getvalue()

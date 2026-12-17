@@ -90,17 +90,70 @@ REFS: dict[str, Ref] = {
 }
 
 # tools used by each page (module id); the bottom of the page lists these papers
+REFS.update({
+    "macs": Ref("MACS (peak calling)", "Zhang Y et al. Model-based analysis of ChIP-Seq (MACS). Genome Biol 9, R137 "
+            "(2008).", "10.1186/gb-2008-9-9-r137"),
+    "nfcore_chip": Ref("nf-core pipelines", "Ewels PA et al. The nf-core framework for community-curated "
+                       "bioinformatics pipelines. Nat Biotechnol 38, 276-278 (2020).", "10.1038/s41587-020-0439-x"),
+    "diffbind": Ref("Differential binding (DiffBind approach)", "Ross-Innes CS et al. Differential oestrogen "
+                    "receptor binding is associated with clinical outcome in breast cancer. Nature 481, 389-393 "
+                    "(2012).", "10.1038/nature10730"),
+    "chipseeker": Ref("Peak annotation (ChIPseeker approach)", "Yu G, Wang LG, He QY. ChIPseeker: an R/Bioconductor "
+                      "package for ChIP peak annotation, comparison and visualization. Bioinformatics 31, 2382-2383 "
+                      "(2015).", "10.1093/bioinformatics/btv145"),
+    "deeptools": Ref("Profile plots and heatmaps (deepTools approach)", "Ramírez F et al. deepTools2: a next "
+                     "generation web server for deep-sequencing data analysis. Nucleic Acids Res 44, W160-W165 "
+                     "(2016).", "10.1093/nar/gkw257"),
+    "encode_atac": Ref("ATAC-seq QC (FRiP, TSS enrichment)", "ENCODE Project Consortium. ATAC-seq data standards "
+                       "and processing pipeline.", url="https://www.encodeproject.org/atac-seq/"),
+    "igv": Ref("Genome browser (igv.js)", "Robinson JT, Thorvaldsdóttir H, Turner D, Mesirov JP. igv.js: an "
+               "embeddable JavaScript implementation of the Integrative Genomics Viewer (IGV). Bioinformatics 39, "
+               "btac830 (2023).", "10.1093/bioinformatics/btac830"),
+    "jaspar": Ref("JASPAR motifs", "Rauluseviciute I et al. JASPAR 2024: 20th anniversary of the open-access "
+                  "database of transcription factor binding profiles. Nucleic Acids Res 52, D174-D182 (2024).",
+                  "10.1093/nar/gkad1059"),
+    "homer": Ref("Known-motif enrichment (HOMER approach)", "Heinz S et al. Simple combinations of lineage-determining "
+                 "transcription factors prime cis-regulatory elements required for macrophage and B cell "
+                 "identities. Mol Cell 38, 576-589 (2010).", "10.1016/j.molcel.2010.05.004"),
+    "chromvar": Ref("chromVAR (TF activity)", "Schep AN, Wu B, Buenrostro JD, Greenleaf WJ. chromVAR: inferring "
+                    "transcription-factor-associated accessibility from single-cell epigenomic data. Nat Methods 14, "
+                    "975-978 (2017).", "10.1038/nmeth.4401"),
+    "great": Ref("GREAT (region GO)", "McLean CY et al. GREAT improves functional interpretation of cis-regulatory "
+                 "regions. Nat Biotechnol 28, 495-501 (2010).", "10.1038/nbt.1630"),
+    "combatseq": Ref("ComBat-seq (batch correction)", "Zhang Y, Parmigiani G, Johnson WE. ComBat-seq: batch effect "
+                     "adjustment for RNA-seq count data. NAR Genom Bioinform 2, lqaa078 (2020).",
+                     "10.1093/nargab/lqaa078"),
+    "ruv": Ref("RUVg (unwanted variation)", "Risso D, Ngai J, Speed TP, Dudoit S. Normalization of RNA-seq data using "
+               "factor analysis of control genes or samples. Nat Biotechnol 32, 896-902 (2014).", "10.1038/nbt.2931"),
+    "cistarget": Ref("Motif enrichment in promoters (cisTarget approach)", "Aibar S et al. SCENIC: single-cell "
+                     "regulatory network inference and clustering. Nat Methods 14, 1083-1086 (2017).",
+                     "10.1038/nmeth.4463"),
+    "encode": Ref("ENCODE (example data)", "ENCODE Project Consortium et al. Expanded encyclopaedias of DNA elements "
+                  "in the human and mouse genomes. Nature 583, 699-710 (2020).", "10.1038/s41586-020-2493-4"),
+    "pybigtools": Ref("bigWig reading (pybigtools)", "Huey JD, Abdennur N. Bigtools: a high-performance BigWig and "
+                      "BigBed library in Rust. Bioinformatics 40, btae350 (2024).", "10.1093/bioinformatics/btae350"),
+})
+
 PAGE_REFS: dict[str, list[str]] = {
+    "chrom_import": ["nfcore_chip", "macs"],
+    "chrom_qc": ["encode_atac", "pybigtools"],
+    "chrom_peaks": ["nfcore_chip"],
+    "chrom_diff": ["deseq2", "pydeseq2", "diffbind"],
+    "chrom_annot": ["chipseeker"],
+    "chrom_signal": ["deeptools", "pybigtools"],
+    "chrom_browser": ["igv", "pybigtools"],
+    "chrom_motifs": ["jaspar", "homer", "chromvar"],
+    "chrom_great": ["great"],
     "import": ["nfcore", "deseq2"],
     "overview": ["pydeseq2", "deseq2", "limma"],
     "gene_lists": ["hcop"],
-    "rnaseq_qc": ["deseq2", "pydeseq2", "scipy"],
+    "rnaseq_qc": ["deseq2", "pydeseq2", "scipy", "combatseq", "ruv"],
     "rnaseq_de": ["pydeseq2", "deseq2", "apeglm", "limma", "voom", "bh"],
     "compare_de": ["rrho", "upset", "scipy"],
     "coexpression": ["wgcna", "pywgcna", "dynamictreecut", "deseq2"],
     "enrich_ora": ["enrichr", "gseapy", "msigdb", "hcop", "bh"],
     "enrich_gsea": ["gsea", "gseapy", "enrichr", "msigdb"],
-    "tf_activity": ["decoupler", "collectri", "progeny", "scipy"],
+    "tf_activity": ["decoupler", "collectri", "progeny", "cistarget", "jaspar", "scipy"],
     "signature_scores": ["gsva", "ssgsea", "enrichr", "scipy"],
     "figure_studio": ["matplotlib", "plotly", "seaborn", "cividis", "upset"],
     "report": ["deseq2", "pydeseq2", "limma", "gseapy"],

@@ -17,8 +17,69 @@ NEXT = {
 }
 
 
+CHROM_NEXT = {
+    "chrom_import": "Load peaks, bigWigs and counts (or the example data)",
+    "chrom_qc": "Check sample quality (FRiP, TSS enrichment, PCA)",
+    "chrom_diff": "Find differential peaks between your groups",
+    "chrom_annot": "Annotate the peaks with genes",
+    "chrom_signal": "Plot signal profiles and heatmaps",
+    "chrom_motifs": "Look for enriched motifs",
+    "integrate": "Combine RNA-seq and chromatin datasets",
+}
+
+
+def chrom_overview(ws: Workspace) -> None:
+    from labseq import chromui as CU
+
+    cd = ws.chrom_data()
+    st.title(f"{CU.assay_name(ws)} overview")
+    done = ui.workflow_done(ws)
+    todo = [k for k, v in done.items() if not v and k in ui.PAGES]
+    if todo:
+        c = st.columns([4, 1])
+        c[0].info(f"**Next step:** {CHROM_NEXT[todo[0]]}.", icon=":material/assistant_navigation:")
+        c[1].page_link(ui.PAGES[todo[0]], label="Go", icon=":material/arrow_forward:")
+    if cd is None:
+        st.write("Analyse ChIP-seq, CUT&RUN or ATAC-seq results: quality control, consensus peaks and overlaps, "
+                 "differential peaks, annotation, profile plots and heatmaps, a genome browser, motifs, GO for "
+                 "regions and the link to RNA-seq. Start by importing an nf-core results folder or the example data.")
+        return
+    c = st.columns(5)
+    c[0].metric("Samples", len(cd.samples))
+    c[1].metric("Consensus peaks", f"{len(cd.consensus):,}" if cd.consensus is not None else "none")
+    c[2].metric("Comparisons", len(CU.store(ws, "cde")))
+    c[3].metric("Peak sets", len(CU.store(ws, "peaksets")))
+    c[4].metric("Figures in report", len(ws.report))
+    st.caption(f"Data: {cd.source}")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.subheader("Samples")
+        st.markdown("**group**: " + ", ".join(f"{k} ({v})" for k, v in cd.groups().value_counts().items()))
+        with st.expander("Sample sheet"):
+            st.dataframe(cd.samples, width="stretch")
+    with right:
+        st.subheader("Differential peaks")
+        store = CU.store(ws, "cde")
+        if not store:
+            st.caption("No comparison yet.")
+        else:
+            rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()}} for n, r in store.items()]
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    other = [(f"cde@{a}", n) for a, n in ws.chrom.items() if a != ws.assay]
+    if other or ws.counts is not None:
+        st.subheader("Other data in this project")
+        if ws.counts is not None:
+            st.markdown(f"- RNA-seq: {ws.counts.counts.shape[1]} samples, {len(ws.store('de'))} comparisons")
+        for a, d in ws.chrom.items():
+            if a != ws.assay:
+                st.markdown(f"- {CU.ASSAY_SHORT[a]}: {CU.summary_line(d)}")
+
+
 class Overview(Module):
     def render(self, ws: Workspace) -> None:
+        if ws.assay != "rna":
+            chrom_overview(ws)
+            return
         st.title(ws.project_name if ws.counts is not None else "Welcome to IBlabSeq")
         done = ui.workflow_done(ws)
         todo = [k for k, v in done.items() if not v]

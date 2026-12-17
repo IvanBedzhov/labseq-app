@@ -43,6 +43,9 @@ def load(ws: Workspace, data: bytes) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"The project file could not be read ({e}).") from e
     saved = state["workspace"]
+    saved.setdefault("chrom", {})  # projects saved before chromatin support
+    saved.setdefault("assay", "rna")
+    saved.setdefault("active", {})
     for k, v in saved.items():
         setattr(ws, k, v)
     ws.cache = {}
@@ -76,7 +79,7 @@ def clean_folder(folder: str | Path) -> Path:
     return path
 
 
-def pick_folder(start: str | Path | None = None) -> str | None:
+def pick_folder(start: str | Path | None = None, prompt: str = "Folder for IBlabSeq projects") -> str | None:
     """Open the computer's own folder picker (macOS, Windows, or Linux with zenity). Returns the chosen path,
     or None when it was cancelled or no picker is available."""
     import shutil
@@ -86,17 +89,20 @@ def pick_folder(start: str | Path | None = None) -> str | None:
     start = str(start or default_folder())
     try:
         if sys.platform == "darwin":
-            script = ('set p to POSIX path of (choose folder with prompt "Folder for IBlabSeq projects"'
+            script = (f'set p to POSIX path of (choose folder with prompt "{prompt}"'
                       + (f' default location (POSIX file "{start}")' if Path(start).is_dir() else "") + ")")
             out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
         elif sys.platform == "win32":
             ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
-                  "$d.Description='Folder for IBlabSeq projects';$d.ShowNewFolderButton=$true;"
+                  f"$d.Description='{prompt}';$d.ShowNewFolderButton=$true;"
                   "if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}")
             out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
                                  timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif shutil.which("zenity"):
-            out = subprocess.run(["zenity", "--file-selection", "--directory", f"--filename={start}/"],
+            out = subprocess.run(["zenity", "--file-selection", "--directory", f"--title={prompt}",
+                                  f"--filename={start}/"], capture_output=True, text=True, timeout=600)
+        elif shutil.which("kdialog"):
+            out = subprocess.run(["kdialog", "--getexistingdirectory", start, "--title", prompt],
                                  capture_output=True, text=True, timeout=600)
         else:
             return None
@@ -106,11 +112,41 @@ def pick_folder(start: str | Path | None = None) -> str | None:
     return path.rstrip("/\\") or path if out.returncode == 0 and path else None
 
 
+def pick_file(start: str | Path | None = None, prompt: str = "File to add") -> str | None:
+    """Open the computer's own file picker. Returns the chosen file's path, or None."""
+    import shutil
+    import subprocess
+    import sys
+
+    start = str(start or Path.home())
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["osascript", "-e", f'set p to POSIX path of (choose file with prompt "{prompt}")'],
+                                 capture_output=True, text=True, timeout=600)
+        elif sys.platform == "win32":
+            ps = ("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;"
+                  f"$d.Title='{prompt}';if($d.ShowDialog() -eq 'OK'){{Write-Output $d.FileName}}")
+            out = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
+                                 timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif shutil.which("zenity"):
+            out = subprocess.run(["zenity", "--file-selection", f"--title={prompt}", f"--filename={start}/"],
+                                 capture_output=True, text=True, timeout=600)
+        elif shutil.which("kdialog"):
+            out = subprocess.run(["kdialog", "--getopenfilename", start, "--title", prompt],
+                                 capture_output=True, text=True, timeout=600)
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = out.stdout.strip()
+    return path if out.returncode == 0 and path else None
+
+
 def can_pick_folder() -> bool:
     import shutil
     import sys
 
-    return sys.platform in ("darwin", "win32") or bool(shutil.which("zenity"))
+    return sys.platform in ("darwin", "win32") or bool(shutil.which("zenity") or shutil.which("kdialog"))
 
 
 def save_to(ws: Workspace, folder: str | Path, name: str, widgets: dict[str, Any] | None = None) -> Path:
@@ -185,7 +221,7 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
                      help="Pick the folder with your computer's own folder window.")
         name = st.text_input("File name", key="proj_name")
         if st.button("Save project", key="proj_save_btn", icon=":material/save:", width="stretch",
-                     type="primary", disabled=ws.counts is None):
+                     type="primary", disabled=ws.counts is None and not ws.chrom):
             try:
                 path = save_to(ws, folder, name, ui.widget_values())
             except ValueError as e:
@@ -196,7 +232,7 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
         st.download_button("Download a copy instead", data=lambda: dump(ws, ui.widget_values()),
                            file_name=f"{ui.slug(name) or 'analysis'}{EXT}", mime="application/octet-stream",
                            icon=":material/download:", key="proj_dl_btn", width="stretch",
-                           disabled=ws.counts is None, help="Saves through the browser, into your Downloads folder.")
+                           disabled=ws.counts is None and not ws.chrom, help="Saves through the browser, into your Downloads folder.")
         st.divider()
         found = projects_in(folder)
         if found:

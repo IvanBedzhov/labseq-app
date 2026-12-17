@@ -27,7 +27,15 @@ DATA_KINDS = {
     "samples": "a sample sheet with groups (Import data)",
     "de": "a differential expression result (Differential expression)",
     "genelists": "a saved gene list (Gene lists, or save one from any plot)",
+    "chrom": "peaks or bigWig signal for this assay (Import peaks & signal)",
+    "chrom_counts": "a consensus peak count table (Import peaks & signal, or build one from the bigWigs)",
+    "chrom_bigwig": "bigWig signal files (Import peaks & signal)",
+    "chrom_genes": "gene models from a GTF file (Import peaks & signal)",
+    "cde": "a differential peak result (Differential peaks)",
 }
+
+ALL_ASSAYS = ("rna", "chip", "cutrun", "atac")
+CHROM_ASSAYS = ("chip", "cutrun", "atac")
 
 
 @dataclass
@@ -41,6 +49,7 @@ class Module:
     provides: tuple[str, ...] = ()
     order: int = 100
     builtin: bool = True
+    assays: tuple[str, ...] = ("rna",)  # assays whose navigation shows this page (see ALL_ASSAYS)
 
     def missing(self, ws: Workspace) -> list[str]:
         return [k for k in self.requires if not ws.has(k)]

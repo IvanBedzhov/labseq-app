@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import plots as P
+from labseq import resources as RS
 from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis import coexpression as CX
@@ -23,6 +24,8 @@ def _stars(p: float) -> str:
 
 
 def _settings(ws: Workspace) -> tuple[str, tuple] | None:
+    ui.undo_reset("cx_", st.columns([1, 2])[0],
+                  keys=("cx_n", "cx_power", "cx_min", "cx_deep", "cx_signed", "cx_merge"))
     c = st.columns(5)
     n_genes = c[0].number_input("Most variable genes", 500, 10000, 2000, 500, key="cx_n",
                                 help="More genes take longer (time grows with the square).")
@@ -56,7 +59,8 @@ class Coexpression(Module):
             values = transformed(ws, 10, "vst")
             try:
                 res = ui.long_task("Building the WGCNA network", CX.find_modules, values, ws.counts.gene_names,
-                                   *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4)
+                                   *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4,
+                                   memory_gb=RS.estimate_wgcna(int(args[0]), values.shape[1]))
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="The co-expression network could not be built")
                 return
@@ -75,8 +79,9 @@ class Coexpression(Module):
         me = res.eigengenes.copy()
         me.index = [res.label(m) for m in me.index]
         sizes = {res.label(m): int(s) for m, s in res.sizes.items()}
-        t_net, t_tom, t_trait, t_mod = ui.tabs(["Network", "Topological overlap", "Modules and traits",
-                                                "Module explorer"])
+        t_net, t_tom, t_trait, t_mod, t_all, t_go = ui.tabs(["Network", "Topological overlap",
+                                                             "Modules and traits", "Module explorer", "All modules",
+                                                             "Module GO"])
 
         with t_net:
             ui.figure(ws, "cx_power", P.soft_threshold(res.fit, res.power),
@@ -103,17 +108,36 @@ class Coexpression(Module):
             traits = CX.trait_table(samples, cols) if cols else pd.DataFrame(index=samples.index)
             if cols and not traits.empty:
                 r, p = CX.module_trait(me, traits)
-                text = r.round(2).astype(str) + p.map(_stars)
-                rlab = r.rename(index=lambda m: f"{m} ({sizes.get(m, 0)})")
-                text.index = rlab.index
                 clus = st.toggle("Cluster modules", False, key="cx_trait_cluster")
-                ui.figure(ws, "cx_trait", P.module_heatmap(rlab, "Module-trait correlation", True, "r", text=text,
-                                                           cluster_rows=clus, cluster_cols=False),
-                          lambda: S.module_heatmap(rlab, "Module-trait correlation", True, "r", text=text,
-                                                   cluster_rows=clus, cluster_cols=False),
-                          section=SECTION, title="Module-trait correlation",
-                          caption="Pearson r between each module's eigengene (its first principal component) and "
-                                  "each trait; groups are coded 0/1. * p < 0.05, ** p < 0.01, *** p < 0.001.")
+                if clus and len(r) > 2:
+                    from scipy.cluster.hierarchy import leaves_list, linkage
+
+                    o = leaves_list(linkage(r.values, "average"))
+                    r, p = r.iloc[o], p.iloc[o]
+                rlab = r.rename(index=lambda m: f"{m} ({sizes.get(m, 0)})")
+                plab = p.rename(index=lambda m: f"{m} ({sizes.get(m, 0)})")
+                ev = ui.figure(ws, "cx_trait", P.module_trait_map(rlab, plab),
+                               lambda: S.module_trait_map(rlab, plab), section=SECTION,
+                               title="Module-trait relationships", select=True,
+                               caption="Pearson r between each module's eigengene (its first principal component) "
+                                       "and each trait, p-value in brackets; groups are coded 0/1. Click a cell to "
+                                       "open that module below (and in the Module explorer).")
+                clicked = None
+                try:
+                    pts = ev.selection.points if ev and ev.selection else []
+                    clicked = str(pts[0].get("y")) if pts else None
+                except (AttributeError, IndexError, KeyError):
+                    clicked = None
+                order = list(r.abs().max(axis=1).sort_values(ascending=False).index)
+                pick = st.pills("Open a module (strongest link to a trait first)", order, key="cx_trait_open",
+                                selection_mode="single")
+                target = (clicked.rsplit(" (", 1)[0] if clicked else None) or pick
+                if target in sizes:
+                    st.session_state["cx_mod"] = target
+                    with st.container(border=True):
+                        self._module_view(ws, res, values, samples, target, f"cx_tr_{ui.slug(target)}")
+                        st.caption("More for this module (hub genes, network, saving) in the **Module explorer** "
+                                   "tab.")
             if len(me) >= 2:
                 adj, _tree = CX.eigengene_network(me)
                 ui.figure(ws, "cx_menet", P.module_heatmap(adj, "Eigengene adjacency", False, "adjacency",
@@ -139,21 +163,47 @@ class Coexpression(Module):
             m_lab = st.selectbox("Module", labels, key="cx_mod", format_func=lambda x: f"{x} ({sizes[x]} genes)")
             m = int(m_lab.split()[0][1:])
             genes = res.genes[res.genes["module"] == m].sort_values("kME", ascending=False).copy()
+            self._module_view(ws, res, values, samples, m_lab, f"cx_mx_{m}")
             num_traits = [c for c in traits.columns] if cols else []
             if num_traits:
-                tr = st.selectbox("Trait for gene significance", num_traits, key="cx_gs_trait")
+                c = st.columns([2, 1, 1])
+                tr = c[0].selectbox("Trait for gene significance", num_traits, key="cx_gs_trait")
+                n_lab = c[1].number_input("Label hub genes", 0, 100, 10, key=f"cx_gs_nlab_{m}")
+                signed = c[2].toggle("Signed (kME, r)", True, key=f"cx_gs_signed_{m}",
+                                     help="Off: absolute values, as in WGCNA's verboseScatterplot.")
                 genes["GS"] = CX.gene_significance(values, genes, traits[tr]).values
-                ui.figure(ws, f"cx_mmgs_{m}", P.mm_vs_gs(genes, m_lab, tr, CX.color_hex(m)),
-                          lambda: S.mm_vs_gs(genes, m_lab, tr, CX.color_hex(m)), section=SECTION,
-                          title=f"{m_lab}: module membership vs gene significance",
-                          caption="Genes that are both central to the module (high |kME|) and correlated with the "
-                                  "trait (high |GS|) sit top right; a positive overall correlation means the module "
-                                  "as a whole tracks the trait.")
+                hub = genes.assign(score=genes["kME"].abs() * genes["GS"].abs()).sort_values("score", ascending=False)
+                hub_key = f"cx_hubtbl_{m}"
+                picked = ui.table_picks(hub_key)
+                ui.figure(ws, f"cx_mmgs_{m}", P.kme_gs(genes, m_lab, tr, CX.color_hex(m), int(n_lab), signed=signed,
+                                                       highlight=picked),
+                          lambda: S.kme_gs(genes, m_lab, tr, CX.color_hex(m), int(n_lab), signed=signed,
+                                           highlight=picked),
+                          section=SECTION, title=f"{m_lab}: module membership vs gene significance",
+                          caption="Genes that are both central to the module (high kME) and correlated with the "
+                                  "trait (high GS) are its trait-related hub genes; the labelled genes score "
+                                  "highest on |kME| x |GS|. Genes you tick in the hub table below are ringed in "
+                                  "red.")
+                st.markdown(f"**Hub genes of {m_lab}** for {tr} (|kME| x |GS|)")
+                ui.gene_table(hub.set_index("gene_id")[["gene_name", "kME", "GS", "kWithin", "score"]].head(50),
+                              hub_key, title="Top 50 hub genes", what="genes", height=260,
+                              show_label="Show the genes I tick on the plot",
+                              download_name=f"hub genes {m_lab} {tr}",
+                              column_config={c_: st.column_config.NumberColumn(format="%.2f")
+                                             for c_ in ("kME", "GS", "score")})
             else:
-                st.caption("Pick traits under 'Modules and traits' to see gene significance.")
+                st.caption("Pick traits under 'Modules and traits' to see gene significance and trait hub genes.")
             n_hub = st.slider("Hub genes in the network", 10, min(100, max(10, len(genes))), min(30, len(genes)),
                               key=f"cx_nhub_{m}") if len(genes) > 10 else len(genes)
-            edges, ids = CX.hub_edges(res, values, m, int(n_hub))
+            link = st.segmented_control("Link hub genes by", ["Topological overlap (TOM)", "Correlation"],
+                                        default="Topological overlap (TOM)", key=f"cx_link_{m}") or "Correlation"
+            edges, ids = (CX.hub_tom_module_edges(res, m, int(n_hub)) if link.startswith("Topological")
+                          else ([], []))
+            if not len(ids):
+                if link.startswith("Topological"):
+                    st.caption("The saved result has no TOM for these genes (made by an older version): linking by "
+                               "correlation. Run the analysis again for TOM links.")
+                edges, ids = CX.hub_edges(res, values, m, int(n_hub))
             if len(ids) >= 3 and len(edges):
                 pos = CX.layout(edges, ids)
                 kin = genes.set_index("gene_id")["kWithin"].to_dict()
@@ -164,9 +214,9 @@ class Coexpression(Module):
                           P.network(edges, ids, pos, kme, kin, top, f"{m_lab} hub genes", "kME", names),
                           lambda: S.network(edges, ids, pos, kme, kin, top, f"{m_lab} hub genes", "kME", names),
                           section=SECTION, title=f"{m_lab} hub gene network",
-                          caption="The genes with the highest module membership (kME), linked by their strongest "
-                                  "soft-thresholded correlations. Size: connectivity within the module (kWithin); "
-                                  "the five top hubs are outlined.")
+                          caption="The genes with the highest module membership, coloured by kME and linked by their "
+                                  "strongest topological overlap (or correlation). Size: connectivity within the "
+                                  "module (kWithin); the five top hubs are outlined.")
             e_cy, n_cy = CX.cytoscape_tables(res, m)
             if len(e_cy):
                 with st.expander("Export this module's network for Cytoscape", icon=":material/share:"):
@@ -184,27 +234,187 @@ class Coexpression(Module):
                     cc[1].download_button(f"Nodes ({len(n_cy)})", n_cy.to_csv(sep="\t", index=False),
                                           f"{m_lab.replace(' ', '_')}_nodes.txt", "text/tab-separated-values",
                                           key=f"cx_cy_n_{m}", icon=":material/download:", width="stretch")
-            st.markdown(f"**Save {m_lab}** (top hub genes first)")
-            top_n = st.slider("Genes to save (highest module membership first)", 5, len(genes), len(genes),
-                              key=f"cx_top_{m}") if len(genes) > 5 else len(genes)
-            gene_list_buttons(ws, list(genes["gene_id"].head(top_n)), f"Module {m_lab}", f"cx_save_{m}",
-                              "co-expression module")
-            show = genes.drop(columns=["module"]).set_index("gene_id")
-            ui.gene_table(show, f"cx_tbl_{m}", title=f"Genes in {m_lab} (hub genes first)",
-                          show_label="Highlight the genes I click", what="genes",
-                          download_name=f"module {m_lab} genes",
-                          column_config={"kME": st.column_config.NumberColumn(format="%.2f",
-                                                                              help=ui.HELP["kME"]),
-                                         "kWithin": st.column_config.NumberColumn(
-                                             format="%.1f", help="Connectivity with the other genes of the module"),
-                                         "kTotal": st.column_config.NumberColumn(
-                                             format="%.1f", help="Connectivity with all genes in the network"),
-                                         "GS": st.column_config.NumberColumn(
-                                             format="%.2f", help="Gene significance: r with the chosen trait")})
-            tab = res.genes[res.genes["module"] > 0].copy()
-            tab["module"] = tab["module"].map(res.label)
-            st.caption("Genes of every module in one table:")
-            ui.table_download(tab.set_index("gene_id"), "all module genes", "cx_dl_all")
+            self._genes_in_module(ws, res, values, genes, m, m_lab, traits if cols else None)
+
+        with t_all, ui.guarded("All modules"):
+            self._all_modules(ws, res, values, samples, me, sizes)
+
+        with t_go, ui.guarded("Module GO"):
+            self._module_go(ws, res, key)
+
+    def _module_view(self, ws: Workspace, res, values: pd.DataFrame, samples: pd.DataFrame, m_lab: str, k: str) -> None:
+        """Genes x samples z-scores of one module, samples ordered by group, eigengene on top."""
+        m = int(m_lab.split()[0][1:])
+        genes = res.genes[res.genes["module"] == m].sort_values("kME", ascending=False)
+        factors = ws.factor_columns()
+        c = st.columns([2, 1, 1])
+        by = c[0].selectbox("Order and colour samples by", ["(none)", *factors], index=1 if factors else 0,
+                            key=f"{k}_by")
+        kind = c[1].segmented_control("Eigengene as", ["bar", "line"], default="bar", key=f"{k}_kind") or "bar"
+        n_max = c[2].number_input("At most genes", 10, 2000, min(200, len(genes)), 10, key=f"{k}_n",
+                                  help="The genes with the highest module membership.")
+        ids = [g for g in genes["gene_id"].head(int(n_max)) if g in values.index]
+        cols_ = [s_ for s_ in values.columns if s_ in samples.index]
+        groups = samples[by].astype(str) if by != "(none)" and by in samples.columns else None
+        if groups is not None:
+            cols_ = sorted(cols_, key=lambda s_: (str(groups.get(s_, "")), s_))
+        sub = values.loc[ids, cols_]
+        z = sub.sub(sub.mean(axis=1), axis=0).div(sub.std(axis=1).replace(0, 1), axis=0)
+        me = res.eigengenes.loc[m] if m in res.eigengenes.index else None
+        if me is None:
+            me = res.eigengenes.rename(index=res.label).loc[m_lab]
+        names = genes.set_index("gene_id")["gene_name"].to_dict()
+        title = f"{m_lab}: {len(ids)} genes"
+        ui.figure(ws, f"{k}_expr", P.module_expression(z, me, groups, CX.color_hex(m), title, kind, names),
+                  lambda: S.module_expression(z, me, groups, CX.color_hex(m), title, kind, names), section=SECTION,
+                  title=f"{m_lab}: expression and eigengene",
+                  caption="Each row a gene (highest module membership first), z-scored across samples; the bars "
+                          "on top are the module eigengene (its first principal component) per sample.")
+
+    def _genes_in_module(self, ws: Workspace, res, values: pd.DataFrame, genes: pd.DataFrame, m: int, m_lab: str,
+                         traits: pd.DataFrame | None) -> None:
+        """Full gene list of one module with kME and GS: copy, CSV, gene lists, and every module in one Excel."""
+        st.subheader(f"Genes in {m_lab}")
+        show = genes.drop(columns=["module"]).set_index("gene_id")
+        ui.gene_table(show, f"cx_tbl_{m}", title=f"All {len(show)} genes of {m_lab} (hub genes first)",
+                      show_label="Highlight the genes I click", what="genes", download_name=f"module {m_lab} genes",
+                      column_config={"kME": st.column_config.NumberColumn(format="%.2f", help=ui.HELP["kME"]),
+                                     "kWithin": st.column_config.NumberColumn(
+                                         format="%.1f", help="Connectivity with the other genes of the module"),
+                                     "kTotal": st.column_config.NumberColumn(
+                                         format="%.1f", help="Connectivity with all genes in the network"),
+                                     "GS": st.column_config.NumberColumn(
+                                         format="%.2f", help="Gene significance: r with the chosen trait")})
+        names = [str(n) for n in genes["gene_name"].fillna(genes["gene_id"])]
+        c = st.columns(3)
+        with c[0].popover("Copy gene names", icon=":material/content_copy:", width="stretch"):
+            st.caption("One gene per line. Use the copy icon at the top right of the box.")
+            st.code("\n".join(names), language=None, height=260)
+        c[1].download_button("CSV (this module)", show.to_csv(), f"{m_lab.replace(' ', '_')}_genes.csv", "text/csv",
+                             key=f"cx_csv_{m}", icon=":material/download:", width="stretch")
+        c[2].download_button("Excel (all modules)", lambda: self._modules_xlsx(res, values, traits), "WGCNA_modules.xlsx",
+                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"cx_xlsx_{m}",
+                             icon=":material/table_view:", width="stretch",
+                             help="One sheet per module (genes with kME, kWithin and, if traits are picked, GS for "
+                                  "each trait) plus a summary sheet.")
+        top_n = st.slider("Genes to send to Gene lists (highest module membership first)", 5, len(genes), len(genes),
+                          key=f"cx_top_{m}") if len(genes) > 5 else len(genes)
+        gene_list_buttons(ws, list(genes["gene_id"].head(top_n)), f"Module {m_lab}", f"cx_save_{m}",
+                          "co-expression module")
+
+    def _modules_xlsx(self, res, values: pd.DataFrame, traits: pd.DataFrame | None) -> bytes:
+        import io
+
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+            summ = pd.DataFrame({"module": [res.label(m) for m in res.sizes.index], "genes": res.sizes.values})
+            summ.to_excel(xw, sheet_name="Summary", index=False)
+            for m in res.sizes.index:
+                if int(m) == 0:
+                    continue
+                g = res.genes[res.genes["module"] == m].sort_values("kME", ascending=False).drop(columns=["module"])
+                if traits is not None and not traits.empty:
+                    for t in traits.columns:
+                        g[f"GS {t}"] = CX.gene_significance(values, g, traits[t]).values
+                name = "".join(ch for ch in res.label(m) if ch not in "[]:*?/\\")[:31]
+                g.to_excel(xw, sheet_name=name, index=False)
+        return buf.getvalue()
+
+    def _all_modules(self, ws: Workspace, res, values: pd.DataFrame, samples: pd.DataFrame, me: pd.DataFrame,
+                     sizes: dict) -> None:
+        """Every module side by side: block heatmap, eigengene heatmap, eigengene lines and the eigengene tree."""
+        labels = [m for m in sizes if not m.lower().startswith(("m0", "grey"))]
+        if not labels:
+            st.info("No modules to show.", icon=":material/info:")
+            return
+        colors = {res.label(m): CX.color_hex(m) for m in res.sizes.index}
+        factors = ws.factor_columns()
+        c = st.columns([3, 1, 1])
+        shown = c[0].multiselect("Modules", labels, default=labels[:12], key="cx_all_mods",
+                                 format_func=lambda x: f"{x} ({sizes[x]})",
+                                 help="Tick the modules to show; all of them are compared on this tab.")
+        by = c[1].selectbox("Group samples by", ["(none)", *factors], index=1 if factors else 0, key="cx_all_by")
+        n_per = c[2].number_input("Genes per module", 10, 500, 40, 10, key="cx_all_n",
+                                  help="Big modules are subsampled to their genes with the highest kME.")
+        if not shown:
+            st.caption("Pick at least one module.")
+            return
+        groups = samples[by].astype(str) if by != "(none)" and by in samples.columns else None
+        cols_ = [s_ for s_ in values.columns if s_ in samples.index]
+        if groups is not None:
+            cols_ = sorted(cols_, key=lambda s_: (str(groups.get(s_, "")), s_))
+        ids, mod_of = [], {}
+        for lab in shown:
+            m = int(lab.split()[0][1:])
+            g = res.genes[res.genes["module"] == m].sort_values("kME", ascending=False)
+            for gid in [x for x in g["gene_id"] if x in values.index][:int(n_per)]:
+                ids.append(gid)
+                mod_of[gid] = lab
+        sub = values.loc[ids, cols_]
+        z = sub.sub(sub.mean(axis=1), axis=0).div(sub.std(axis=1).replace(0, 1), axis=0)
+        mo = pd.Series(mod_of)
+        tag = ui.slug("_".join(shown))[:40]
+        ui.figure(ws, f"cx_all_heat_{tag}", P.modules_heatmap(z, mo, colors, groups),
+                  lambda: S.modules_heatmap(z, mo, colors, groups), section=SECTION,
+                  title="All modules: expression in module blocks",
+                  caption=f"Up to {int(n_per)} genes per module (highest module membership first), z-scored across "
+                          "samples; a colour bar on the left marks the module.")
+        mes = me.loc[[m for m in shown if m in me.index], cols_]
+        ui.figure(ws, f"cx_all_me_{tag}", P.eigengene_heatmap(mes, groups), lambda: S.eigengene_heatmap(mes, groups),
+                  section=SECTION, title="Module eigengenes (modules x samples)",
+                  caption="Each module's eigengene (its first principal component) per sample.")
+        if groups is not None:
+            mode = st.segmented_control("Eigengene lines", ["overlay", "small multiples"], default="small multiples",
+                                        key="cx_all_mode") or "small multiples"
+            ui.figure(ws, f"cx_all_lines_{tag}_{mode[0]}", P.eigengene_lines(mes, groups, colors, mode),
+                      lambda: S.eigengene_lines(mes, groups, colors, mode), section=SECTION,
+                      title=f"Module eigengenes by {by}", caption="Group mean ± standard error of each eigengene.")
+        else:
+            st.caption("Pick a sample-sheet column under 'Group samples by' to plot eigengenes per group.")
+        if len(mes) < 3:
+            st.caption("Pick at least 3 modules to see the eigengene dendrogram and their correlations.")
+            return
+        ui.figure(ws, f"cx_all_tree_{tag}", P.eigengene_dendrogram(mes, colors),
+                  lambda: S.eigengene_dendrogram(mes, colors), section=SECTION,
+                  title="Eigengene dendrogram and correlation",
+                  caption="Modules clustered on 1 - r between their eigengenes (average linkage); modules that join "
+                          "low in the tree behave alike and may be one biological program.")
+
+    def _module_go(self, ws: Workspace, res, key: str) -> None:
+        st.caption("Which GO terms or pathways each module is enriched for (over-representation against all genes "
+                   "in the network).")
+        ui.figure(ws, "cx_sizes_go", P.module_sizes(res.sizes), lambda: S.module_sizes(res.sizes),
+                  section=SECTION, title="Module sizes")
+        picked = ui.gene_set_picker("cx_go", ws)
+        if picked is None:
+            return
+        lib, sets = picked
+        gk = f"{key}::go::{lib}"
+        if st.button("Test every module", type="primary", icon=":material/play_arrow:", key="cx_go_run"):
+            try:
+                ws.cache[gk] = ui.long_task("Testing gene sets for every module", CX.module_go, res, sets, lib,
+                                            estimate=3 * len(res.sizes))
+            except Exception as e:  # noqa: BLE001
+                ui.problem(e, what="The modules could not be tested")
+        tables = {m: t for m, t in (ws.cache.get(gk) or {}).items() if t is not None and not t.empty}
+        if not tables:
+            if gk in ws.cache:
+                st.info("No gene set overlapped the module genes. Check that the library matches the organism.",
+                        icon=":material/info:")
+            return
+        c = st.columns(2)
+        top = c[0].slider("Terms per module", 2, 15, 5, key="cx_go_top")
+        show = c[1].multiselect("Modules", list(tables), default=list(tables)[:8], key="cx_go_mods")
+        sub = {m: tables[m] for m in show}
+        if sub:
+            ui.figure(ws, f"cx_go_{ui.slug(lib)[:40]}_{len(sub)}", P.ora_compare(sub, int(top)),
+                      lambda: S.ora_compare(sub, int(top)), section=SECTION, title=f"Module enrichment: {lib}",
+                      caption="Dot size: genes of the module in the term; colour: adjusted p-value.")
+        m = st.selectbox("Terms of one module", list(tables), key="cx_go_one")
+        t = tables[m]
+        ui.table_download(t, f"{m} {lib}", f"cx_go_dl_{ui.slug(m)}")
+        st.dataframe(t[[c_ for c_ in ("term", "padj", "overlap", "odds_ratio", "genes") if c_ in t.columns]].head(50),
+                     hide_index=True, width="stretch")
 
 
 def _tom_views(self, ws: Workspace, res) -> None:

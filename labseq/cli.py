@@ -11,6 +11,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 from labseq import __version__
 from labseq.paths import package_dir
@@ -80,6 +81,106 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
         except Exception:  # noqa: BLE001
             time.sleep(0.5)
     print(f"IBlabSeq did not start within {timeout:.0f} s. See the log above.")
+
+
+def _show_loading_page():
+    """Open the loading page (logo, progress bar, steps) at once; returns its Startup, or None if it failed."""
+    try:
+        from labseq import loading
+
+        startup = loading.Startup()
+        _srv, lurl = loading.serve(startup, int(os.environ.get("LABSEQ_LOADING_PORT", "0")))
+        startup.finish("Starting IBlabSeq")
+        if not os.environ.get("LABSEQ_NO_OPEN"):  # the launcher shows this page in its own window
+            webbrowser.open(lurl)
+        return startup
+    except Exception:  # noqa: BLE001 - the app still starts, only without the loading page
+        traceback.print_exc()
+        return None
+
+
+def _fetch_examples() -> None:
+    try:
+        from labseq import examples
+
+        examples.ensure("example")
+    except Exception as e:  # noqa: BLE001 - examples are fetched again when someone loads them
+        print(f"Example data not downloaded now: {e}")
+
+
+def _finish_loading(startup, url: str, preload: threading.Thread, timeout: float = 240) -> None:
+    """Move the loading page on: server answering + libraries loaded -> open the app."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+                if r.status == 200:
+                    break
+        except Exception:  # noqa: BLE001
+            time.sleep(0.4)
+    else:
+        from labseq.paths import user_dir
+
+        startup.fail(f"IBlabSeq did not start within {timeout:.0f} s.\nDetails are in {user_dir() / 'labseq.log'}.")
+        return
+    preload.join(timeout=max(1.0, deadline - time.time()))
+    startup.finish("Starting the app server")
+    print(f"IBlabSeq is ready: {url}")
+    startup.ready(url)
+
+
+IDLE_MINUTES = 30  # the desktop app stops itself after this long with no browser tab open
+
+
+def _running_file() -> Path:
+    from labseq.paths import user_dir
+
+    return user_dir() / "running.json"
+
+
+def _already_running() -> str | None:
+    """URL of an IBlabSeq that is already running on this computer (started by an earlier double-click)."""
+    import json
+
+    try:
+        info = json.loads(_running_file().read_text())
+        url = f"http://localhost:{int(info['port'])}"
+        with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+            return url if r.status == 200 else None
+    except Exception:  # noqa: BLE001 - no file, stale file, or nothing answering
+        return None
+
+
+def _note_running(port: int) -> None:
+    import json
+
+    try:
+        _running_file().write_text(json.dumps({"pid": os.getpid(), "port": port, "version": __version__}))
+    except OSError:
+        pass
+
+
+def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 20) -> None:
+    """Quit once no browser tab has been connected for ``minutes`` (a double-clicked app has no window to close,
+    so without this every start would leave a server running in the background)."""
+    idle_since = time.time()
+    while True:
+        time.sleep(poll)
+        try:
+            from streamlit.runtime import Runtime
+
+            n = Runtime.instance()._session_mgr.num_active_sessions() if Runtime.exists() else 1
+        except Exception:  # noqa: BLE001 - never stop because the count could not be read
+            n = 1
+        if n:
+            idle_since = time.time()
+        elif time.time() - idle_since > minutes * 60:
+            print(f"No browser tab for {minutes:.0f} minutes: IBlabSeq stops. Double-click it to start again.")
+            try:
+                _running_file().unlink(missing_ok=True)
+            except OSError:
+                pass
+            os._exit(0)
 
 
 def check_export(folder: str) -> int:
@@ -168,11 +269,44 @@ def check_modules() -> int:
     except Exception as e:  # noqa: BLE001
         print(f"FAIL WGCNA (PyWGCNA): {type(e).__name__}: {e}")
         failed += 1
+    try:
+        from labseq.analysis import motifs as MO
+        from labseq.analysis import signal as SG
+        from labseq.core import chromatin as CH
+
+        cd = CH.prepare(CH.example_chromatin("atac"))
+        print(f"ok   chromatin example: {len(cd.consensus)} consensus peaks, {len(cd.bigwigs)} bigWig(s)")
+        top = cd.consensus.head(20)
+        m = SG.compute_matrix(dict(list(cd.bigwigs.items())[:1]), top, upstream=500, downstream=500)
+        print(f"ok   bigWig read (pybigtools): {next(iter(m.values.values())).shape} matrix")
+        res = MO.motif_enrichment(MO.Sequences(cd.genome_fasta), top, MO.motifs_for("vertebrates")[:5], n_bg=1)
+        print(f"ok   motif scan (JASPAR): {len(res.table)} motif(s) tested")
+        igv = Path(CH.__file__).parent.parent / "data" / "igv" / "igv.min.js"
+        if not igv.exists():
+            raise FileNotFoundError(igv)
+        print("ok   genome browser (igv.js) files")
+        from labseq.core import genomes as GN
+
+        print(f"ok   built-in genomes: {', '.join(g for g in GN.BUILTIN if GN.sizes(g))}")
+        from labseq import resources
+
+        snap = resources.snapshot()
+        print(f"ok   resource indicator (psutil): memory {snap.mem_pct:.0f}%")
+        ex = Path(CH.__file__).parent.parent / "data" / "example_integration" / "rna" / "counts.tsv.gz"
+        if not ex.exists():
+            raise FileNotFoundError(ex)
+        print("ok   integration example files")
+    except Exception as e:  # noqa: BLE001
+        print(f"FAIL chromatin: {type(e).__name__}: {e}")
+        failed += 1
     print("All modules load." if not failed else f"{failed} check(s) failed.")
     return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> None:
+    from labseq import net
+
+    net.use_certifi_everywhere()  # the packaged app has no CA store of its own (SSL CERTIFICATE_VERIFY_FAILED)
     frozen = getattr(sys, "frozen", False)
     log_path = None
     if frozen:
@@ -211,17 +345,42 @@ def _main(argv: list[str] | None = None) -> None:
         sys.exit(check_export(args.check_export))
     if args.check_modules:
         sys.exit(check_modules())
+    from labseq import lifecycle
 
+    lifecycle.remember_argv(argv)  # for Restart in the sidebar
+    lifecycle.wait_for_previous()  # a restart: the old copy frees its port first, so the open tab reconnects
+
+    if not args.no_browser:
+        running = _already_running()
+        if running:  # a second double-click: show the running app instead of starting another copy
+            print(f"IBlabSeq is already running: {running}")
+            webbrowser.open(running)
+            return
     port = _free_port(args.port)
     url = f"http://localhost:{port}"
     app = str(package_dir() / "gui" / "streamlit_app.py")
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
-    print(f"IBlabSeq {__version__} is starting at {url}  (close this window to quit)")
+    print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself 30 minutes after you close its browser tab)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
+    if os.environ.get("LABSEQ_FETCH_EXAMPLES"):  # the launcher's "Include example data" switch
+        threading.Thread(target=_fetch_examples, daemon=True).start()
+    startup = None
     if not args.no_browser:
-        threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+        _note_running(port)
+        startup = _show_loading_page()
+        if startup is None:  # no loading page: open the app itself once it answers
+            threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+        threading.Thread(target=_stop_when_idle, daemon=True).start()
 
     from streamlit.web import cli as stcli
+
+    if startup is not None:
+        from labseq import loading
+
+        startup.finish("Loading the web framework")
+        pre = threading.Thread(target=loading.preload, args=(startup,), daemon=True)
+        pre.start()
+        threading.Thread(target=_finish_loading, args=(startup, url, pre), daemon=True).start()
 
     from labseq.settings import load as load_settings
 

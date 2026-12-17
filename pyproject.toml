@@ -14,6 +14,7 @@ dependencies = [
     "pandas>=2.2",
     "numpy>=1.26",
     "scipy>=1.12",
+    "statsmodels>=0.14",
     "scikit-learn>=1.4",
     "pydeseq2>=0.5",
     "gseapy>=1.1",
@@ -22,6 +23,9 @@ dependencies = [
     "openpyxl>=3.1",
     "requests>=2.31",
     "PyWGCNA>=2.2",
+    "pybigtools>=0.3",
+    "psutil>=5.9",
+    "certifi>=2024.2",
 ]
 
 [project.optional-dependencies]
@@ -41,6 +45,8 @@ path = "labseq/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["labseq"]
+# example data is fetched on first use (labseq/examples.py) or by the launcher's "Include example data" switch
+exclude = ["labseq/data/example", "labseq/data/example_integration"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

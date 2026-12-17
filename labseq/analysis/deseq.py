@@ -123,6 +123,12 @@ def _prepare(counts: pd.DataFrame, samples: pd.DataFrame, s: DESettings):
         raise ValueError(f"Column(s) not in sample sheet: {', '.join(missing)}")
     meta = samples.loc[[c for c in counts.columns if c in samples.index], cols].astype(str)
     meta = meta[(meta != "").all(axis=1) & (meta.ne("nan")).all(axis=1)]
+    for c in s.covariates:  # continuous covariates (RUV factors, age…) stay numbers: one slope each
+        if c in (s.factor, s.factor2):
+            continue
+        num = pd.to_numeric(meta[c], errors="coerce")
+        if num.notna().all() and (c.startswith("RUV_") or num.nunique() > 4):
+            meta[c] = num.astype(float)
     levels = set(meta[s.factor])
     if s.test != "lrt":
         for lvl in (s.reference, s.target):
@@ -179,7 +185,7 @@ def _prepare(counts: pd.DataFrame, samples: pd.DataFrame, s: DESettings):
             continue
         if s.test == "interaction" and c == s.factor2:
             meta[rename[c]] = pd.Categorical(meta[rename[c]], categories=[s.reference2, s.target2])
-        else:
+        elif not pd.api.types.is_float_dtype(meta[rename[c]]):
             meta[rename[c]] = pd.Categorical(meta[rename[c]])
     sub = counts[meta.index]
     min_samples = s.min_samples if s.min_samples is not None else min(n_ref, n_tgt)
@@ -200,7 +206,8 @@ def normal_shrink(lfc: pd.Series, se: pd.Series) -> pd.Series:
 
 
 def run_de(counts: pd.DataFrame, samples: pd.DataFrame, settings: DESettings,
-           gene_names: pd.Series | None = None, n_cpus: int | None = None, progress=None) -> DEResult:
+           gene_names: pd.Series | None = None, n_cpus: int | None = None, progress=None,
+           size_factors: pd.Series | None = None) -> DEResult:
     """Differential expression for ``settings``: DESeq2 (PyDESeq2) or limma-voom.
 
     Samples whose factor level is neither the reference nor the target are kept in the
@@ -224,10 +231,11 @@ def run_de(counts: pd.DataFrame, samples: pd.DataFrame, settings: DESettings,
         log += extra
         step(1.0, "done")
         return _finish(res, norm, samples.loc[meta.index], s, gene_names, log, {})
-    return _run_deseq(sub, meta, s, rename, gene_names, samples, log, step, n_cpus)
+    return _run_deseq(sub, meta, s, rename, gene_names, samples, log, step, n_cpus, size_factors)
 
 
-def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step, n_cpus) -> DEResult:
+def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step, n_cpus,
+               size_factors: pd.Series | None = None) -> DEResult:
     from pydeseq2.dds import DeseqDataSet
     from pydeseq2.ds import DeseqStats
 
@@ -243,8 +251,16 @@ def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step,
     with LOCK:
         dds = DeseqDataSet(counts=sub.T, metadata=meta, design=design, refit_cooks=True, inference=inference,
                            quiet=True)
-        steps = [(0.08, "size factors", lambda: dds.fit_size_factors(fit_type=dds.size_factors_fit_type,
-                                                                     control_genes=dds.control_genes)),
+        def _size_factors() -> None:
+            dds.fit_size_factors(fit_type=dds.size_factors_fit_type, control_genes=dds.control_genes)
+            if size_factors is not None:  # given from outside, e.g. spike-in reads (CUT&RUN)
+                sf = size_factors.reindex(meta.index).astype(float).to_numpy()
+                sf = sf / np.exp(np.mean(np.log(sf)))
+                dds.obsm["size_factors"] = sf
+                dds.layers["normed_counts"] = np.asarray(dds.X) / sf[:, None]
+                log.append("Size factors from spike-in reads (not from the peak counts).")
+
+        steps = [(0.08, "size factors", _size_factors),
                  (0.30, "gene-wise dispersions", dds.fit_genewise_dispersions),
                  (0.38, "dispersion trend", dds.fit_dispersion_trend),
                  (0.40, "dispersion prior", dds.fit_dispersion_prior),

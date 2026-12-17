@@ -920,17 +920,21 @@ wheels = [
 name = "labseq"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "gseapy" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "openpyxl" },
     { name = "pandas" },
     { name = "plotly" },
+    { name = "psutil" },
+    { name = "pybigtools" },
     { name = "pydeseq2" },
     { name = "pywgcna" },
     { name = "requests" },
     { name = "scikit-learn" },
     { name = "scipy" },
+    { name = "statsmodels" },
     { name = "streamlit" },
 ]
 
@@ -945,12 +949,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi", specifier = ">=2024.2" },
     { name = "gseapy", specifier = ">=1.1" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "plotly", specifier = ">=5.24" },
+    { name = "psutil", specifier = ">=5.9" },
+    { name = "pybigtools", specifier = ">=0.3" },
     { name = "pydeseq2", specifier = ">=0.5" },
     { name = "pyinstaller", marker = "extra == 'build'", specifier = ">=6.10" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
@@ -959,6 +966,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scikit-learn", specifier = ">=1.4" },
     { name = "scipy", specifier = ">=1.12" },
+    { name = "statsmodels", specifier = ">=0.14" },
     { name = "streamlit", specifier = ">=1.50" },
 ]
 provides-extras = ["build", "dev"]
@@ -1725,6 +1733,29 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ae/ff/0e6cd73832d97c3852284eda9bee2428c53a92bcf6f6aa4bda1e15314a59/pyarrow-26.0.1-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:b801300d65859adaf611c9c0a4cb39bd3cb1713b60b974ad20650a8a0f8af2fd", size = 55512474, upload-time = "2026-11-03T10:53:56.512Z" },
     { url = "https://files.pythonhosted.org/packages/f0/1e/43cdcf9719169f0228b3e516e5004ed0acfc3a4c70ce35e3f2a80a485baf/pyarrow-26.0.1-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:2623b6c20637c0e2c40be96bda3d127dde49d6e6734ad6e71df91a013e40a3c4", size = 58616300, upload-time = "2026-11-03T10:54:04.472Z" },
     { url = "https://files.pythonhosted.org/packages/df/bf/8e29b47c61fc961e92e96db129d5dc7b716c2091dfe05359e70f20d712b9/pyarrow-26.0.1-cp315-cp315t-win_amd64.whl", hash = "sha256:55b1d871f21c8ed249c93f7375a35c35aa9b7b3af6896405cb8a6b67ad9bc7f9", size = 29909417, upload-time = "2026-11-03T10:54:09.613Z" },
+]
+
+[[package]]
+name = "pybigtools"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/61/f7/63dc6550b7b06ffcbafdaca052c887b717235d70acd9c7abf56bb25951c5/pybigtools-0.3.0.tar.gz", hash = "sha256:5fd0854919294421cabf9c45a7b3b6d56d105bc3c43e069f461e4adb4a50f6af", size = 9591664, upload-time = "2026-06-04T01:01:58.912Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/97/8fc0c9a2d99f92039880e8a3fccdef2886fab74c29d892cbe50091f4e6a2/pybigtools-0.3.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:28bfda6980a7f6df8e83acb5890c47857712720d082bdb22ae53525bd178ff0e", size = 1508190, upload-time = "2026-06-04T01:01:35.416Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/ab/dd25977424221f310735a49993bebd8bd08539807c10bdea656a665e82d6/pybigtools-0.3.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:85c13c5baa45fef22b30a933ed81e96b2388ff94795a5a693d9ba38c0951a787", size = 1412638, upload-time = "2026-06-04T01:01:36.721Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/e8/897e03a7492aae9bebed33a1b6d7b4b9b81971a8aed2f6e10fb047566fc7/pybigtools-0.3.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:5b6b4e0f2613469c932506b14b8037a6721894b672878133d893a3b1d23d1bf3", size = 1507794, upload-time = "2026-06-04T01:01:37.894Z" },
+    { url = "https://files.pythonhosted.org/packages/34/9c/028f5e8a0e09df78cf9b6063fc46cd8da2da7519f440700570e88020f7be/pybigtools-0.3.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:cb61cbb60bc06d0a4ecfa1eff75462d0076938346bb66ae07eab5acd56c63ee8", size = 1587628, upload-time = "2026-06-04T01:01:39.095Z" },
+    { url = "https://files.pythonhosted.org/packages/83/35/54221657bcb2e3619ea1cb356584b5b37513ed53897311bed9e23050880b/pybigtools-0.3.0-cp312-cp312-win32.whl", hash = "sha256:32bc5fe213373c4d3fa775763e731bce257dd91b0c39a6a0ccda07f2d180f55b", size = 1127859, upload-time = "2026-06-04T01:01:40.352Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/60/2dc6a3ce42ea4a0aa211789aaef1d5ae0d903e9cdc9f267c2ff4da656b68/pybigtools-0.3.0-cp312-cp312-win_amd64.whl", hash = "sha256:b97ff928edb4ca1b0eed60a0cb5c5f07679a839654c84b54dfa3580813f9548b", size = 1391582, upload-time = "2026-06-04T01:01:41.721Z" },
+    { url = "https://files.pythonhosted.org/packages/52/41/329df72d178f81ec49cf87336faa2a29f1923300274a86d6c199c0a846e3/pybigtools-0.3.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:d53d96e2d35d5cb3abe17b8cdf7468bd92ce7aa17aee2775af804c691686e0ef", size = 1507644, upload-time = "2026-06-04T01:01:42.994Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/57/c89e427a9ce3fc422fe69ce7b7447a72f5964ba185f1f644ee8acce0435d/pybigtools-0.3.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:d839e6b930dbea54e215d7b1c74b2eadb75cc11b29a3185d5c80e7e953b3aa46", size = 1412217, upload-time = "2026-06-04T01:01:44.136Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/4b/ee29e64bbd3469f852cc300a1b15be5f80e94b804ed7d77105fbb6cd3666/pybigtools-0.3.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:8d3b5fc631ab3efd92b397cc4b7637cc8ff79d3cd9c466b9bd7e0c4f619f9121", size = 1507017, upload-time = "2026-06-04T01:01:45.299Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/61/ea208dfb53f86dd236359a189774fad79e49578c9b2c9bdc5596143c5b70/pybigtools-0.3.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:b3fd8df0b55df36710cb8ae8f0c69fa7845f479afc2709db8012dfa5f7a14bba", size = 1586499, upload-time = "2026-06-04T01:01:46.573Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/a0/ff0ac0891020d7afeb1cf919cc274278723b8f8492a738480eb1b93a626c/pybigtools-0.3.0-cp313-cp313-win32.whl", hash = "sha256:2464c75a4875578e2bce35f1fd9f13a1f542d07dbee777e7d283126dbfa8e85e", size = 1127885, upload-time = "2026-06-04T01:01:48.024Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/09/b8f095517f5921598c1e21e2c21fdf4fdbc6a0fc0bc2670a72e695904184/pybigtools-0.3.0-cp313-cp313-win_amd64.whl", hash = "sha256:8f4cc8e849ad743c54d74ef37f3dddacb5312d24f1b471e8b39aac61f0f2195c", size = 1391003, upload-time = "2026-06-04T01:01:49.356Z" },
 ]
 
 [[package]]

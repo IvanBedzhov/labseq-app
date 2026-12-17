@@ -298,16 +298,62 @@ class CompareDE(Module):
         if len(factors) < 2:
             st.info("The sample sheet needs two columns of groups (e.g. genotype and treatment).")
             return
-        c = st.columns(2)
-        f1 = c[0].selectbox("Main factor (e.g. genotype)", factors, key="cmp_int_f1")
-        f2 = c[1].selectbox("Condition (e.g. treatment)", [f for f in factors if f != f1], key="cmp_int_f2")
-        if st.button("Set up the interaction test", type="primary", key="cmp_int_go", icon=":material/arrow_forward:"):
-            ui.open_page("rnaseq_de", de_test="interaction", de_factor=f1, de_f2=f2)
-        done = [n for n, r in ws.store("de").items() if r.settings.test == "interaction"]
-        if done:
-            st.caption("Interaction results so far: " + "; ".join(done) + ". Open them on the Differential "
-                       "expression page.")
+        from labseq.analysis.deseq import DESettings
+        from labseq.modules.rnaseq_de import guess_reference, run_and_store
 
+        samples = ws.active_samples()
+
+        def levels(f):
+            return sorted(v for v in samples[f].astype(str).unique() if v not in ("", "nan"))
+
+        with st.container(border=True):
+            c = st.columns(3)
+            f1 = c[0].selectbox("Main factor (e.g. genotype)", factors, key="cmp_int_f1")
+            l1 = levels(f1)
+            r1 = c[1].selectbox("Its reference", l1, index=guess_reference(l1), key=f"cmp_int_r1_{f1}")
+            t1 = c[2].selectbox("Its test level", [x for x in l1 if x != r1], key=f"cmp_int_t1_{f1}")
+            c = st.columns(3)
+            f2 = c[0].selectbox("Condition (e.g. treatment)", [f for f in factors if f != f1], key="cmp_int_f2")
+            l2 = levels(f2)
+            r2 = c[1].selectbox("Its reference", l2, index=guess_reference(l2), key=f"cmp_int_r2_{f2}")
+            t2 = c[2].selectbox("Its other level", [x for x in l2 if x != r2], key=f"cmp_int_t2_{f2}")
+            c = st.columns(3)
+            engine = c[0].radio("Method", ["deseq2", "limma"], horizontal=True, key="cmp_int_engine",
+                                format_func={"deseq2": "DESeq2", "limma": "limma-voom"}.get)
+            alpha = c[1].number_input("Adjusted p-value cut-off", 0.0001, 0.5, 0.05, 0.01, format="%.4f",
+                                      key="cmp_int_alpha")
+            lfc = c[2].number_input("|log2 fold change| at least", 0.0, 10.0, 1.0, 0.25, key="cmp_int_lfc")
+            st.caption(f"Model ~ {f2} + {f1} + {f2}:{f1}. Tests whether the {t1} vs {r1} difference is different "
+                       f"in {t2} than in {r2}. Positive log2FC = the {t1} effect is larger in {t2}.")
+            run = st.button("Run the interaction test", type="primary", key="cmp_int_go",
+                            icon=":material/play_arrow:", disabled=not (t1 and t2))
+        if run:
+            s = DESettings(f1, r1, t1, [], alpha=float(alpha), lfc_threshold=float(lfc), engine=engine,
+                           test="interaction", factor2=f2, reference2=r2, target2=t2)
+            try:
+                st.session_state["cmp_int_last"] = run_and_store(ws, s)
+            except ValueError as e:
+                ui.problem(e, what="The interaction test could not be run")
+        done = [n for n, r in ws.store("de").items() if r.settings.test == "interaction"]
+        if not done:
+            return
+        pick = st.selectbox("Interaction result", done[::-1], key="cmp_int_pick",
+                            index=done[::-1].index(st.session_state["cmp_int_last"])
+                            if st.session_state.get("cmp_int_last") in done else 0)
+        res = ws.store("de")[pick]
+        sm = res.summary()
+        st.markdown(f"**{sm['up'] + sm['down']:,} genes** whose {res.settings.target} effect differs between "
+                    f"{res.settings.target2} and {res.settings.reference2} ({sm['up']:,} larger, {sm['down']:,} "
+                    "smaller).")
+        args = dict(alpha=res.settings.alpha, lfc=res.settings.lfc_threshold, title=res.name, n_labels=15)
+        ui.figure(ws, f"cmp_int_volcano_{ui.slug(pick)}", P.volcano(res.table, **args),
+                  lambda: S.volcano(res.table, **args), section=SECTION, title=f"Volcano: {res.name}")
+        cols = [c_ for c_ in ("gene_name", "baseMean", "log2FoldChange", "pvalue", "padj") if c_ in res.table]
+        ui.gene_table(res.table[cols].sort_values("pvalue"), f"cmp_int_tbl_{ui.slug(pick)}",
+                      title="Genes", download_name=f"interaction {pick}")
+        if st.button("Open in Differential expression (all plots)", key="cmp_int_open",
+                     icon=":material/open_in_new:"):
+            ui.open_page("rnaseq_de", de_pick=pick)
 
 MODULE = CompareDE(
     id="compare_de",

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import io
+import itertools
+import os
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -97,6 +100,41 @@ div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; 
 </style>""")
 
 
+def panel_css(primary: str) -> None:
+    """Themes with a dark side panel on a white page: the selected page in the accent, popovers opened from the
+    panel (Project, Views, Appearance...) white like the page, primary buttons with readable text."""
+    on = text_on(primary)
+    pop = 'div[data-testid="stPopoverBody"]'
+    st.html(f"""<style>
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] {{ background: {primary}; }}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] span {{ color: {on} !important; }}
+{pop} {{ background: #ffffff !important; color: #1c1c1e !important; border: 1px solid #d9d9dc !important; }}
+{pop} p, {pop} label, {pop} span, {pop} small, {pop} li, {pop} h1, {pop} h2, {pop} h3, {pop} h4,
+{pop} div[data-testid="stCaptionContainer"], {pop} div[data-testid="stMarkdownContainer"] {{ color: #1c1c1e; }}
+{pop} div[data-testid="stCaptionContainer"] p {{ color: #6b6b70; }}
+{pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} div[data-baseweb="select"] > div,
+{pop} input, {pop} textarea, {pop} div[data-baseweb="textarea"] {{ background: #ffffff !important;
+  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
+{pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} [data-testid="stTextInputRootElement"],
+{pop} [data-testid="stNumberInputContainer"] {{ border-width: 1px !important; border-color: #d9d9dc !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]), {pop} [data-testid="stFileUploaderDropzone"] {{
+  border-color: #d9d9dc !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]) {{ background: #ffffff !important; }}
+{pop} button[kind^="secondary"], {pop} button[data-testid="stBaseButton-secondary"] {{ background: #ffffff !important;
+  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
+{pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: #1c1c1e !important; }}
+{pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #6b6b70 !important; }}
+button[data-variant="segmented_control"][data-selected="true"] {{ background: {primary} !important;
+  border-color: {primary} !important; }}
+button[data-variant="segmented_control"][data-selected="true"] * {{ color: {on} !important; }}
+{pop} hr {{ border-color: #e4e4e7; }}
+{pop} div[data-testid="stExpander"] details, {pop} div[data-testid="stExpander"] summary {{ background: #ffffff;
+  border-color: #d9d9dc; }}
+button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primary"] p,
+button[data-testid="stBaseButton-primary"] span {{ color: {on} !important; }}
+</style>""")
+
+
 def problem(message: Any, details: str = "", what: str = "This step could not be completed") -> None:
     """Show a limitation or error as a plain note (what happened, what to change), details folded away."""
     import traceback
@@ -107,7 +145,10 @@ def problem(message: Any, details: str = "", what: str = "This step could not be
         details = details or "".join(traceback.format_exception(message))[-4000:]
         message = friendly(message)
     st.warning(f"**{what}.** {message}", icon=":material/info:")
-    if details:
+    if details:  # kept for Help > Report a problem
+        errs = st.session_state.setdefault("recent_errors", [])
+        errs.append(f"{what}: {message}\n{details[-1500:]}")
+        del errs[:-5]
         with st.expander("Technical details (for reporting a problem)", icon=":material/code:"):
             st.code(details, language=None)
 
@@ -546,25 +587,170 @@ def gene_table(df: pd.DataFrame, key: str, *, title: str = "Table", search_cols:
 
 # --------------------------------------------------------------------------- long tasks
 
+class Stopped(Exception):  # noqa: N818 - reads as "the task was stopped"
+    """Raised inside a background task when the user presses Stop."""
+
+
 class Progress:
-    """Shared progress of a background task: set ``frac`` (0-1) and ``text`` from the worker."""
+    """Shared progress of a background task: set ``frac`` (0-1) and ``text`` from the worker, optionally the
+    step (``step(i, n, text)``). Calling it after Stop raises :class:`Stopped`, so tasks that report progress end
+    at their next step."""
 
     def __init__(self) -> None:
         self.frac: float | None = None
         self.text = ""
+        self.i: int | None = None
+        self.n: int | None = None
+        self.cancelled = False
 
     def __call__(self, frac: float, text: str = "") -> None:
+        if self.cancelled:
+            raise Stopped
         self.frac = float(max(0.0, min(1.0, frac)))
         if text:
             self.text = text
 
+    def step(self, i: int, n: int, text: str = "") -> None:
+        """Step ``i`` (1-based) of ``n`` starts."""
+        self.i, self.n = int(i), int(n)
+        self(max(0.0, (i - 1) / max(n, 1)), text)
 
-def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0, **kw) -> Any:
-    """Run ``fn`` with a progress bar. ``fn`` may accept ``progress=`` (a :class:`Progress`) to report its
-    steps; otherwise the bar follows the expected duration (``estimate`` seconds)."""
+
+def _mem_text() -> str:
+    try:
+        from labseq import resources
+
+        snap = resources.snapshot()
+        return f" · memory {snap.mem_pct:.0f}%" + (" (high)" if snap.mem_pct >= resources.MEM_WARN else "")
+    except Exception:  # noqa: BLE001 - the indicator must never break a job
+        return ""
+
+
+def resource_status() -> None:
+    """Sidebar indicator: CPU, memory and free disk (project folder), refreshed every few seconds."""
+    from labseq import project, resources
+
+    @st.fragment(run_every=4)
+    def _show() -> None:
+        try:
+            snap = resources.snapshot(project.default_folder())
+        except Exception:  # noqa: BLE001 - no psutil or an unusual system: just hide the indicator
+            return
+        colour = {"ok": "green", "warn": "orange", "bad": "red"}[snap.level]
+        disk = f" · disk {snap.disk_free_gb:.0f} GB free" if snap.disk_free_gb is not None else ""
+        st.caption(f":{colour}[●] CPU {snap.cpu:.0f}% · memory {snap.mem_pct:.0f}% "
+                   f"({snap.mem_used_gb:.1f} of {snap.mem_total_gb:.0f} GB){disk}",
+                   help=f"This app uses {snap.app_gb:.1f} GB. Free disk is for {snap.disk_path}.")
+        for t in snap.tips():
+            st.caption(f":{colour}[{t}]")
+
+    _show()
+
+
+def _accent() -> str:
+    from streamlit import config
+
+    return config.get_option("theme.primaryColor") or "#F5C518"
+
+
+HELIX_DOTS = 12
+
+
+def helix_html(color: str | None = None) -> str:
+    """Two strands of dots in a travelling wave (a DNA helix seen from the side), pure CSS."""
+    c = color or _accent()
+    dots = []
+    for i in range(HELIX_DOTS):
+        d = -i * 0.12
+        dots.append(f'<span class="lsq-hx" style="left:{i * 9}px;animation-delay:{d:.2f}s"></span>'
+                    f'<span class="lsq-hx lsq-hx2" style="left:{i * 9}px;animation-delay:{d:.2f}s"></span>')
+    return (f"<style>.lsq-helix{{position:relative;height:34px;width:{HELIX_DOTS * 9}px;margin-top:4px}}"
+            f".lsq-hx{{position:absolute;top:13px;width:7px;height:7px;border-radius:50%;background:{c};"
+            "animation:lsq-a 1.4s ease-in-out infinite}"
+            ".lsq-hx2{background:#8a8a8a;animation-name:lsq-b}"
+            "@keyframes lsq-a{0%,100%{transform:translateY(-12px) scale(.8);opacity:.75}"
+            "50%{transform:translateY(12px) scale(1.15);opacity:1}}"
+            "@keyframes lsq-b{0%,100%{transform:translateY(12px) scale(1.15);opacity:1}"
+            "50%{transform:translateY(-12px) scale(.8);opacity:.75}}</style>"
+            f'<div class="lsq-helix" aria-label="working">{"".join(dots)}</div>')
+
+
+def busy_html(label: str, step: str, elapsed: float, frac: float | None, i: int | None = None,
+              n: int | None = None, extra: str = "", color: str | None = None) -> str:
+    """What is running, the current step, elapsed time and a bar (Step N of M, %)."""
+    import html
+
+    c = color or _accent()
+    m, s = divmod(int(elapsed), 60)
+    el = f"{m}:{s:02d}" if m else f"{s} s"
+    pct = "" if frac is None else f"{100 * frac:.0f}%"
+    where = (f"Step {i} of {n}" + (f" · {pct}" if pct else "")) if i and n else (pct or "working…")
+    width = 100 * frac if frac is not None else 0
+    bar_bg = "rgba(128,128,128,.25)"
+    return (f'<div style="line-height:1.35">'
+            f'<div style="font-weight:600">{html.escape(label)}</div>'
+            f'<div style="opacity:.8;font-size:.9em">{html.escape(step) if step else "&nbsp;"}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:.85em;opacity:.75;margin-top:4px">'
+            f'<span>{html.escape(where)}</span><span>{el}{html.escape(extra)}</span></div>'
+            f'<div style="height:8px;border-radius:4px;background:{bar_bg};margin-top:3px;overflow:hidden">'
+            f'<div style="height:8px;width:{width:.1f}%;background:{c};border-radius:4px;transition:width .3s">'
+            f"</div></div></div>")
+
+
+def _raise_in_thread(t, exc=Stopped) -> bool:
+    """Ask Python to raise ``exc`` in thread ``t`` (takes effect at its next Python step; a running C routine
+    finishes first)."""
+    import ctypes
+
+    if not t.is_alive() or t.ident is None:
+        return False
+    n = ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t.ident), ctypes.py_object(exc))
+    return n == 1
+
+
+_STOPPED: dict[str, str] = {}  # session -> label of the task running now
+STOP_KEY = "_stop_task"
+_STOP_IDS = itertools.count()
+
+
+def _session_id() -> str:
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+    ctx = get_script_run_ctx()
+    return ctx.session_id if ctx is not None else ""
+
+
+def stopped_note() -> None:
+    """Called once per page run: say that the last task was stopped."""
+    # the Stop click arrives with the rerun it causes; the stopped run unwinds in parallel
+    lab = _STOPPED.pop(_session_id(), None)
+    if not any(st.session_state.get(k) for k in list(st.session_state.keys())
+               if isinstance(k, str) and k.startswith(STOP_KEY)):
+        return
+    if lab:
+        st.info(f"Stopped: {lab}. Nothing was changed; press its button again to restart.",
+                icon=":material/stop_circle:")
+
+
+def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0, memory_gb: float | None = None,
+              **kw) -> Any:
+    """Run ``fn`` in the background with a busy indicator (helix, what is running, current step, elapsed time,
+    bar with Step N of M / %) and a Stop button. ``fn`` may accept ``progress=`` (a :class:`Progress`) to report
+    its steps; otherwise the bar follows the expected duration (``estimate`` seconds). ``memory_gb``: expected
+    memory use, checked against the free memory first (a plain warning; the job still runs).
+
+    Stop (or any other click while it runs) ends the task: Progress raises at the task's next step and the worker
+    thread is interrupted; no result is stored."""
     import inspect
     import threading
     import time
+
+    from labseq import resources
+
+    if memory_gb is not None:
+        level, note = resources.memory_check(memory_gb)
+        if level != "ok":
+            st.warning(note, icon=":material/memory:")
 
     prog = Progress()
     if "progress" in inspect.signature(fn).parameters:
@@ -593,16 +779,41 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
         threading.stack_size(old)
     except (ValueError, RuntimeError):
         pass
-    bar = st.progress(0.0, text=label)
+    # an st.empty slot, so the whole panel can be removed when the task ends (container.empty() would only add
+    # an empty element inside the container and leave the frozen bar and spinning helix on the page)
+    box_ui = st.empty()
+    with box_ui.container(border=True):
+        cols = st.columns([1.3, 6, 1.2], vertical_alignment="center")
+        cols[0].html(helix_html())
+        info = cols[1].empty()
+        # a click anywhere (this button included) makes Streamlit rerun the page, which ends this loop below
+        _STOPPED[_session_id()] = label
+        cols[2].button("Stop", key=f"{STOP_KEY}{next(_STOP_IDS)}", icon=":material/stop_circle:", type="secondary",
+                       help="Stop this step. Results so far are not kept.")
     start = time.time()
     t.start()
-    while t.is_alive():
-        t.join(0.25)
-        el = time.time() - start
-        frac = prog.frac if prog.frac is not None else min(0.95, 1 - pow(2.718, -el / max(estimate, 1)))
-        bar.progress(frac, text=f"{label} {prog.text and '· ' + prog.text}  ({el:.0f} s)")
-    bar.empty()
+    try:
+        while t.is_alive():
+            t.join(0.25)
+            el = time.time() - start
+            frac = prog.frac if prog.frac is not None else min(0.95, 1 - pow(2.718, -el / max(estimate, 1)))
+            left = ""
+            if prog.frac and 0.05 < prog.frac < 0.99 and el > 5:
+                left = f" · about {el * (1 - prog.frac) / prog.frac:.0f} s left"
+            elif prog.frac is None and el < estimate:
+                left = f" · usually ~{estimate:.0f} s"
+            info.html(busy_html(label, prog.text, el, frac, prog.i, prog.n, left + _mem_text()))
+    except BaseException:
+        # the page is rerunning (Stop or another click): end the worker instead of letting it run on unseen
+        prog.cancelled = True
+        _raise_in_thread(t)
+        raise
+    box_ui.empty()
+    _STOPPED.pop(_session_id(), None)
     if "error" in box:
+        if isinstance(box["error"], Stopped):
+            st.info(f"Stopped: {label}.", icon=":material/stop_circle:")
+            st.stop()
         st.toast(f"{label} failed.", icon=":material/error:")
         raise box["error"]
     el = time.time() - start
@@ -744,22 +955,39 @@ WORKFLOW = (("import", "Import data", ":material/upload_file:"), ("rnaseq_qc", "
             ("enrich_ora", "Enrichment", ":material/category:"))
 
 
+CHROM_WORKFLOW = (("chrom_import", "Import", ":material/upload_file:"), ("chrom_qc", "QC", ":material/fact_check:"),
+                  ("chrom_diff", "Differential", ":material/compare_arrows:"),
+                  ("chrom_annot", "Annotation", ":material/label:"),
+                  ("chrom_signal", "Signal", ":material/stacked_line_chart:"),
+                  ("chrom_motifs", "Motifs", ":material/pattern:"), ("integrate", "Integration", ":material/merge_type:"))
+
+
 def workflow_done(ws: Workspace) -> dict[str, bool]:
+    if ws.assay != "rna":
+        a = ws.assay
+        return {"chrom_import": ws.chrom_data() is not None,
+                "chrom_qc": bool(ws.ui.get(f"visited_chrom_qc_{a}")),
+                "chrom_diff": bool(ws.results.get(ws.chrom_kind("cde"))),
+                "chrom_annot": bool(ws.ui.get(f"visited_chrom_annot_{a}")),
+                "chrom_signal": bool(ws.ui.get(f"visited_chrom_signal_{a}")),
+                "chrom_motifs": bool(ws.results.get(ws.chrom_kind("motifs"))),
+                "integrate": bool(ws.ui.get("visited_integrate"))}
     return {"import": ws.counts is not None, "rnaseq_qc": bool(ws.ui.get("visited_rnaseq_qc")),
             "rnaseq_de": bool(ws.store("de")), "enrich_ora": bool(ws.store("ora") or ws.store("gsea"))}
 
 
 def workflow_bar(ws: Workspace, current: str) -> None:
-    """Import → QC → DE → Enrichment, with what is done ticked; each step opens its page."""
+    """Import → QC → DE → Enrichment (chromatin: Import → QC → Differential → Annotation → Signal → Motifs →
+    Integration), with what is done ticked; each step opens its page."""
     done = workflow_done(ws)
-    cols = st.columns(len(WORKFLOW))
-    for col, (mid, label, icon) in zip(cols, WORKFLOW, strict=True):
-        mark = "✓ " if done[mid] else ""
-        page = PAGES.get(mid)
-        if page is None:
-            continue
-        col.page_link(page, label=f"{mark}{label}", icon=icon, disabled=mid == current,
-                      help="Done" if done[mid] else "Not done yet", width="stretch")
+    steps = [s for s in (WORKFLOW if ws.assay == "rna" else CHROM_WORKFLOW) if s[0] in PAGES]
+    if not steps:
+        return
+    cols = st.columns(len(steps))
+    for col, (mid, label, icon) in zip(cols, steps, strict=True):
+        mark = "✓ " if done.get(mid) else ""
+        col.page_link(PAGES[mid], label=f"{mark}{label}", icon=icon, disabled=mid == current,
+                      help="Done" if done.get(mid) else "Not done yet", width="stretch")
 
 
 # --------------------------------------------------------------------------- gene card / search
@@ -841,8 +1069,10 @@ def plot_with_settings(key: str, ratio: tuple[int, int] = (5, 2)):
     if side:
         left, right = st.columns(list(ratio), gap="medium")
         box = right.container(border=True, height=720)
+        undo_reset(f"{key}_", box)
         return left, box, True
     box = st.expander("Plot settings", expanded=True, icon=":material/tune:")
+    undo_reset(f"{key}_", box)
     return st.container(), box, False
 
 
@@ -852,3 +1082,187 @@ def opt_cols(spec, side: bool) -> list:
         n = spec if isinstance(spec, int) else len(spec)
         return [st.container() for _ in range(n)]
     return st.columns(spec)
+
+
+def explain_error(e: BaseException, where: str = "this page") -> None:
+    """A plain-language note in place of a crash (see :func:`problem`)."""
+    problem(e, what=f"Part of {where} could not be shown with the current data")
+
+
+def safe_render(module, ws) -> None:
+    """Run a page; on an unexpected error show :func:`explain_error` instead of a red traceback."""
+    from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+
+    try:
+        module.render(ws)
+    except ScriptControlException:
+        raise
+    except Exception as e:  # noqa: BLE001 - shown to the user as a note
+        if os.environ.get("LABSEQ_STRICT"):  # tests: keep real errors visible
+            raise
+        explain_error(e, f"the {module.name} page")
+
+
+class guarded:  # noqa: N801 - used like a function: ``with tabs[x], ui.guarded(x):``
+    """Context manager: an error inside one tab or section becomes a plain-language note, the rest of the
+    page keeps working."""
+
+    def __init__(self, where: str):
+        self.where = where
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb) -> bool:
+        if e is None or not isinstance(e, Exception):
+            return False
+        from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+
+        if isinstance(e, ScriptControlException) or os.environ.get("LABSEQ_STRICT"):
+            return False
+        explain_error(e, f'"{self.where}"')
+        return True
+
+
+# --------------------------------------------------------------------------- undo / reset of settings panels
+
+
+def _in_panel(k: Any, prefix: str, exclude: tuple[str, ...], keys: tuple[str, ...] | None) -> bool:
+    return (isinstance(k, str) and k.startswith(prefix) and k not in exclude and not _READ_ONLY.search(k)
+            and (keys is None or k in keys))
+
+
+def _apply_settings(prefix: str, values: dict[str, Any], exclude: tuple[str, ...],
+                    keys: tuple[str, ...] | None = None) -> None:
+    ss = st.session_state
+    kept = ss.setdefault("_kept_widgets", {})
+    for k in [k for k in list(ss.keys()) if _in_panel(k, prefix, exclude, keys)]:
+        if k not in values and _settable(ss[k]):
+            del ss[k]
+            kept.pop(k, None)
+    for k, v in values.items():
+        try:
+            ss[k] = v
+        except Exception:  # noqa: BLE001 - a widget that refuses to be set
+            pass
+
+
+def undo_reset(prefix: str, where=None, exclude: tuple[str, ...] = (), keys: tuple[str, ...] | None = None) -> None:
+    """Undo (step back through the last 20 changes) and Reset (all to defaults) for every widget whose key
+    starts with ``prefix`` (only ``keys`` if given). Call before the panel's widgets are drawn."""
+    ss = st.session_state
+    excl = (*exclude, f"{prefix}side", f"{prefix}undo", f"{prefix}reset")
+    snap = {k: ss[k] for k in list(ss.keys()) if _in_panel(k, prefix, excl, keys) and _settable(ss[k])}
+    hist = ss.setdefault(f"_undo_{prefix}", [])
+    last = ss.get(f"_last_{prefix}")
+    # a panel just reset to defaults ({}) gets its keys back as the widgets draw: not a change of its own
+    if last and last != snap and not (set(last) - set(snap)) and all(snap.get(k) == v for k, v in last.items()):
+        pass
+    elif last and last != snap:
+        hist.append(last)
+        del hist[:-20]
+    ss[f"_last_{prefix}"] = snap
+
+    def undo():
+        if hist:
+            prev = hist.pop()
+            _apply_settings(prefix, prev, excl, keys)
+            ss[f"_last_{prefix}"] = prev
+
+    def reset():
+        if snap:
+            hist.append(snap)
+        _apply_settings(prefix, {}, excl, keys)
+        ss[f"_last_{prefix}"] = {}
+
+    area = where if where is not None else st
+    c = area.columns(2)
+    c[0].button("Undo", key=f"{prefix}undo", on_click=undo, disabled=not hist, icon=":material/undo:",
+                width="stretch", help="Back to the settings before the last change.")
+    c[1].button("Reset", key=f"{prefix}reset", on_click=reset, disabled=not snap,
+                icon=":material/settings_backup_restore:", width="stretch",
+                help="All settings of this panel back to their defaults (Undo brings them back).")
+
+
+# --------------------------------------------------------------------------- sample sheet checker
+
+
+def sheet_check(samples, data_samples=None, factors=None, where: str = "") -> list:
+    """Show the sample sheet checker's findings (typos, missing replicates, unbalanced design)."""
+    from labseq.analysis import sheetcheck as SC
+
+    issues = SC.check(samples, data_samples, factors)
+    label = "Sample sheet check" + (f" ({where})" if where else "")
+    if not issues:
+        st.success(f"{label}: no problems found.", icon=":material/check_circle:")
+        return issues
+    n_err = sum(i.level == "error" for i in issues)
+    n_warn = sum(i.level == "warning" for i in issues)
+    head = f"{label}: " + ", ".join(x for x in (f"{n_err} problem(s)" if n_err else "",
+                                                f"{n_warn} thing(s) to check" if n_warn else "",
+                                                "notes" if not (n_err or n_warn) else "") if x)
+    with st.expander(head, expanded=bool(n_err or n_warn), icon=":material/rule:"):
+        for i in issues:
+            icon = {"error": ":material/error:", "warning": ":material/warning:"}.get(i.level, ":material/info:")
+            (st.error if i.level == "error" else st.warning if i.level == "warning" else st.info)(i.text, icon=icon)
+        st.caption("Fix the sheet in the table above (or in your file) and the check runs again.")
+    return issues
+
+
+# ------------------------------------------------------------------ path fields with Browse and drag-and-drop
+def _save_drop(key: str) -> None:
+    """file_uploader callback: copy the dropped file to the app's folder and put its path in the text field."""
+    from labseq import paths
+
+    up = st.session_state.get(f"{key}_drop")
+    if up is None:
+        return
+    d = paths.user_dir() / "dropped"
+    d.mkdir(parents=True, exist_ok=True)
+    target = d / Path(up.name).name
+    if not (target.exists() and target.stat().st_size == up.size):
+        with open(target, "wb") as fh:
+            for chunk in iter(lambda: up.read(8 << 20), b""):
+                fh.write(chunk)
+    st.session_state[key] = str(target)
+
+
+def path_input(label: str, key: str, *, kind: str = "file", placeholder: str = "", help: str | None = None,
+               value: str | None = None, drop: bool = True, drop_types: list[str] | None = None,
+               prompt: str | None = None) -> str:
+    """A path box with a **Browse…** button (the computer's own file or folder window) and, for files, a drop
+    zone. Typing a path or a web address still works. ``kind``: "file", "folder" or "any" (both buttons).
+    Returns the stripped path (quotes removed)."""
+    from labseq.project import can_pick_folder, pick_file, pick_folder
+
+    if value and key not in st.session_state:
+        st.session_state[key] = value
+    n_btn = 2 if kind == "any" else 1
+    c = st.columns([5] + [1] * n_btn, vertical_alignment="bottom")
+    text = c[0].text_input(label, key=key, placeholder=placeholder, help=help)
+    start = text.strip().strip('"') or None
+    if start and not Path(start).expanduser().exists():
+        start = None
+    elif start and Path(start).expanduser().is_file():
+        start = str(Path(start).expanduser().parent)
+
+    def _browse(folder: bool) -> None:
+        p = (pick_folder(start, prompt or label) if folder else pick_file(start, prompt or label))
+        if p:
+            st.session_state[key] = p
+
+    ok = can_pick_folder()
+    tip = "Open your computer's own window to pick it." if ok else \
+        "No file window is available here (on Linux, install zenity or kdialog). Type or drop the path instead."
+    if kind in ("file", "any"):
+        c[1].button("File…" if kind == "any" else "Browse…", key=f"{key}_browse", on_click=_browse, args=(False,),
+                    disabled=not ok, width="stretch", help=tip, icon=":material/description:")
+    if kind in ("folder", "any"):
+        c[-1].button("Folder…" if kind == "any" else "Browse…", key=f"{key}_browse_dir", on_click=_browse,
+                     args=(True,), disabled=not ok, width="stretch", help=tip, icon=":material/folder_open:")
+    if drop and kind in ("file", "any"):
+        st.file_uploader(f"…or drop a file here ({label.lower()})", key=f"{key}_drop", type=drop_types,
+                         on_change=_save_drop, args=(key,), label_visibility="collapsed",
+                         help="A dropped file is copied into IBlabSeq's own folder (browsers do not pass the "
+                              "original location); Browse… uses the file where it is.")
+    return text.strip().strip('"')

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import streamlit as st
 
 from labseq import plots as P
@@ -16,8 +17,8 @@ from labseq.core.workspace import Workspace
 from labseq.modules.enrich_ora import fold_changes, gene_key
 
 SECTION = "Gene sets & pathways"
-GSEA_PLOTS = ["Bar plot (NES)", "Dot plot", "Enrichment plot", "Ridge plot (leading-edge genes)",
-              "Enrichment map (network)", "Leading-edge heatmap", "Genes in terms (heatmap)"]
+GSEA_PLOTS = ["Bar plot (NES)", "Dot plot", "Enrichment plot", "Ridge plot", "Enrichment map (network)",
+              "Leading-edge heatmap", "Leading-edge overlap", "Genes in terms (heatmap)", "Compare comparisons (NES)"]
 
 
 class EnrichGSEA(Module):
@@ -113,9 +114,52 @@ class EnrichGSEA(Module):
                       P.gsea_curves(curves, n, stats, ranking), lambda: S.gsea_curves(curves, n, stats, ranking),
                       section=SECTION, title=f"GSEA: {', '.join(terms)[:80]}")
         elif plot.startswith("Ridge"):
-            ui.figure(ws, f"gsea_ridge_{k}", P.gsea_ridge(t, r.ranking, top), lambda: S.gsea_ridge(t, r.ranking, top),
+            c = st.columns(2)
+            what = c[0].segmented_control("Values", ["log2 fold change", "Ranking metric"],
+                                          default="log2 fold change", key=f"gsea_ridge_v_{k}") or "log2 fold change"
+            which = c[1].segmented_control("Genes", ["Leading edge", "Whole gene set"], default="Leading edge",
+                                           key=f"gsea_ridge_g_{k}") or "Leading edge"
+            vals = fold_changes(res, gene_key(res, sets)) if what.startswith("log2") else r.ranking
+            core = which == "Leading edge"
+            xl = f"{'log2 fold change' if what.startswith('log2') else 'Ranking metric'} of " \
+                 f"{'leading-edge genes' if core else 'all genes in the set'}"
+            ui.figure(ws, f"gsea_ridge_{k}", P.gsea_ridge(t, vals, top, core_only=core, sets=sets, xlabel=xl),
+                      lambda: S.gsea_ridge(t, vals, top, core_only=core, sets=sets, xlabel=xl),
                       section=SECTION, title=f"GSEA ridge plot: {name}",
-                      caption="Distribution of the ranking metric of each gene set's leading-edge genes.")
+                      caption="Distribution of the fold changes (or ranking metric) of each gene set's genes: a "
+                              "set shifted to the right goes up as a whole.")
+        elif plot == "Leading-edge overlap":
+            sig = t.sort_values("fdr").head(max(top * 2, 4))
+            genes = T.term_genes(sig)
+            if len(genes) < 2:
+                st.info("Fewer than two gene sets with leading-edge genes.")
+                return
+            sim = T.similarity(genes)
+            lab = sim.rename(index=lambda x: P._short(x, 50), columns=lambda x: P._short(x, 50))
+            shared = pd.DataFrame([[len(genes[a] & genes[b]) for b in sim.columns] for a in sim.index],
+                                  index=lab.index, columns=lab.columns).astype(str)
+            ui.figure(ws, f"gsea_leov_{k}", P.module_heatmap(lab, "Leading-edge overlap (Jaccard)", False, "Jaccard",
+                                                              text=shared, cluster_rows=True, cluster_cols=True),
+                      lambda: S.module_heatmap(lab, "Leading-edge overlap (Jaccard)", False, "Jaccard", text=shared,
+                                               cluster_rows=True, cluster_cols=True),
+                      section=SECTION, title=f"Leading-edge overlap: {name}",
+                      caption="How much the leading edges (core genes) of the top gene sets overlap; numbers are "
+                              "shared genes. Sets driven by the same genes form blocks.")
+        elif plot.startswith("Compare"):
+            lib = name.split(" · ", 1)[1] if " · " in name else ""
+            others = {n.split(" · ")[0]: x.table for n, x in ws.store("gsea").items()
+                      if n.endswith(f" · {lib}") and not x.table.empty}
+            if len(others) < 2:
+                st.info(f"Run GSEA with the same gene sets ({lib}) on at least one more comparison to compare "
+                        "them here.", icon=":material/info:")
+                return
+            pick = st.multiselect("Comparisons", list(others), default=list(others)[:6], key=f"gsea_cmp_{k}")
+            tabs_ = {p_: others[p_] for p_ in pick}
+            if len(tabs_) >= 1:
+                ui.figure(ws, f"gsea_cmp_{k}_{len(tabs_)}", P.nes_compare(tabs_, top),
+                          lambda: S.nes_compare(tabs_, top), section=SECTION, title=f"NES across comparisons: {lib}",
+                          caption="Gene sets among the top up / down of any chosen comparison. Colour: NES; size: "
+                                  "-log10 FDR.")
         elif plot.startswith("Enrichment map"):
             thr = st.slider("Link terms sharing at least (Jaccard)", 0.05, 0.8, 0.2, 0.05, key=f"gsea_thr_{k}")
             sig = t[t["fdr"] < 0.25].sort_values("fdr").head(top * 3)

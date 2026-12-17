@@ -111,6 +111,7 @@ PLOT_KINDS: dict[str, str] = {
     "gsea": "GSEA plots",
     "activity": "TF / pathway activity and gene-set scores",
     "modules": "Co-expression modules (WGCNA)",
+    "chromatin": "Peaks & signal (profiles, annotation, motifs, tracks)",
 }
 
 # Fields a plot kind may override; everything else is shared by all plots.
@@ -281,7 +282,8 @@ class FigureStyle:
             "lines.linewidth": 1.5 * self.line_scale,
             "xtick.major.width": 0.8 * self.line_scale,
             "ytick.major.width": 0.8 * self.line_scale,
-            **(_DARK_RC if self.background == "dark" else {"savefig.facecolor": "white"}),
+            # always the full set: rcParams are global, so a dark figure must not leave its colours behind
+            **(_DARK_RC if self.background == "dark" else _LIGHT_RC),
         }
 
     # ------------------------------------------------------------------ resets and presets
@@ -321,6 +323,12 @@ _DARK_RC = {"figure.facecolor": "#1b1d22", "axes.facecolor": "#1b1d22", "savefig
             "text.color": "#f2f3f5", "axes.labelcolor": "#f2f3f5", "axes.edgecolor": "#c9ccd1",
             "xtick.color": "#c9ccd1", "ytick.color": "#c9ccd1", "grid.color": "#3a3f47",
             "legend.labelcolor": "#f2f3f5"}
+
+_LIGHT_RC = {"figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
+             "text.color": "black", "axes.labelcolor": "black", "axes.edgecolor": "black",
+             "xtick.color": "black", "ytick.color": "black", "grid.color": "#e3e5e8",
+             "legend.labelcolor": "None"}
+assert set(_LIGHT_RC) == set(_DARK_RC)
 
 # Plot theme presets: a starting point; every setting can still be changed afterwards.
 PLOT_PRESETS: dict[str, dict[str, Any]] = {
@@ -429,12 +437,22 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
 
 # --------------------------------------------------------------------------- screen theme
 # The app's colour scheme. Exports are always drawn on white for publication.
-THEMES = {"light": "Light", "dark": "Dark", "dark_white_plots": "Dark, plots on white", "navy": "Navy",
-          "navy_white_plots": "Navy, plots on white", "warm": "Warm dark", "warm_white_plots": "Warm dark, plots on white"}
-UI_PALETTES = {"light": "Light", "dark": "Dark", "navy": "Navy", "warm": "Warm dark"}
+UI_PALETTES = {"light": "Light", "dark": "Dark", "navy": "Navy", "warm": "Warm dark",
+               "darkyellow": "IBlabSeq Dark Yellow", "gruvbox": "Gruvbox", "green": "Green",
+               "panelyellow": "Light, dark panel (yellow)", "panelblue": "Light, dark panel (blue)"}
+# light pages: plots are on white anyway (panelyellow / panelblue: white page with the Dark Yellow side panel)
+LIGHT_PALETTES = {"light", "green", "panelyellow", "panelblue"}
+THEMES = {}
+for _k, _v in UI_PALETTES.items():
+    THEMES[_k] = _v
+    if _k not in LIGHT_PALETTES:
+        THEMES[f"{_k}_white_plots"] = f"{_v}, plots on white"
 NAVY_BG = "#0b1220"  # the Navy theme's page colour, also used behind its interactive plots
 WARM_BG = "#1a1510"  # the Warm dark theme's page colour
-_PLOT_BG = {"navy": (NAVY_BG, "rgba(11,18,32,0.6)"), "warm": (WARM_BG, "rgba(26,21,16,0.6)")}
+DARKYELLOW_BG = "#1c1c1e"
+GRUVBOX_BG = "#282828"
+_PLOT_BG = {"navy": (NAVY_BG, "rgba(11,18,32,0.6)"), "warm": (WARM_BG, "rgba(26,21,16,0.6)"),
+            "darkyellow": (DARKYELLOW_BG, "rgba(28,28,30,0.6)"), "gruvbox": (GRUVBOX_BG, "rgba(40,40,40,0.6)")}
 
 
 def palette(name: str | None = None) -> str:
@@ -458,7 +476,7 @@ def theme() -> str:
 
 def dark_plots() -> bool:
     """Interactive plots on a dark background (the full dark theme, or the Dark slides plot preset)."""
-    return (palette() != "light" and not white_plots()) or _ACTIVE.background == "dark"
+    return (palette() not in LIGHT_PALETTES and not white_plots()) or _ACTIVE.background == "dark"
 
 
 def ink() -> str:
@@ -467,13 +485,13 @@ def ink() -> str:
 
 
 def paper() -> str:
-    if _THEME in _PLOT_BG:
+    if _THEME in _PLOT_BG and _ACTIVE.background != "dark":
         return _PLOT_BG[_THEME][0]
     return "#171614" if dark_plots() else "#ffffff"  # Streamlit's dark background
 
 
 def label_bg() -> str:
-    if _THEME in _PLOT_BG:
+    if _THEME in _PLOT_BG and _ACTIVE.background != "dark":
         return _PLOT_BG[_THEME][1]
     return "rgba(23,22,20,0.6)" if dark_plots() else "rgba(255,255,255,0.6)"
 
