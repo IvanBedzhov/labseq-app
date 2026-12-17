@@ -102,6 +102,11 @@ async function check(p, where, jsErrors) {
   for (const [kind, text] of found) {
     const key = `${where}|${kind}|${text.slice(0, 120)}`;
     if (issues.some((x) => x.key === key)) continue;
+    // an outside server being down (the app explains it in a note) is not a fault of the app
+    if (/Could not download/i.test(text) && /\b(50[0-9]|429) |Gateway Time-?out|timed out|Temporary failure/i.test(text)) {
+      log("EXTERNAL (not counted)", where, text.split("\n")[0].slice(0, 160));
+      continue;
+    }
     const file = await snap(p, `ISSUE_${where}`);
     issues.push({ key, where, kind, text, screenshot: path.basename(file) });
     log("ISSUE", where, kind, text.split("\n")[0].slice(0, 160));
