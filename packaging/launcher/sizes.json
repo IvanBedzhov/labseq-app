@@ -1,0 +1,10 @@
+{
+ "python_mb": 20.0,
+ "core_mb": 149.5,
+ "modules": {
+  "rna": 39.8,
+  "chromatin": 8.9,
+  "integrate": 0.1
+ },
+ "examples_mb": 17.7
+}

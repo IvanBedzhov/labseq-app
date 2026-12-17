@@ -82,14 +82,15 @@ def _anonymous(name: str) -> bool:
 def load_example(ws: Workspace, progress=None) -> list[str]:
     """Load the bundled ENCODE mouse example (embryonic liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
     mm10 chromosome 11) and run the three comparisons (liver vs forebrain)."""
+    from labseq import examples
     from labseq.analysis.deseq import DESettings, run_de
     from labseq.core import chromatin as C
     from labseq.core import io as lio
-    from labseq.paths import data_dir
 
-    root = data_dir() / "example_integration"
-    if not root.is_dir():
-        raise C.InputError("The integration example is not part of this build.")
+    try:
+        root = examples.ensure("example_integration")
+    except FileNotFoundError as e:
+        raise C.InputError(str(e)) from None
 
     def step(f, t):
         if progress is not None:

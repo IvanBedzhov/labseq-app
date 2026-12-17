@@ -91,11 +91,21 @@ def _show_loading_page():
         startup = loading.Startup()
         _srv, lurl = loading.serve(startup, int(os.environ.get("LABSEQ_LOADING_PORT", "0")))
         startup.finish("Starting IBlabSeq")
-        webbrowser.open(lurl)
+        if not os.environ.get("LABSEQ_NO_OPEN"):  # the launcher shows this page in its own window
+            webbrowser.open(lurl)
         return startup
     except Exception:  # noqa: BLE001 - the app still starts, only without the loading page
         traceback.print_exc()
         return None
+
+
+def _fetch_examples() -> None:
+    try:
+        from labseq import examples
+
+        examples.ensure("example")
+    except Exception as e:  # noqa: BLE001 - examples are fetched again when someone loads them
+        print(f"Example data not downloaded now: {e}")
 
 
 def _finish_loading(startup, url: str, preload: threading.Thread, timeout: float = 240) -> None:
@@ -348,6 +358,8 @@ def _main(argv: list[str] | None = None) -> None:
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
     print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself 30 minutes after you close its browser tab)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
+    if os.environ.get("LABSEQ_FETCH_EXAMPLES"):  # the launcher's "Include example data" switch
+        threading.Thread(target=_fetch_examples, daemon=True).start()
     startup = None
     if not args.no_browser:
         _note_running(port)

@@ -500,3 +500,59 @@ def test_loading_page():
         assert all(x["state"] == "done" for x in st2["steps"])
     finally:
         srv.shutdown()
+
+
+def test_examples_fetched_when_missing(tmp_path, monkeypatch):
+    import io
+    import tarfile
+
+    from labseq import examples
+
+    # a source archive as GitHub serves it
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, body in {"labseq-app-v9/labseq/data/example/samples.csv": b"a,b\n",
+                           "labseq-app-v9/labseq/data/example_integration/rna/x.tsv": b"x\n",
+                           "labseq-app-v9/README.md": b"r", "labseq-app-v9/tests/data/example/no.csv": b"n"}.items():
+            ti = tarfile.TarInfo(name)
+            ti.size = len(body)
+            tf.addfile(ti, io.BytesIO(body))
+    assert examples.extract(buf.getvalue(), tmp_path / "ex") == ["example", "example_integration"]
+    assert (tmp_path / "ex" / "example" / "samples.csv").read_bytes() == b"a,b\n"
+    assert not (tmp_path / "ex" / "README.md").exists() and not (tmp_path / "ex" / "example" / "no.csv").exists()
+
+    monkeypatch.setattr(examples, "data_dir", lambda: tmp_path / "nodata")
+    monkeypatch.setattr(examples, "local_dir", lambda: tmp_path / "home" / "examples" / "9")
+    assert examples.path("example") is None
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    seen = []
+
+    def fake_urlopen(url, timeout=30):
+        seen.append(url)
+        if "releases/download" in url:
+            raise OSError("404")
+        return R(buf.getvalue())
+
+    from labseq import net
+
+    monkeypatch.setattr(net, "urlopen", fake_urlopen)
+    monkeypatch.setenv("LABSEQ_SOURCE_REF", "v9.0.0")
+    p = examples.ensure("example_integration")
+    assert (p / "rna" / "x.tsv").exists() and "codeload" in seen[-1] and "releases/download" in seen[0]
+    assert examples.ensure("example") == tmp_path / "home" / "examples" / "9" / "example"  # no second download
+    assert len(seen) == 2
+
+
+def test_wheel_leaves_examples_out():
+    import tomllib
+
+    cfg = tomllib.loads(open("pyproject.toml").read())
+    ex = cfg["tool"]["hatch"]["build"]["targets"]["wheel"]["exclude"]
+    assert "labseq/data/example" in ex and "labseq/data/example_integration" in ex

@@ -582,9 +582,12 @@ EXAMPLE_SOURCE = {
 def example_chromatin(assay: str) -> ChromData:
     """The bundled mouse example for an assay (ENCODE embryonic liver vs forebrain, mm10 chromosome 11; built by
     packaging/examples/make_mouse_examples.py). Counts are estimated from the fold-change bigWigs."""
-    from labseq.paths import data_dir
+    from labseq import examples
 
-    root = data_dir() / "example_integration"
+    try:
+        root = examples.ensure("example_integration")
+    except FileNotFoundError as e:
+        raise InputError(str(e)) from None
     d = root / ("atac" if assay == "atac" else "h3k27ac")
     if assay not in EXAMPLE_SOURCE or not d.is_dir():
         raise InputError(f"No example data for {ASSAYS.get(assay, assay)} in this build.")

@@ -318,9 +318,9 @@ def read_gmt(src: str | Path | IO[bytes] | bytes) -> dict[str, list[str]]:
 
 def example_dataset() -> tuple[CountData, pd.DataFrame]:
     """The bundled public example (mouse, 24 samples, nf-core featureCounts output)."""
-    from labseq.paths import data_dir
+    from labseq import examples
 
-    d = data_dir() / "example"
+    d = examples.ensure("example")
     counts = read_counts(d / "counts.featurecounts.tsv.gz")
     counts.source = "Example: mouse WT/KO x Control/Treated (nf-core test data)"
     samples = read_samples(d / "samples.csv", count_samples=counts.samples)

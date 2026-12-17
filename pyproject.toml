@@ -45,6 +45,8 @@ path = "labseq/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["labseq"]
+# example data is fetched on first use (labseq/examples.py) or by the launcher's "Include example data" switch
+exclude = ["labseq/data/example", "labseq/data/example_integration"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
