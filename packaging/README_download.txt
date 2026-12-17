@@ -9,13 +9,20 @@ STARTING THE APP
 ----------------
 macOS (Apple silicon "M1/M2/M3/M4" = macos-arm64 download; older Intel Macs = macos-intel)
   1. Double-click the downloaded .zip if it is not unpacked yet. You get "IBlabSeq.app".
-  2. Move IBlabSeq.app into your Applications folder (optional, recommended).
+  2. Move IBlabSeq.app into your Applications folder (recommended). Do this BEFORE the first start:
+     macOS approves the copy you open, so a copy moved afterwards needs approving again.
   3. The first time only: right-click (or Control-click) IBlabSeq.app and choose "Open", then "Open"
      again in the window that appears. The app is not notarised by Apple, so a plain double-click
      the first time says it "cannot be opened" or "could not be verified".
      If there is no "Open" button: open System Settings > Privacy & Security, scroll down to the
      line about IBlabSeq and click "Open Anyway", then confirm.
   4. Afterwards, double-click as usual. Your web browser opens the app after up to a minute.
+     Double-clicking again while it runs just shows it again. It stops by itself 30 minutes after
+     you close its browser tab.
+  If nothing happens at all (no browser after a few minutes), macOS is still holding the app as
+  "not approved". Open Terminal and run, for this app only:
+       xattr -dr com.apple.quarantine /Applications/IBlabSeq.app
+  then double-click it again.
 
 Windows (windows-x64 download)
   1. Right-click the .zip and choose "Extract All...". Keep the extracted IBlabSeq folder together.

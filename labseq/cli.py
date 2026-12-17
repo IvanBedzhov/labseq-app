@@ -83,6 +83,60 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
     print(f"IBlabSeq did not start within {timeout:.0f} s. See the log above.")
 
 
+IDLE_MINUTES = 30  # the desktop app stops itself after this long with no browser tab open
+
+
+def _running_file() -> Path:
+    from labseq.paths import user_dir
+
+    return user_dir() / "running.json"
+
+
+def _already_running() -> str | None:
+    """URL of an IBlabSeq that is already running on this computer (started by an earlier double-click)."""
+    import json
+
+    try:
+        info = json.loads(_running_file().read_text())
+        url = f"http://localhost:{int(info['port'])}"
+        with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+            return url if r.status == 200 else None
+    except Exception:  # noqa: BLE001 - no file, stale file, or nothing answering
+        return None
+
+
+def _note_running(port: int) -> None:
+    import json
+
+    try:
+        _running_file().write_text(json.dumps({"pid": os.getpid(), "port": port, "version": __version__}))
+    except OSError:
+        pass
+
+
+def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 20) -> None:
+    """Quit once no browser tab has been connected for ``minutes`` (a double-clicked app has no window to close,
+    so without this every start would leave a server running in the background)."""
+    idle_since = time.time()
+    while True:
+        time.sleep(poll)
+        try:
+            from streamlit.runtime import Runtime
+
+            n = Runtime.instance()._session_mgr.num_active_sessions() if Runtime.exists() else 1
+        except Exception:  # noqa: BLE001 - never stop because the count could not be read
+            n = 1
+        if n:
+            idle_since = time.time()
+        elif time.time() - idle_since > minutes * 60:
+            print(f"No browser tab for {minutes:.0f} minutes: IBlabSeq stops. Double-click it to start again.")
+            try:
+                _running_file().unlink(missing_ok=True)
+            except OSError:
+                pass
+            os._exit(0)
+
+
 def check_export(folder: str) -> int:
     """Draw a few figures and save them as SVG, PDF, PNG and TIFF (what the download buttons do).
 
@@ -246,14 +300,22 @@ def _main(argv: list[str] | None = None) -> None:
     if args.check_modules:
         sys.exit(check_modules())
 
+    if not args.no_browser:
+        running = _already_running()
+        if running:  # a second double-click: show the running app instead of starting another copy
+            print(f"IBlabSeq is already running: {running}")
+            webbrowser.open(running)
+            return
     port = _free_port(args.port)
     url = f"http://localhost:{port}"
     app = str(package_dir() / "gui" / "streamlit_app.py")
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
-    print(f"IBlabSeq {__version__} is starting at {url}  (close this window to quit)")
+    print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself 30 minutes after you close its browser tab)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
     if not args.no_browser:
+        _note_running(port)
         threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+        threading.Thread(target=_stop_when_idle, daemon=True).start()
 
     from streamlit.web import cli as stcli
 

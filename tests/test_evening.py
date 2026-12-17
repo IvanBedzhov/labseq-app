@@ -153,3 +153,67 @@ def test_fileserver_many_parallel_requests(tmp_path):
     assert all(s in (200, 206) and c == "*" for s, _n, c in res)
     assert {n for s, n, _c in res if s == 206} == {100}
     assert {n for s, n, _c in res if s == 200} == {f.stat().st_size}
+
+
+def test_single_instance_and_idle_stop(tmp_path, monkeypatch):
+    """A second start shows the running app; the desktop app stops itself when no tab is open."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from labseq import cli
+
+    monkeypatch.setenv("LABSEQ_HOME", str(tmp_path))
+    assert cli._already_running() is None  # no file
+    cli._note_running(1)
+    assert cli._already_running() is None  # nothing answers on that port
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        (tmp_path / "running.json").write_text(json.dumps({"pid": 1, "port": srv.server_port}))
+        assert cli._already_running() == f"http://localhost:{srv.server_port}"
+    finally:
+        srv.shutdown()
+
+    # idle stop: no runtime -> counts as busy (never stops); with 0 sessions it exits
+    class FakeMgr:
+        def num_active_sessions(self):
+            return 0
+
+    class FakeRuntime:
+        _session_mgr = FakeMgr()
+
+        @classmethod
+        def exists(cls):
+            return True
+
+        @classmethod
+        def instance(cls):
+            return cls
+
+    import streamlit.runtime as rt
+
+    monkeypatch.setattr(rt, "Runtime", FakeRuntime)
+    exited = []
+
+    def fake_exit(code):
+        exited.append(code)
+        raise SystemExit
+
+    monkeypatch.setattr(cli.os, "_exit", fake_exit)
+    try:
+        cli._stop_when_idle(minutes=0, poll=0.01)
+    except SystemExit:
+        pass
+    assert exited == [0]
+    assert not (tmp_path / "running.json").exists()

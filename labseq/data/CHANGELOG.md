@@ -10,6 +10,7 @@
 - **Integrate**: TF network fixed for TFs with several motifs, Activator/repressor follows the chosen regions, Enhancer-gene links show the selected gene with raw and relative ABC scores, promoter vs distal arcs, gene and peak tracks.
 - **Help**: version with build number and date, this *What's new*, *Check my installation*, *Report a problem*, and a choice of stable or beta updates.
 - Downloads work in the packaged app (secure-connection certificates are bundled).
+- **One copy at a time**: double-clicking the app while it runs shows the running app; it stops by itself 30 minutes after its last browser tab is closed, so old copies no longer pile up in the background.
 - New app icon. The guided tour and "What next" hints were removed.
 
 ## 0.1.0 (December 2026)
