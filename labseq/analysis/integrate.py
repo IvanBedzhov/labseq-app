@@ -396,6 +396,125 @@ def hub_table(edges: pd.DataFrame) -> pd.DataFrame:
     return h.sort_values("targets", ascending=False).reset_index()
 
 
+# ---------------------------------------------------------------- TF network helpers
+NET_TARGETS = {"both": "Up and down genes", "up": "Up genes only", "down": "Down genes only"}
+
+
+def filter_edges(edges: pd.DataFrame, top_tfs: int | None = None, targets: str = "both", min_peaks: int = 1,
+                 datasets=None, focus_tf: str | None = None, focus_gene: str | None = None) -> pd.DataFrame:
+    """Subset of TF -> gene edges for drawing: target direction, minimum peaks per edge, datasets, the ``top_tfs``
+    TFs with most targets, and an optional focus on one TF (its targets) or one gene (its TFs)."""
+    e = edges
+    if e.empty:
+        return e
+    if targets in ("up", "down"):
+        e = e[e["direction"] == targets]
+    e = e[e["n_peaks"] >= int(min_peaks)]
+    if datasets is not None and "dataset" in e:
+        e = e[e["dataset"].isin(list(datasets))]
+    if focus_tf:
+        e = e[e["tf"] == focus_tf]
+    if focus_gene:
+        e = e[e["gene"].astype(str).str.upper() == str(focus_gene).upper()]
+    if top_tfs and not (focus_tf or focus_gene):
+        keep = e.groupby("tf")["gene"].nunique().sort_values(ascending=False).index[: int(top_tfs)]
+        e = e[e["tf"].isin(keep)]
+    return e.reset_index(drop=True)
+
+
+def collapse_edges(edges: pd.DataFrame) -> pd.DataFrame:
+    """One edge per TF-gene pair (several datasets add up their peaks)."""
+    if edges.empty or "dataset" not in edges:
+        return edges
+    agg = edges.groupby(["tf", "gene"], sort=False).agg(n_peaks=("n_peaks", "sum"), rna_lfc=("rna_lfc", "first"),
+                                                        direction=("direction", "first"),
+                                                        dataset=("dataset", lambda x: ", ".join(dict.fromkeys(x))))
+    return agg.reset_index()
+
+
+def tf_modules(edges: pd.DataFrame, min_shared: float = 0.2) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """TFs that share targets: Jaccard similarity of their target sets, average-linkage clusters cut at
+    1 - ``min_shared``. Returns (tf, module, targets, top partner) and the similarity matrix."""
+    if edges.empty:
+        return pd.DataFrame(columns=["tf", "module", "targets", "closest TF", "shared"]), pd.DataFrame()
+    sets = {tf: set(g) for tf, g in edges.groupby("tf")["gene"]}
+    tfs = sorted(sets, key=lambda t: -len(sets[t]))
+    n = len(tfs)
+    m = np.eye(n)
+    for i in range(n):
+        for j in range(i + 1, n):
+            a, b = sets[tfs[i]], sets[tfs[j]]
+            m[i, j] = m[j, i] = len(a & b) / max(len(a | b), 1)
+    sim = pd.DataFrame(m, index=tfs, columns=tfs)
+    if n == 1:
+        labels = np.array([1])
+    else:
+        from scipy.cluster.hierarchy import fcluster, linkage
+        from scipy.spatial.distance import squareform
+
+        z = linkage(squareform(1 - m, checks=False), "average")
+        labels = fcluster(z, 1 - float(min_shared), "distance")
+    # number modules by size; singletons are "-"
+    sizes = pd.Series(labels).value_counts()
+    order = {lab: k + 1 for k, lab in enumerate(sizes[sizes > 1].index)}
+    rows = []
+    for i, tf in enumerate(tfs):
+        other = m[i].copy()
+        other[i] = -1
+        j = int(np.argmax(other)) if n > 1 else i
+        rows.append({"tf": tf, "module": f"M{order[labels[i]]}" if labels[i] in order else "-",
+                     "targets": len(sets[tf]), "closest TF": tfs[j] if n > 1 else "",
+                     "shared": len(sets[tf] & sets[tfs[j]]) if n > 1 else 0})
+    out = pd.DataFrame(rows)
+    out["_single"] = out["module"] == "-"
+    out["_n"] = out["module"].str[1:].replace("", "0").astype(int)
+    out = out.sort_values(["_single", "_n", "targets"], ascending=[True, True, False])
+    return out.drop(columns=["_single", "_n"]).reset_index(drop=True), sim
+
+
+def network_tables(edges: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Node and edge tables for Cytoscape (File > Import > Network / Table from file)."""
+    if edges.empty:
+        return pd.DataFrame(columns=["id", "type", "targets", "rna_lfc"]), edges
+    deg = edges.groupby("tf")["gene"].nunique()
+    g = edges.drop_duplicates("gene").set_index("gene")
+    ntf = edges.groupby("gene")["tf"].nunique()
+    nodes = pd.concat([
+        pd.DataFrame({"id": deg.index, "type": "TF", "targets": deg.to_numpy(), "n_tfs": np.nan, "rna_lfc": np.nan,
+                      "direction": ""}),
+        pd.DataFrame({"id": g.index, "type": "gene", "targets": np.nan, "n_tfs": ntf.reindex(g.index).to_numpy(),
+                      "rna_lfc": g["rna_lfc"].to_numpy(), "direction": g["direction"].to_numpy()}),
+    ], ignore_index=True)
+    e = edges.rename(columns={"tf": "source", "gene": "target"}).copy()
+    e.insert(1, "interaction", "motif_in_linked_peak")
+    return nodes, e
+
+
+def to_sif(edges: pd.DataFrame) -> str:
+    return "".join(f"{r.tf}\tregulates\t{r.gene}\n" for r in edges.itertuples(index=False))
+
+
+def to_graphml(edges: pd.DataFrame) -> bytes:
+    import io
+
+    import networkx as nx
+
+    nodes, e = network_tables(edges)
+    g = nx.DiGraph()
+    for r in nodes.itertuples(index=False):
+        attrs = {"type": r.type, "direction": r.direction}
+        for k in ("targets", "n_tfs", "rna_lfc"):
+            v = getattr(r, k)
+            if pd.notna(v):
+                attrs[k] = float(v)
+        g.add_node(str(r.id), **attrs)
+    for r in e.itertuples(index=False):
+        g.add_edge(str(r.source), str(r.target), n_peaks=int(r.n_peaks), interaction=r.interaction)
+    buf = io.BytesIO()
+    nx.write_graphml(g, buf)
+    return buf.getvalue()
+
+
 def group_presence(peaks: Mapping[str, pd.DataFrame], samples: list[str], min_frac: float = 0.5) -> pd.DataFrame:
     """Regions with a peak in at least ``min_frac`` of ``samples`` (from each sample's own peaks)."""
     ps = [peaks[s][["chrom", "start", "end"]] for s in samples if s in peaks and len(peaks[s])]

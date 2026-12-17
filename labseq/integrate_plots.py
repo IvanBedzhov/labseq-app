@@ -115,81 +115,374 @@ def s_state_bars(states, conds, title=""):
     return fig
 
 
-def _layout_network(edges: pd.DataFrame, seed: int = 1):
+NET_LAYOUTS = {"spring": "Spring (force)", "hub": "Hub-centred", "ring": "TF ring"}
+
+
+def _net_graph(edges: pd.DataFrame):
     import networkx as nx
 
     g = nx.Graph()
     for r in edges.itertuples(index=False):
-        g.add_edge(("tf", r.tf), ("gene", r.gene))
-    pos = nx.spring_layout(g, seed=seed, k=1.2 / max(np.sqrt(g.number_of_nodes()), 1))
+        g.add_edge(("tf", r.tf), ("gene", r.gene), w=float(r.n_peaks))
+    return g
+
+
+def _layout_network(edges: pd.DataFrame, layout: str = "spring", seed: int = 1):
+    """Node positions: spring (force-directed), hub-centred (biggest hub in the middle, other TFs on an inner
+    ring, genes outside next to their TFs) or TF ring (TFs on a circle, genes inside between their TFs)."""
+    import networkx as nx
+
+    g = _net_graph(edges)
+    tfs = sorted([n for n in g.nodes if n[0] == "tf"], key=lambda n: (-g.degree(n), n[1]))
+    genes = [n for n in g.nodes if n[0] == "gene"]
+    rng = np.random.default_rng(seed)
+    if layout == "spring" or len(tfs) < 2:
+        return g, nx.spring_layout(g, seed=seed, k=1.2 / max(np.sqrt(g.number_of_nodes()), 1))
+    pos = {}
+    if layout == "hub":
+        pos[tfs[0]] = np.array([0.0, 0.0])
+        ring = tfs[1:]
+        for i, n in enumerate(ring):
+            a = 2 * np.pi * i / len(ring)
+            pos[n] = 0.45 * np.array([np.cos(a), np.sin(a)])
+        ang = {}
+        for k, n in enumerate(genes):
+            nb = [m for m in g.neighbors(n) if m != tfs[0]]
+            if nb:
+                v = np.mean([pos[m] for m in nb], axis=0)
+                ang[n] = np.arctan2(v[1], v[0]) if np.linalg.norm(v) > 1e-9 else 2 * np.pi * k / len(genes)
+            else:  # only the hub: fill in later at even spacing
+                ang[n] = 2 * np.pi * k / len(genes)
+        order = sorted(genes, key=lambda n: ang[n])
+        for i, n in enumerate(order):  # spread evenly in angle order, two staggered rings when crowded
+            a = 2 * np.pi * i / max(len(order), 1)
+            r = 1.0 + (0.12 if (len(order) > 60 and i % 2) else 0.0)
+            pos[n] = r * np.array([np.cos(a), np.sin(a)])
+        return g, pos
+    # TF ring
+    for i, n in enumerate(tfs):
+        a = 2 * np.pi * i / len(tfs)
+        pos[n] = np.array([np.cos(a), np.sin(a)])
+    for n in genes:
+        nb = list(g.neighbors(n))
+        v = np.mean([pos[m] for m in nb], axis=0)
+        if len(nb) == 1:
+            v = v * (0.72 + 0.18 * rng.random())
+        a = rng.normal(0, 0.05, 2)
+        pos[n] = v * 0.85 + a
     return g, pos
 
 
+def _edge_width(n: float) -> float:
+    return float(0.5 + 0.9 * np.log2(max(n, 1)) + 0.4 * (n > 1))
+
+
+def _module_colors(modules: Mapping[str, str] | None) -> dict[str, str]:
+    s = ST.get()
+    mods = sorted({m for m in (modules or {}).values() if m and m != "-"}, key=lambda m: int(m[1:]))
+    return {m: s.colors[(i + 1) % len(s.colors)] for i, m in enumerate(mods)}
+
+
 @ST.styled("compare", after=P._tag)
-def tf_network(edges: pd.DataFrame, tf_lfc: Mapping[str, float] | None = None, title: str = "") -> go.Figure:
-    """TF -> target network: diamonds = TF motifs (size = number of targets), circles = genes coloured by
-    their RNA change."""
+def tf_network(edges: pd.DataFrame, tf_lfc: Mapping[str, float] | None = None, title: str = "", layout: str = "spring",
+               modules: Mapping[str, str] | None = None, label_genes: int = 0) -> go.Figure:
+    """TF -> target network: diamonds = TF motifs (size = number of targets, colour = TF module), circles = genes
+    (colour = RNA change, size = number of TFs), line width = number of peaks behind the link. Click a gene for its
+    card, a TF to focus on it."""
     s = ST.get()
     if edges.empty:
         return P.placeholder(ValueError("No TF-target links with these settings."))
-    g, pos = _layout_network(edges)
-    ex, ey = [], []
-    for u, v in g.edges():
-        ex += [pos[u][0], pos[v][0], None]
-        ey += [pos[u][1], pos[v][1], None]
-    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color=ST.faint(), width=0.6), hoverinfo="skip",
-                               showlegend=False))
+    g, pos = _layout_network(edges, layout)
+    fig = go.Figure()
+    bins = {}
+    for u, v, d in g.edges(data=True):
+        w = round(_edge_width(d["w"]), 1)
+        bx, by = bins.setdefault(w, ([], []))
+        bx += [pos[u][0], pos[v][0], None]
+        by += [pos[u][1], pos[v][1], None]
+    for w, (bx, by) in sorted(bins.items()):
+        fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color=ST.faint(), width=w), hoverinfo="skip",
+                                 showlegend=False))
     genes = [n for n in g.nodes if n[0] == "gene"]
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
-    fig.add_trace(go.Scatter(x=[pos[n][0] for n in genes], y=[pos[n][1] for n in genes], mode="markers",
-                             marker=dict(size=8 * s.point_size, color=[lfc.get(n[1], 0) for n in genes],
-                                         colorscale=s.div_scale, cmid=0, colorbar=dict(title="RNA log2FC"),
-                                         line=dict(width=0.4, color=ST.ink())),
-                             text=[n[1] for n in genes], name="genes",
-                             hovertemplate="%{text}<br>RNA log2FC %{marker.color:.2f}<extra></extra>"))
+    tfs_of = edges.groupby("gene")["tf"].apply(lambda x: ", ".join(dict.fromkeys(x)))
+    vals = [float(lfc.get(n[1], 0)) for n in genes]
+    lim = max(max(abs(v) for v in vals), 0.5)
+    top = set(sorted(genes, key=lambda n: -abs(lfc.get(n[1], 0)))[: int(label_genes)])
+    fig.add_trace(go.Scatter(
+        x=[pos[n][0] for n in genes], y=[pos[n][1] for n in genes], mode="markers+text" if top else "markers",
+        marker=dict(size=[(6 + 2.2 * np.sqrt(g.degree(n))) * s.point_size for n in genes], color=vals,
+                    colorscale=s.div_scale, cmin=-lim, cmax=lim, colorbar=dict(title="RNA log2FC", len=0.6),
+                    line=dict(width=0.4, color=ST.ink())),
+        text=[n[1] if n in top else "" for n in genes], textposition="bottom center", textfont=dict(size=9),
+        customdata=[[tfs_of.get(n[1], ""), g.degree(n), n[1]] for n in genes], name="genes",
+        hovertemplate="<b>%{customdata[2]}</b><br>RNA log2FC %{marker.color:.2f}<br>%{customdata[1]} TF(s): "
+                      "%{customdata[0]}<br><i>click for the gene card</i><extra></extra>"))
     tfs = [n for n in g.nodes if n[0] == "tf"]
-    deg = dict(g.degree())
-    fig.add_trace(go.Scatter(x=[pos[n][0] for n in tfs], y=[pos[n][1] for n in tfs], mode="markers+text",
-                             marker=dict(symbol="diamond", size=[10 + 2.5 * np.sqrt(deg[n]) for n in tfs],
-                                         color=s.colors[1 % len(s.colors)], line=dict(width=0.6, color=ST.ink())),
-                             text=[n[1] for n in tfs], textposition="top center", name="TF motifs",
-                             customdata=[deg[n] for n in tfs],
-                             hovertemplate="%{text}<br>%{customdata} target genes<extra></extra>"))
+    mc = _module_colors(modules)
+    up = edges[edges["direction"] == "up"].groupby("tf")["gene"].nunique()
+    dn = edges[edges["direction"] == "down"].groupby("tf")["gene"].nunique()
+    tcol = [mc.get((modules or {}).get(n[1], "-"), s.colors[1 % len(s.colors)]) for n in tfs]
+    tlfc = [f"{tf_lfc[n[1]]:.2f}" if tf_lfc and pd.notna(tf_lfc.get(n[1])) else "n/a" for n in tfs]
+    fig.add_trace(go.Scatter(
+        x=[pos[n][0] for n in tfs], y=[pos[n][1] for n in tfs], mode="markers+text",
+        marker=dict(symbol="diamond", size=[11 + 3 * np.sqrt(g.degree(n)) for n in tfs], color=tcol,
+                    line=dict(width=0.8, color=ST.ink())),
+        text=[n[1] for n in tfs], textposition="top center", textfont=dict(size=11), name="TF motifs",
+        customdata=[[g.degree(n), int(up.get(n[1], 0)), int(dn.get(n[1], 0)),
+                     (modules or {}).get(n[1], "-"), tl, "TF:" + n[1]] for n, tl in zip(tfs, tlfc, strict=True)],
+        hovertemplate="<b>%{text}</b><br>%{customdata[0]} target genes (%{customdata[1]} up, %{customdata[2]} down)"
+                      "<br>module %{customdata[3]} · own RNA log2FC %{customdata[4]}<br><i>click to focus</i>"
+                      "<extra></extra>"))
     fig.update_xaxes(visible=False)
-    fig.update_yaxes(visible=False)
-    return P._layout(fig, title or "TF → target genes", height=620)
+    fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
+    fig = P._layout(fig, title or "TF → target genes", height=680)
+    fig.update_layout(dragmode="pan", hovermode="closest", clickmode="event+select")
+    return fig
 
 
 @ST.styled("compare", after=S._finish)
-def s_tf_network(edges, tf_lfc=None, title=""):
+def s_tf_network(edges, tf_lfc=None, title="", layout="spring", modules=None, label_genes=0):
     s = ST.get()
-    fig, ax = S._subplots((6, 5))
+    fig, ax = S._subplots((6.5, 6))
     if edges.empty:
         ax.text(0.5, 0.5, "No TF-target links", ha="center")
         ax.set_axis_off()
         return fig
-    g, pos = _layout_network(edges)
-    for u, v in g.edges():
-        ax.plot([pos[u][0], pos[v][0]], [pos[u][1], pos[v][1]], color="#bbbbbb", lw=0.4, zorder=1)
+    g, pos = _layout_network(edges, layout)
+    for u, v, d in g.edges(data=True):
+        ax.plot([pos[u][0], pos[v][0]], [pos[u][1], pos[v][1]], color="#b5b5b5", lw=0.5 * _edge_width(d["w"]),
+                zorder=1, solid_capstyle="round")
     genes = [n for n in g.nodes if n[0] == "gene"]
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
-    vals = np.array([lfc.get(n[1], 0) for n in genes])
-    lim = max(float(np.abs(vals).max()), 0.1)
+    vals = np.array([lfc.get(n[1], 0) for n in genes], dtype=float)
+    lim = max(float(np.abs(vals).max()), 0.5)
     sc = ax.scatter([pos[n][0] for n in genes], [pos[n][1] for n in genes], c=vals, cmap=s.div_cmap, vmin=-lim,
-                    vmax=lim, s=S._ps(14), edgecolors="#333333", linewidths=0.3, zorder=2)
+                    vmax=lim, s=[S._ps(10 + 5 * g.degree(n)) for n in genes], edgecolors="#333333", linewidths=0.3,
+                    zorder=2)
+    for n in sorted(genes, key=lambda n: -abs(lfc.get(n[1], 0)))[: int(label_genes)]:
+        ax.annotate(n[1], pos[n], fontsize=5.5, xytext=(0, -6), textcoords="offset points", ha="center",
+                    style="italic")
     tfs = [n for n in g.nodes if n[0] == "tf"]
-    deg = dict(g.degree())
+    mc = _module_colors(modules)
     ax.scatter([pos[n][0] for n in tfs], [pos[n][1] for n in tfs], marker="D",
-               s=[S._ps(20 + 6 * deg[n] ** 0.5) for n in tfs], color=s.colors[1 % len(s.colors)],
-               edgecolors="#333333", linewidths=0.4, zorder=3)
+               s=[S._ps(24 + 8 * g.degree(n) ** 0.5) for n in tfs],
+               color=[mc.get((modules or {}).get(n[1], "-"), s.colors[1 % len(s.colors)]) for n in tfs],
+               edgecolors="#333333", linewidths=0.5, zorder=3)
     for n in tfs:
-        ax.annotate(n[1], pos[n], fontsize="x-small", xytext=(0, 5), textcoords="offset points", ha="center")
-    fig.colorbar(sc, ax=ax, label="RNA log2FC", shrink=0.6)
+        ax.annotate(n[1], pos[n], fontsize="x-small", fontweight="bold", xytext=(0, 6), textcoords="offset points",
+                    ha="center", zorder=4)
+    fig.colorbar(sc, ax=ax, label="RNA log2FC", shrink=0.5)
+    ax.set_aspect("equal", adjustable="datalim")
     ax.set_axis_off()
     S._title(ax, title or "TF → target genes")
     return fig
 
 
+def tf_target_matrix(edges: pd.DataFrame, max_genes: int = 60) -> pd.DataFrame:
+    """TF x target gene: the gene's RNA log2FC where the TF's motif is in a linked peak, blank otherwise; genes
+    with most TFs first (then largest change), both axes ordered by shared pattern."""
+    if edges.empty:
+        return pd.DataFrame()
+    e = edges.drop_duplicates(["tf", "gene"])
+    ntf = e.groupby("gene")["tf"].nunique()
+    lfc = e.drop_duplicates("gene").set_index("gene")["rna_lfc"]
+    keep = sorted(ntf.index, key=lambda gn: (-ntf[gn], -abs(lfc[gn])))[: int(max_genes)]
+    m = e[e["gene"].isin(keep)].pivot(index="tf", columns="gene", values="rna_lfc")
+    b = m.notna().astype(float)
+    if len(b) > 2:
+        from scipy.cluster.hierarchy import leaves_list, linkage
+
+        m = m.iloc[leaves_list(linkage(b.to_numpy(), "average", metric="jaccard"))]
+    if b.shape[1] > 2:
+        from scipy.cluster.hierarchy import leaves_list, linkage
+
+        m = m.iloc[:, leaves_list(linkage(b.T.to_numpy(), "average", metric="jaccard"))]
+    return m
+
+
+@ST.styled("compare", after=P._tag)
+def tf_target_heatmap(edges: pd.DataFrame, max_genes: int = 60, title: str = "") -> go.Figure:
+    s = ST.get()
+    m = tf_target_matrix(edges, max_genes)
+    if m.empty:
+        return P.placeholder(ValueError("No TF-target links with these settings."))
+    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
+    fig = go.Figure(go.Heatmap(z=m.to_numpy(), x=list(m.columns), y=list(m.index), colorscale=s.div_scale,
+                               zmin=-lim, zmax=lim, colorbar=dict(title="RNA log2FC"), xgap=1, ygap=1,
+                               customdata=np.array([[c] * len(m.index) for c in m.columns]).T,
+                               hovertemplate="%{y} → %{x}<br>RNA log2FC %{z:.2f}<extra></extra>"))
+    fig.update_xaxes(tickangle=-60, tickfont=dict(size=9))
+    fig.update_yaxes(autorange="reversed")
+    return P._layout(fig, title or "TF × target genes", height=max(320, 26 * len(m) + 160))
+
+
+@ST.styled("compare", after=S._finish)
+def s_tf_target_heatmap(edges, max_genes=60, title=""):
+    s = ST.get()
+    m = tf_target_matrix(edges, max_genes)
+    fig, ax = S._subplots((max(4, 0.16 * m.shape[1] + 2), max(2.5, 0.22 * len(m) + 1.2)))
+    if m.empty:
+        ax.text(0.5, 0.5, "No TF-target links", ha="center")
+        ax.set_axis_off()
+        return fig
+    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
+    im = ax.imshow(np.ma.masked_invalid(m.to_numpy(float)), cmap=s.div_cmap, vmin=-lim, vmax=lim, aspect="auto",
+                   interpolation="nearest")
+    ax.set_facecolor("#f1f1f1")
+    ax.set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=5.5, style="italic")
+    ax.set_yticks(range(len(m)), m.index, fontsize="x-small")
+    ax.tick_params(length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    fig.colorbar(im, ax=ax, label="RNA log2FC", shrink=0.6)
+    S._title(ax, title or "TF × target genes")
+    return fig
+
+
+def _chord_data(edges: pd.DataFrame, max_tfs: int = 20):
+    sets = {tf: set(gs) for tf, gs in edges.groupby("tf")["gene"]}
+    tfs = sorted(sets, key=lambda t: -len(sets[t]))[: int(max_tfs)]
+    n = len(tfs)
+    ang = {tf: np.pi / 2 - 2 * np.pi * i / max(n, 1) for i, tf in enumerate(tfs)}
+    pairs = [(a, b, len(sets[a] & sets[b])) for i, a in enumerate(tfs) for b in tfs[i + 1:]]
+    return tfs, sets, ang, [p for p in pairs if p[2] > 0]
+
+
+def _bezier(p0, p2, k: int = 30, pull: float = 0.15):
+    t = np.linspace(0, 1, k)[:, None]
+    p1 = np.array([0.0, 0.0]) + pull * (np.asarray(p0) + np.asarray(p2)) / 2
+    return (1 - t) ** 2 * np.asarray(p0) + 2 * (1 - t) * t * p1 + t ** 2 * np.asarray(p2)
+
+
+@ST.styled("compare", after=P._tag)
+def tf_chord(edges: pd.DataFrame, max_tfs: int = 20, modules: Mapping[str, str] | None = None,
+             title: str = "") -> go.Figure:
+    """Chord diagram: TFs around a circle (size = targets), ribbons = target genes two TFs share."""
+    s = ST.get()
+    if edges.empty:
+        return P.placeholder(ValueError("No TF-target links with these settings."))
+    tfs, sets, ang, pairs = _chord_data(edges, max_tfs)
+    mc = _module_colors(modules)
+    col = {tf: mc.get((modules or {}).get(tf, "-"), s.colors[i % len(s.colors)]) for i, tf in enumerate(tfs)}
+    top = max([p[2] for p in pairs], default=1)
+    fig = go.Figure()
+    for a, b, k in sorted(pairs, key=lambda p: p[2]):
+        xy = _bezier([np.cos(ang[a]), np.sin(ang[a])], [np.cos(ang[b]), np.sin(ang[b])])
+        shared = ", ".join(sorted(sets[a] & sets[b])[:12]) + (" …" if k > 12 else "")
+        fig.add_trace(go.Scatter(x=xy[:, 0], y=xy[:, 1], mode="lines", showlegend=False,
+                                 line=dict(color=col[a], width=1 + 10 * k / top), opacity=0.25 + 0.5 * k / top,
+                                 hovertemplate=f"{a} & {b}: {k} shared targets<br>{shared}<extra></extra>"))
+    big = max(len(sets[t]) for t in tfs)
+    fig.add_trace(go.Scatter(
+        x=[np.cos(ang[t]) for t in tfs], y=[np.sin(ang[t]) for t in tfs], mode="markers", showlegend=False,
+        marker=dict(size=[12 + 26 * len(sets[t]) / big for t in tfs], color=[col[t] for t in tfs],
+                    line=dict(width=0.8, color=ST.ink())),
+        customdata=[[len(sets[t]), "TF:" + t] for t in tfs], text=tfs,
+        hovertemplate="<b>%{text}</b><br>%{customdata[0]} targets<extra></extra>"))
+    for t in tfs:
+        a = ang[t]
+        fig.add_annotation(x=1.2 * np.cos(a), y=1.2 * np.sin(a), text=t, showarrow=False, font=dict(size=11),
+                           xanchor="left" if np.cos(a) > 0.2 else ("right" if np.cos(a) < -0.2 else "center"))
+    fig.update_xaxes(visible=False, range=[-1.6, 1.6])
+    fig.update_yaxes(visible=False, range=[-1.4, 1.4], scaleanchor="x", scaleratio=1)
+    return P._layout(fig, title or "TFs sharing target genes", height=620)
+
+
+@ST.styled("compare", after=S._finish)
+def s_tf_chord(edges, max_tfs=20, modules=None, title=""):
+    from matplotlib.patches import PathPatch
+    from matplotlib.path import Path
+
+    s = ST.get()
+    fig, ax = S._subplots((5.5, 5.5))
+    if edges.empty:
+        ax.text(0.5, 0.5, "No TF-target links", ha="center")
+        ax.set_axis_off()
+        return fig
+    tfs, sets, ang, pairs = _chord_data(edges, max_tfs)
+    mc = _module_colors(modules)
+    col = {tf: mc.get((modules or {}).get(tf, "-"), s.colors[i % len(s.colors)]) for i, tf in enumerate(tfs)}
+    top = max([p[2] for p in pairs], default=1)
+    for a, b, k in sorted(pairs, key=lambda p: p[2]):
+        p0, p2 = (np.cos(ang[a]), np.sin(ang[a])), (np.cos(ang[b]), np.sin(ang[b]))
+        p1 = 0.15 * (np.asarray(p0) + np.asarray(p2)) / 2
+        ax.add_patch(PathPatch(Path([p0, p1, p2], [Path.MOVETO, Path.CURVE3, Path.CURVE3]), fc="none",
+                               ec=col[a], lw=0.6 + 6 * k / top, alpha=0.25 + 0.5 * k / top, zorder=1))
+    big = max(len(sets[t]) for t in tfs)
+    ax.scatter([np.cos(ang[t]) for t in tfs], [np.sin(ang[t]) for t in tfs],
+               s=[S._ps(30 + 150 * len(sets[t]) / big) for t in tfs], color=[col[t] for t in tfs],
+               edgecolors="#333333", linewidths=0.5, zorder=2)
+    for t in tfs:
+        a = ang[t]
+        ax.text(1.18 * np.cos(a), 1.18 * np.sin(a), t, fontsize="x-small", va="center",
+                ha="left" if np.cos(a) > 0.2 else ("right" if np.cos(a) < -0.2 else "center"))
+    ax.set_xlim(-1.6, 1.6)
+    ax.set_ylim(-1.4, 1.4)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+    S._title(ax, title or "TFs sharing target genes")
+    return fig
+
+
+def network_html(edges: pd.DataFrame, layout: str = "spring", modules: Mapping[str, str] | None = None,
+                 title: str = "TF → target genes") -> str:
+    """A standalone page (no internet needed) with the network as SVG: drag nodes, scroll to zoom, drag the
+    background to pan, hover for details. Opens in any browser; also shown inside the app."""
+    import html
+    import json
+
+    s = ST.get()
+    if edges.empty:
+        return "<p>No TF-target links.</p>"
+    g, pos = _layout_network(edges, layout)
+    lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
+    lim = max(float(lfc.abs().max()), 0.5)
+    mc = _module_colors(modules)
+    nodes, idx = [], {}
+    for n in g.nodes:
+        idx[n] = len(nodes)
+        x, y = (float(v) for v in pos[n])
+        if n[0] == "tf":
+            c = mc.get((modules or {}).get(n[1], "-"), s.colors[1 % len(s.colors)])
+            nodes.append(dict(id=n[1], tf=1, x=x, y=y, r=7 + 2.5 * np.sqrt(g.degree(n)), c=c,
+                              tip=f"{n[1]}: {g.degree(n)} target genes"))
+        else:
+            v = float(lfc.get(n[1], 0))
+            c = _mix("#f2f2f2", s.up if v > 0 else s.down, 0.3 + 0.7 * min(abs(v) / lim, 1))
+            nodes.append(dict(id=n[1], tf=0, x=x, y=y, r=4 + 1.5 * np.sqrt(g.degree(n)), c=c,
+                              tip=f"{n[1]}: RNA log2FC {v:.2f}, {g.degree(n)} TF(s)"))
+    links = [dict(a=idx[u], b=idx[v], w=_edge_width(d["w"])) for u, v, d in g.edges(data=True)]
+    data = json.dumps({"nodes": nodes, "links": links})
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{html.escape(title)}</title>
+<style>body{{margin:0;font-family:Helvetica,Arial,sans-serif;background:#fff}}svg{{width:100%;height:96vh;cursor:grab}}
+text{{font-size:11px;pointer-events:none;fill:#222}} .g text{{font-size:8px;font-style:italic;fill:#555}}
+#h{{position:fixed;left:8px;top:6px;font-size:12px;color:#555}}</style></head><body>
+<div id="h">{html.escape(title)} · drag nodes, scroll to zoom, drag the background to pan, double-click a TF to show only its genes</div>
+<svg id="s"><g id="v"></g></svg><script>
+const D={data};const S=document.getElementById('s'),V=document.getElementById('v'),NS='http://www.w3.org/2000/svg';
+const W=900,H=700,sc=300;let k=1,tx=W/2,ty=H/2;S.setAttribute('viewBox','0 0 '+W+' '+H);
+const P=n=>[n.x*sc,-n.y*sc];const L=[],N=[];
+function el(t,a,p){{const e=document.createElementNS(NS,t);for(const q in a)e.setAttribute(q,a[q]);(p||V).appendChild(e);return e}}
+D.links.forEach(l=>L.push(el('line',{{stroke:'#bbb','stroke-width':l.w,'stroke-opacity':0.8}})));
+D.nodes.forEach((n,i)=>{{const g=el('g',{{class:n.tf?'t':'g'}});const sh=n.tf?el('rect',{{width:n.r*2,height:n.r*2,x:-n.r,y:-n.r,
+transform:'rotate(45)',fill:n.c,stroke:'#333','stroke-width':0.8}},g):el('circle',{{r:n.r,fill:n.c,stroke:'#333','stroke-width':0.4}},g);
+const ti=el('title',{{}},sh);ti.textContent=n.tip;const tx_=el('text',{{y:n.tf?-n.r-4:n.r+9,'text-anchor':'middle'}},g);tx_.textContent=n.id;
+g.style.cursor='move';N.push(g);g.addEventListener('mousedown',e=>{{e.stopPropagation();drag=i}});
+g.addEventListener('dblclick',()=>{{if(!n.tf)return;focus=focus===i?null:i;draw()}})}});
+let drag=null,pan=null,focus=null;
+function vis(i){{if(focus===null)return true;if(i===focus)return true;return D.links.some(l=>(l.a===focus&&l.b===i)||(l.b===focus&&l.a===i))}}
+function draw(){{V.setAttribute('transform','translate('+tx+','+ty+') scale('+k+')');D.links.forEach((l,j)=>{{const a=P(D.nodes[l.a]),b=P(D.nodes[l.b]);
+L[j].setAttribute('x1',a[0]);L[j].setAttribute('y1',a[1]);L[j].setAttribute('x2',b[0]);L[j].setAttribute('y2',b[1]);
+L[j].style.display=(vis(l.a)&&vis(l.b))?'':'none'}});D.nodes.forEach((n,i)=>{{const p=P(n);N[i].setAttribute('transform','translate('+p[0]+','+p[1]+')');
+N[i].style.display=vis(i)?'':'none'}})}}
+function pt(e){{const r=S.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}}
+S.addEventListener('mousedown',e=>{{pan=[...pt(e),tx,ty]}});
+window.addEventListener('mousemove',e=>{{const p=pt(e);if(drag!==null){{D.nodes[drag].x=((p[0]-tx)/k)/sc;D.nodes[drag].y=-((p[1]-ty)/k)/sc;draw()}}
+else if(pan){{tx=pan[2]+p[0]-pan[0];ty=pan[3]+p[1]-pan[1];draw()}}}});
+window.addEventListener('mouseup',()=>{{drag=null;pan=null}});
+S.addEventListener('wheel',e=>{{e.preventDefault();const p=pt(e),f=e.deltaY<0?1.15:1/1.15;tx=p[0]-(p[0]-tx)*f;ty=p[1]-(p[1]-ty)*f;k*=f;draw()}},{{passive:false}});
+draw();</script></body></html>"""
 
 
 def _arc_rows(links: pd.DataFrame, tss: int, score: str):

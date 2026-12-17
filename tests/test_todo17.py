@@ -167,3 +167,147 @@ def test_summary_motif_plots():
         IP.s_motif_bubbles(t, 500, 25, t_)
         IP.motif_pbars(t, 15, t_)
         IP.s_motif_pbars(t, 15, t_)
+
+
+def _edges():
+    import pandas as pd
+
+    rows = []
+    for tf, genes in {"Hnf4a": "ABCDEF", "Foxa2": "ABCDG", "Cebpa": "HIJ", "Ctcf": "K"}.items():
+        for g in genes:
+            lfc = (ord(g) - 70) / 2
+            rows.append((tf, f"G{g}", 1 + (ord(g) % 3), lfc, "up" if lfc > 0 else "down"))
+    return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
+
+
+def test_tf_network_filters_modules_and_export():
+    import networkx as nx
+
+    from labseq.analysis import integrate as IG
+
+    e = _edges()
+    assert set(IG.filter_edges(e, targets="up")["direction"]) == {"up"}
+    assert (IG.filter_edges(e, min_peaks=2)["n_peaks"] >= 2).all()
+    assert set(IG.filter_edges(e, top_tfs=2)["tf"]) == {"Hnf4a", "Foxa2"}
+    assert set(IG.filter_edges(e, focus_tf="Cebpa")["gene"]) == {"GH", "GI", "GJ"}
+    assert set(IG.filter_edges(e, focus_gene="ga")["tf"]) == {"Hnf4a", "Foxa2"}
+    two = pd_concat(e)
+    col = IG.collapse_edges(two)
+    assert len(col) == len(e) and (col["n_peaks"] == 2 * e["n_peaks"]).all()
+    mods, sim = IG.tf_modules(e, 0.3)
+    m = dict(zip(mods["tf"], mods["module"], strict=True))
+    assert m["Hnf4a"] == m["Foxa2"] != "-" and m["Ctcf"] == "-"
+    assert sim.loc["Hnf4a", "Foxa2"] > 0.5
+    nodes, ed = IG.network_tables(e)
+    assert set(nodes["type"]) == {"TF", "gene"} and {"source", "target", "n_peaks"} <= set(ed.columns)
+    import io
+
+    g = nx.read_graphml(io.BytesIO(IG.to_graphml(e)))
+    assert g.number_of_edges() == len(e) and g.nodes["Hnf4a"]["type"] == "TF"
+    assert IG.to_sif(e).count("\n") == len(e)
+
+
+def pd_concat(e):
+    import pandas as pd
+
+    return pd.concat([e.assign(dataset="ATAC"), e.assign(dataset="H3K27ac")], ignore_index=True)
+
+
+@pytest.mark.parametrize("layout", ["spring", "hub", "ring"])
+def test_tf_network_views(layout):
+    import matplotlib.pyplot as plt
+
+    from labseq import integrate_plots as IP
+    from labseq.analysis import integrate as IG
+
+    e = _edges()
+    mods = dict(zip(*IG.tf_modules(e)[0][["tf", "module"]].T.values, strict=True))
+    fig = IP.tf_network(e, {"Hnf4a": 1.0}, "", layout, mods, 3)
+    tf_trace = fig.data[-1]
+    assert tf_trace.marker.symbol == "diamond" and len(tf_trace.x) == 4
+    assert all(str(c[-1]).startswith("TF:") for c in tf_trace.customdata)  # click -> focus
+    genes = fig.data[-2]
+    assert {c[-1] for c in genes.customdata} == set(e["gene"])  # click -> gene card
+    widths = {t.line.width for t in fig.data[:-2]}
+    assert len(widths) > 1  # edge width follows the number of peaks
+    for f in (IP.s_tf_network(e, None, "", layout, mods, 3), IP.s_tf_target_heatmap(e), IP.s_tf_chord(e, 10, mods)):
+        plt.close(f)
+    m = IP.tf_target_matrix(e)
+    assert m.shape == (4, e["gene"].nunique()) and m.notna().sum().sum() == len(e)
+    assert len(IP.tf_target_heatmap(e).data) == 1
+    ch = IP.tf_chord(e)
+    assert any("shared targets" in (t.hovertemplate or "") for t in ch.data)
+    html = IP.network_html(e, layout, mods)
+    assert html.startswith("<!DOCTYPE html>") and "Hnf4a" in html and "<script src" not in html  # works offline
+
+
+def test_tf_network_tab_in_app(monkeypatch):
+    """The TF network tab on the integration example: every view, focus by click, gene card, exports."""
+    from streamlit.testing.v1 import AppTest
+
+    from labseq.app import workspace
+    from labseq.modules import integrate as I
+    from labseq.modules.integrate import load_example
+
+    monkeypatch.setenv("LABSEQ_STRICT", "1")
+    ws = workspace()
+    ws.chrom.clear()
+    ws.results.clear()
+    ws.cache.clear()
+    load_example(ws)
+    from labseq.analysis import integrate as IG
+
+    calls = {}
+
+    def fake_edges(self, ws_, comb, p, rn, n_tf, direction):  # no genome FASTA in tests: fixed motif hits
+        r = IG.rna_by_symbol(comb.rna.res.table)
+        de = r[(r["padj"] < comb.rna.alpha) & (r["log2FoldChange"].abs() >= comb.rna.lfc)].head(40)
+        rows = [(tf, de["gene_name"].iloc[i], 1 + i % 3, float(de["log2FoldChange"].iloc[i]),
+                 "up" if de["log2FoldChange"].iloc[i] > 0 else "down")
+                for k, tf in enumerate(["Hnf4a", "Foxa2", "Cebpa", "Neurod1"]) for i in range(k * 7, k * 7 + 15)
+                if i < len(de)]
+        calls[p.key] = rn
+        return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
+
+    monkeypatch.setattr(I.Integrate, "_net_edges", fake_edges)
+    for k in ws.chrom:
+        ws.chrom[k].genome_fasta = ws.chrom[k].genome_fasta or "test.fa"
+        ws.results[f"motifs@{k}"] = {"scan": _motif_result()}
+    at = AppTest.from_string("""
+from labseq.app import workspace
+from labseq.modules.integrate import MODULE
+MODULE.render(workspace())
+""", default_timeout=600).run()
+    next(b for b in at.button if b.label == "Combine").click().run()
+    assert not at.exception, at.exception
+    assert any(k.startswith("plot_ig_net") for k in (c.key for c in at.get("plotly_chart")))
+    at.multiselect(key="ig_net_srcs").set_value([x for x in at.multiselect(key="ig_net_srcs").options]).run()
+    assert not at.exception, at.exception
+    assert len(calls) == 2
+    for v in I.Integrate.NET_VIEWS:
+        at.segmented_control(key="ig_net_view").set_value(v).run()
+        assert not at.exception, (v, at.exception)
+    at.segmented_control(key="ig_net_view").set_value("Network").run()
+    for lay in ("hub", "ring"):
+        at.selectbox(key="ig_net_layout").set_value(lay).run()
+        assert not at.exception, at.exception
+    at.selectbox(key="ig_net_focus").set_value("TF: Foxa2").run()
+    assert not at.exception, at.exception
+    at.segmented_control(key="ig_net_tgt").set_value("up").run()
+    assert not at.exception, at.exception
+    # a gene clicked in the network: its card appears, and the Gene cards tab switches to it
+    gene = str(at.session_state["ig_gene"]) if "ig_gene" in at.session_state else ""
+    at.session_state["ig_net_gene"] = gene
+    at.run()
+    assert not at.exception, at.exception
+    assert any(k.startswith("plot_ig_net_card") for k in (c.key for c in at.get("plotly_chart")))
+
+
+def _motif_result():
+    from labseq.analysis import motifs as MO
+
+    mot = MO.motifs_for(None)[:6]
+    rng = np.random.default_rng(0)
+    fg = rng.random((300, len(mot))) < np.linspace(0.6, 0.2, len(mot))
+    bg = rng.random((600, len(mot))) < 0.15
+    return MO.MotifResult("scan", MO.enrichment(fg, bg, mot), 300, 600, {})
