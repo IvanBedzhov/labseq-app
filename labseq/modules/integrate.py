@@ -305,8 +305,9 @@ class Integrate(Module):
             if st.button("Load the integration example", key="ig_example", icon=":material/play_arrow:"):
                 try:
                     ui.long_task("Loading the example and running the comparisons", load_example, ws, estimate=60)
-                    for key in [x for x in st.session_state if str(x).startswith(("ig_use_", "ig_cmp_"))]:
-                        del st.session_state[key]
+                    # fresh widget keys, so the choice starts from the example's datasets (deleting the old keys
+                    # is not enough: the browser can send the old ticks back)
+                    st.session_state["ig_gen"] = st.session_state.get("ig_gen", 0) + 1
                     st.rerun()
                 except (OSError, ValueError) as e:
                     ui.problem(e)
@@ -318,6 +319,7 @@ class Integrate(Module):
         st.subheader("1 · Choose the datasets")
         keys = list(srcs)
         prev = saved.get("picks", [])
+        gen = st.session_state.get("ig_gen", 0)
         cols = st.columns(min(len(keys), 3))
         for i, k in enumerate(keys):
             s = srcs[k]
@@ -325,7 +327,7 @@ class Integrate(Module):
                 st.markdown(f"**{s.label}**")
                 st.caption(f"{ASSAY_SHORT.get(s.kind, 'RNA-seq') if s.kind != 'rna' else 'RNA-seq'} · "
                            f"{s.genome or 'genome unknown'} · {s.n_samples} samples")
-                uk, ck = f"ig_use_{k}", f"ig_cmp_{k}"
+                uk, ck = f"ig_use_{gen}_{k}", f"ig_cmp_{gen}_{k}"
                 if uk not in st.session_state:
                     st.session_state[uk] = k in prev if prev else i < 3
                 st.checkbox("Use", key=uk)
@@ -334,7 +336,7 @@ class Integrate(Module):
                     pc = saved.get("comparisons", {}).get(k)
                     st.session_state[ck] = pc if pc in comps else comps[-1]
                 st.selectbox("Comparison", comps, key=ck, disabled=not st.session_state[uk])
-        picks = [k for k in keys if st.session_state.get(f"ig_use_{k}")]
+        picks = [k for k in keys if st.session_state.get(f"ig_use_{gen}_{k}")]
         if len(picks) < 2:
             ui.problem("Choose at least 2 datasets.", what="Not ready")
             return
@@ -344,7 +346,7 @@ class Integrate(Module):
         if not any(srcs[k].kind != "rna" for k in picks):
             ui.problem("Choose at least one chromatin dataset.", what="Not ready")
             return
-        comps = {k: st.session_state[f"ig_cmp_{k}"] for k in picks}
+        comps = {k: st.session_state[f"ig_cmp_{gen}_{k}"] for k in picks}
         res = {k: srcs[k].results[comps[k]] for k in picks}
 
         st.subheader("2 · Checks")
