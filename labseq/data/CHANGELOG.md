@@ -7,6 +7,12 @@
 - **Themes**: *IBlabSeq Dark Yellow*, *Gruvbox* and *Green*; plots on white work with every theme. The *IB* and *Seq* of the logo follow the theme's accent colour.
 - **Integrate**: interactive TF network (click a gene for its card, a TF to focus on it; hub-centred and TF-ring layouts; filters; draggable view; TF × target heatmap; chord diagram; TF modules; Cytoscape export). Activator / repressor (BETA): verdict card, distance slider, direct targets table, peak-to-gene view, all factors at a glance, robustness checks and a note on limits. Summary: clustered heatmap with dendrograms and seven motif views. Enhancer-gene links: readable colours with your own colours, widths and opacity.
 - Figure studio: *Reverse colour scale* and dark-background settings no longer leak into later figures.
+- **Restart and Quit** in the sidebar (and on the launcher's *already running* bar): Quit really ends IBlabSeq; Restart starts a fresh copy and the page reconnects by itself.
+- The launcher opens IBlabSeq in its own maximised window, and says *Core already installed* when only the example data is left to download. Downloadable launchers (Mac, Windows, Linux) are on every release.
+- **Themes**: *Light, dark panel* (white page, dark grey side panel, yellow selection) and the same in colour-blind-safe blue.
+- **Chromatin states**: click a dot in the new transition grid to pick that transition; *What each state is made of* shows the marks behind each state.
+- The busy panel now disappears as soon as a step has finished (it could stay frozen with the helix spinning).
+- GREAT and enrichment dot plots: dot sizes stay readable for thousands of regions, with a *Dot size* slider.
 - Ensembl buttons open the gene's page.
 - Example data is downloaded on first use when it is not part of your copy.
 
