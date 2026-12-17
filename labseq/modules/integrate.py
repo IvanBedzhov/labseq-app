@@ -937,10 +937,164 @@ class Integrate(Module):
             st.session_state["ig_mo_res"] = True
         res = ws.store(f"motifs@{p0.key}").get(f"Integration: changed in all ({default_tax(p0.cd)})")
         if res is not None:
-            ui.figure(ws, "ig_mo_dots", CP.motif_dots(res.table[res.table["fold"] > 1], 20, "Motifs: changed in all"),
-                      lambda: CP.s_motif_dots(res.table[res.table["fold"] > 1], 20, "Motifs: changed in all"),
-                      section=SECTION, title="Motifs in regions changed in all datasets")
-            st.caption(f"Also saved on the Motifs page of {p0.label}, where more plots are available.")
+            self._motif_views(ws, comb, res, reg)
+            st.caption(f"Also saved on the Motifs page of {p0.label}.")
+
+    MOTIF_VIEWS = ["Dot plot", "Logos", "Enrichment bubbles", "Top motifs (−log10 p)", "Across datasets",
+                   "Position around centre", "Motif families"]
+
+    def _motif_views(self, ws, comb: Combined, res, reg: pd.DataFrame) -> None:
+        """Plots of the motifs found in the regions that change in every chromatin dataset."""
+        from labseq.analysis import motifs as MO
+
+        t = res.table
+        by_label = {m.label: m for m in MO.motifs_for(None)}
+        c = st.columns([4, 1, 1])
+        view = c[0].segmented_control("Plot", self.MOTIF_VIEWS, default=self.MOTIF_VIEWS[0], key="ig_mo_view") \
+            or self.MOTIF_VIEWS[0]
+        top = c[1].number_input("Motifs", 5, 60, 20, key="ig_mo_top")
+        tf = None
+        if comb.rna is not None:
+            by_rna = c[2].toggle("Colour by TF's RNA change", False, key="ig_mo_tfrna",
+                                 help="Colour each motif by the RNA-seq log2FC of its own transcription factor "
+                                      "(grey: TF not measured). A TF that is up and whose motif is enriched is a "
+                                      "good driver candidate.")
+            if by_rna:
+                tf = IP.tf_rna_change(t.index, IG.rna_by_symbol(comb.rna.res.table))
+        sig = t[t["fold"] > 1]
+        name = "changed in all"
+        with ui.guarded(view):
+            if view == "Dot plot":
+                ui.figure(ws, "ig_mo_dots", CP.motif_dots(sig, int(top), "Motifs: changed in all"),
+                          lambda: CP.s_motif_dots(sig, int(top), "Motifs: changed in all"),
+                          section=SECTION, title="Motifs in regions changed in all datasets")
+            elif view == "Logos":
+                logos = {lab: by_label[lab].counts for lab in t.index[:200] if lab in by_label}
+                n = min(int(top), 30)
+                ui.figure(ws, "ig_mo_logos", CP.motif_ranked(t, logos, n, f"Top motifs: {name}"),
+                          lambda: CP.s_motif_ranked(t, logos, n, f"Top motifs: {name}"), section=SECTION,
+                          title="Motif logos: changed in all")
+            elif view == "Enrichment bubbles":
+                nl = st.slider("Labelled motifs", 0, 40, 12, key="ig_mo_bub_lab")
+                ui.figure(ws, "ig_mo_bubbles", IP.motif_bubbles(t, res.n_target, int(top), tf, nl),
+                          lambda: IP.s_motif_bubbles(t, res.n_target, int(top), tf, nl), section=SECTION,
+                          title="Motif enrichment vs significance")
+                st.caption("Right: more enriched; up: more significant; bubble size: regions with the motif. " +
+                           ("Colour: the TF's own RNA-seq change." if tf is not None else "Colour: motif family."))
+            elif view == "Top motifs (−log10 p)":
+                ui.figure(ws, "ig_mo_pbars", IP.motif_pbars(t, int(top), tf),
+                          lambda: IP.s_motif_pbars(t, int(top), tf), section=SECTION,
+                          title="Top motifs by significance")
+            elif view == "Across datasets":
+                self._motifs_across(ws, comb, res, int(top))
+            elif view == "Position around centre":
+                self._motif_positions(ws, comb, res, reg, by_label)
+            else:
+                self._motif_families(ws, res, by_label, int(top))
+        if tf is not None:
+            show = tf.join(t[["fold", "padj"]]).dropna(subset=["tf_lfc"]).head(40)
+            if len(show):
+                st.dataframe(show.rename(columns={"tf_gene": "TF gene", "tf_lfc": "TF log2FC (RNA)",
+                                                  "tf_padj": "TF padj (RNA)", "fold": "motif enrichment",
+                                                  "padj": "motif padj"}), width="stretch", height=220)
+
+    def _motifs_across(self, ws, comb: Combined, res, top: int) -> None:
+        from labseq.analysis import motifs as MO
+        from labseq.modules.chrom_motifs import _sequences, default_tax
+
+        results = {"Changed in all": res}
+        missing = []
+        for p in comb.chrom:
+            r = ws.store(f"motifs@{p.key}").get(f"Integration: changed in {p.label} ({default_tax(p.cd)})")
+            if r is not None:
+                results[p.label] = r
+            elif p.cd.genome_fasta:
+                missing.append(p)
+        if missing and st.button(f"Scan the changed regions of {', '.join(p.label for p in missing)}",
+                                 key="ig_mo_across_go", icon=":material/play_arrow:"):
+            for p in missing:
+                reg = self._sig_regions(p)
+                if len(reg) < 20:
+                    continue
+                tax = default_tax(p.cd)
+                r = ui.long_task(f"Scanning motifs in {p.label}", MO.motif_enrichment, _sequences(p.cd.genome_fasta),
+                                 reg, MO.motifs_for(tax), 200, p.cd.consensus, 2, 0.85, 2000, 0,
+                                 f"Changed in {p.label}", estimate=40)
+                r.settings["tax"] = tax
+                ws.store(f"motifs@{p.key}")[f"Integration: changed in {p.label} ({tax})"] = r
+                results[p.label] = r
+        if len(results) < 2:
+            st.info("Scan each dataset's own changed regions to compare the motifs across datasets.",
+                    icon=":material/info:")
+            return
+        tabs_ = {k: r.table for k, r in results.items()}
+        best = pd.concat([t_["pvalue"] for t_ in tabs_.values()], axis=1).min(axis=1).sort_values()
+        rows = best.index[:top]
+        m = pd.DataFrame({k: t_["log2_fold"].reindex(rows) for k, t_ in tabs_.items()})
+        star = pd.DataFrame({k: np.where(t_["padj"].reindex(rows) < 0.05, "*", "") for k, t_ in tabs_.items()},
+                            index=rows)
+        m.index = star.index = [str(i).rsplit(" (", 1)[0] for i in rows]
+        keep = ~m.index.duplicated()
+        m, star = m[keep], star[keep]
+        ui.figure(ws, "ig_mo_across", P.matrix_heatmap(m, "Motifs across datasets", True, "log2 fold", star),
+                  lambda: S.matrix_heatmap(m, "Motifs across datasets", True, "log2 fold", star), section=SECTION,
+                  title="Motifs across datasets")
+        st.caption("Enrichment of each motif in the regions that change in each dataset, and in those changing in "
+                   "all. \\* adjusted p < 0.05.")
+
+    def _motif_positions(self, ws, comb: Combined, res, reg: pd.DataFrame, by_label) -> None:
+        from labseq.analysis import motifs as MO
+        from labseq.modules.chrom_motifs import _sequences
+
+        p0 = comb.chrom[0]
+        t = res.table
+        c = st.columns([3, 1])
+        mot = c[0].multiselect("Motifs", list(t.index[:100]), default=list(t[t["fold"] > 1].index[:3]),
+                               max_selections=6, key="ig_mo_pos_m")
+        width = c[1].number_input("Window (bp)", 100, 2000, 400, 100, key="ig_mo_pos_w")
+        if not mot:
+            ui.problem("Pick at least one motif.")
+            return
+        seqs = _sequences(p0.cd.genome_fasta)
+        offs = {}
+        for lab in mot:
+            m = by_label.get(lab)
+            if m is not None:
+                offs[lab.rsplit(" (", 1)[0]] = MO.motif_sites(seqs, reg, m, res.settings.get("min_rel", 0.85),
+                                                             int(width), 5000)["offset"].to_numpy()
+        if not any(len(v) for v in offs.values()):
+            ui.problem("No matches of these motifs in the regions.")
+            return
+        ui.figure(ws, "ig_mo_pos", CP.motif_position(offs, int(width), 10, "Motif position around the region centre"),
+                  lambda: CP.s_motif_position(offs, int(width), 10, "Motif position around the region centre"),
+                  section=SECTION, title="Motif position: changed in all")
+        st.caption("A peak at 0 means the motif sits at the centre of the changing regions (the TF likely drives "
+                   "them); a flat line means it is there by chance. " +
+                   ", ".join(f"{n}: {len(v):,} matches" for n, v in offs.items()))
+
+    def _motif_families(self, ws, res, by_label, top: int) -> None:
+        from labseq.analysis import motifs as MO
+
+        t = res.table
+        thr = st.slider("Similarity to group together", 0.4, 0.95, 0.7, 0.05, key="ig_mo_fam_thr",
+                        help="Motifs whose letters match at least this well count as one family (e.g. AP-1, ETS).")
+        keep = [lab for lab in t[t["fold"] > 1].index[: max(top, 10)] if lab in by_label]
+        if len(keep) < 3:
+            ui.problem("Fewer than 3 enriched motifs: nothing to group.")
+            return
+        sim = MO.similarity_matrix([by_label[x] for x in keep])
+        fam = MO.collapse_families(t, MO.motif_clusters(sim, thr))
+        st.markdown(f"**{len(fam)} groups of similar motifs** among the top {len(keep)}")
+        st.dataframe(fam, hide_index=True, width="stretch", height=260,
+                     column_config={"padj": st.column_config.NumberColumn(format="%.2e"),
+                                    "fold": st.column_config.NumberColumn(format="%.2f")})
+        ui.table_download(fam, "motif families changed in all", "ig_mo_fam_dl")
+        m = sim.copy()
+        m.index = m.columns = [i.rsplit(" (", 1)[0] for i in m.index]
+        ui.figure(ws, "ig_mo_fam_heat", P.matrix_heatmap(m, "Motif similarity", False, "similarity", None,
+                                                         cluster_cols=True),
+                  lambda: S.matrix_heatmap(m, "Motif similarity", False, "similarity", None, cluster_cols=True),
+                  section=SECTION, title="Motif families: changed in all")
 
     # ------------------------------------------------------------------ TF network
     def _network(self, ws, comb: Combined, setup) -> None:

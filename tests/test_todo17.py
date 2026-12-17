@@ -137,3 +137,33 @@ def test_summary_heatmap_clustering(cluster):
         IP.s_clustered_lfc_heatmap(m, cluster=cluster, metric=metric, method="complete")
     # two datasets: columns can still be ordered
     IP.clustered_lfc_heatmap(m.iloc[:, :2], cluster="both")
+
+
+def _motif_table(n=40, seed=2):
+    rng = np.random.default_rng(seed)
+    names = ["FOS::JUN (MA0099.3)", "SOX9 (MA0077.1)", "ETS1 (MA0098.3)", "CTCF (MA0139.1)", "Hnf4a (MA0114.4)"] + \
+        [f"TF{i} (MA9{i:03d}.1)" for i in range(n - 5)]
+    p = np.sort(10 ** -rng.uniform(0, 12, n))
+    t = pd.DataFrame({"motif": [x.rsplit(" (", 1)[0] for x in names], "family": rng.choice(["AP-1", "ETS", "HMG"], n),
+                      "consensus": "ACGT", "pct_target": rng.uniform(5, 60, n), "pct_background": rng.uniform(2, 30, n),
+                      "fold": rng.uniform(0.6, 4, n), "pvalue": p, "padj": np.minimum(p * 5, 1)}, index=names)
+    t["log2_fold"] = np.log2(t["fold"])
+    return t.sort_values("pvalue")
+
+
+def test_summary_motif_plots():
+    from labseq import integrate_plots as IP
+
+    assert IP.motif_tf_names("FOS::JUN (MA0099.3)") == ["FOS", "JUN"]
+    assert IP.motif_tf_names("Pou5f1::Sox2(var.2) (MA0142.1)") == ["POU5F1", "SOX2"]
+    t = _motif_table()
+    rna = pd.DataFrame({"log2FoldChange": [2.0, -0.5, 1.0], "padj": [0.001, 0.2, 0.01]},
+                       index=["JUN", "SOX9", "FOS"])
+    tf = IP.tf_rna_change(t.index, rna)
+    assert tf.loc["FOS::JUN (MA0099.3)", "tf_gene"] == "JUN" and tf.loc["FOS::JUN (MA0099.3)", "tf_lfc"] == 2.0
+    assert np.isnan(tf.loc["CTCF (MA0139.1)", "tf_lfc"])
+    for t_ in (None, tf):
+        IP.motif_bubbles(t, 500, 25, t_)
+        IP.s_motif_bubbles(t, 500, 25, t_)
+        IP.motif_pbars(t, 15, t_)
+        IP.s_motif_pbars(t, 15, t_)

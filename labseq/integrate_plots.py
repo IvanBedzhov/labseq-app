@@ -479,3 +479,164 @@ def s_clustered_lfc_heatmap(m, title="", cluster="both", dendrograms=True, metho
         axl.axis("off")
     fig.suptitle(title or "Changes across datasets")
     return fig
+
+
+# --------------------------------------------------------------------------- motifs in the Summary
+def motif_tf_names(label: str) -> list[str]:
+    """Gene symbols of a motif label: 'FOS::JUN (MA0099.3)' -> ['FOS', 'JUN']; variants like '(var.2)' dropped."""
+    import re
+
+    name = str(label).rsplit(" (", 1)[0]
+    name = re.sub(r"\(var\.\d+\)", "", name)
+    return [x.strip().upper() for x in name.split("::") if x.strip()]
+
+
+def tf_rna_change(labels, rna: pd.DataFrame | None) -> pd.DataFrame:
+    """RNA-seq log2FC / padj of each motif's TF (the strongest change when the motif names several TFs).
+    ``rna``: indexed by upper-case symbol with log2FoldChange and padj."""
+    rows = []
+    for lab in labels:
+        best = (np.nan, np.nan, "")
+        if rna is not None:
+            for g in motif_tf_names(lab):
+                if g in rna.index:
+                    v, p = float(rna.at[g, "log2FoldChange"]), float(rna.at[g, "padj"])
+                    if not np.isfinite(best[0]) or abs(v) > abs(best[0]):
+                        best = (v, p, g)
+        rows.append({"motif": lab, "tf_lfc": best[0], "tf_padj": best[1], "tf_gene": best[2]})
+    return pd.DataFrame(rows).set_index("motif")
+
+
+def _motif_frame(table: pd.DataFrame, n_target: int, top: int) -> pd.DataFrame:
+    d = table[table["fold"] > 1].head(top).copy()
+    d["n_peaks"] = np.round(d["pct_target"] / 100 * n_target).astype(int)
+    d["mlog10p"] = -np.log10(d["padj"].clip(lower=1e-300))
+    d["short"] = [str(i).rsplit(" (", 1)[0] for i in d.index]
+    return d
+
+
+@ST.styled("chromatin", after=P._tag)
+def motif_bubbles(table: pd.DataFrame, n_target: int, top: int = 30, tf: pd.DataFrame | None = None,
+                  n_labels: int = 12, title: str = "") -> go.Figure:
+    """Enrichment (x) vs significance (y); bubble size = peaks with the motif; colour = family, or the TF's own
+    RNA-seq fold change when ``tf`` is given."""
+    d = _motif_frame(table, n_target, top)
+    if d.empty:
+        return P.placeholder(ValueError("No enriched motifs."))
+    size = 8 + 30 * np.sqrt(d["n_peaks"] / max(1, d["n_peaks"].max())) * ST.get().point_size
+    fig = go.Figure()
+    hover = ("%{text}<br>log2 enrichment %{x:.2f}<br>-log10 padj %{y:.1f}<br>%{customdata[0]} peaks"
+             "<br>%{customdata[1]}<extra></extra>")
+    if tf is not None:
+        v = tf["tf_lfc"].reindex(d.index).to_numpy(float)
+        lim = float(np.nanmax(np.abs(v))) if np.isfinite(v).any() else 1.0
+        has = np.isfinite(v)
+        if (~has).any():
+            fig.add_trace(go.Scatter(x=d["log2_fold"][~has], y=d["mlog10p"][~has], mode="markers",
+                                     text=d["short"][~has], name="TF not in RNA-seq",
+                                     marker=dict(size=size[~has], color=P.ns(), line=dict(width=0.5, color=ST.ink())),
+                                     customdata=np.stack([d["n_peaks"][~has], d["family"][~has]], axis=-1),
+                                     hovertemplate=hover))
+        if has.any():
+            fig.add_trace(go.Scatter(
+                x=d["log2_fold"][has], y=d["mlog10p"][has], mode="markers", text=d["short"][has],
+                name="TF log2FC (RNA)", marker=dict(size=size[has], color=v[has], colorscale=ST.get().div_scale,
+                                                     cmin=-max(lim, 0.5), cmax=max(lim, 0.5),
+                                                     colorbar=dict(title="TF log2FC<br>(RNA)"),
+                                                     line=dict(width=0.5, color=ST.ink())),
+                customdata=np.stack([d["n_peaks"][has], [f"TF {g}: log2FC {x:+.2f}" for g, x in
+                                                         zip(tf["tf_gene"].reindex(d.index)[has], v[has],
+                                                             strict=True)]], axis=-1),
+                hovertemplate=hover))
+    else:
+        fams = d["family"].fillna("other").astype(str)
+        cols = P.group_colors(fams)
+        for f in fams.unique():
+            sel = (fams == f).to_numpy()
+            fig.add_trace(go.Scatter(x=d["log2_fold"][sel], y=d["mlog10p"][sel], mode="markers", text=d["short"][sel],
+                                     name=P._short(f, 28), marker=dict(size=size[sel], color=cols[f], opacity=0.85,
+                                                                        line=dict(width=0.5, color=ST.ink())),
+                                     customdata=np.stack([d["n_peaks"][sel], fams[sel]], axis=-1),
+                                     hovertemplate=hover))
+    lab = d.head(n_labels)
+    fig.add_trace(go.Scatter(x=lab["log2_fold"], y=lab["mlog10p"], mode="text", text=lab["short"],
+                             textposition="top center", textfont=dict(size=10, color=ST.ink()), showlegend=False,
+                             hoverinfo="skip"))
+    fig.update_xaxes(title="log2 enrichment over background")
+    fig.update_yaxes(title="-log10 adjusted p")
+    return P._layout(fig, title or "Motif enrichment vs significance (size = peaks with the motif)", height=520)
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_motif_bubbles(table, n_target, top=30, tf=None, n_labels=12, title=""):
+    d = _motif_frame(table, n_target, top)
+    fig, ax = S._subplots((5, 4))
+    size = 10 + 200 * np.sqrt(d["n_peaks"] / max(1, d["n_peaks"].max()))
+    if tf is not None:
+        v = tf["tf_lfc"].reindex(d.index).to_numpy(float)
+        lim = max(float(np.nanmax(np.abs(v))) if np.isfinite(v).any() else 1.0, 0.5)
+        has = np.isfinite(v)
+        ax.scatter(d["log2_fold"][~has], d["mlog10p"][~has], s=size[~has], color="#bbbbbb", edgecolors="#333333",
+                   linewidths=0.3, label="TF not in RNA-seq")
+        sc = ax.scatter(d["log2_fold"][has], d["mlog10p"][has], s=size[has], c=v[has], cmap=ST.get().div_cmap,
+                        vmin=-lim, vmax=lim, edgecolors="#333333", linewidths=0.3)
+        fig.colorbar(sc, ax=ax, label="TF log2FC (RNA)", shrink=0.6)
+    else:
+        fams = d["family"].fillna("other").astype(str)
+        cols = P.group_colors(fams)
+        ax.scatter(d["log2_fold"], d["mlog10p"], s=size, c=[cols[f] for f in fams], edgecolors="#333333",
+                   linewidths=0.3, alpha=0.85)
+    for r in d.head(n_labels).itertuples():
+        ax.annotate(r.short, (r.log2_fold, r.mlog10p), fontsize=5, ha="center", va="bottom",
+                    xytext=(0, 3), textcoords="offset points")
+    ax.set_xlabel("log2 enrichment over background")
+    ax.set_ylabel("-log10 adjusted p")
+    S._title(ax, title or "Motif enrichment vs significance")
+    return fig
+
+
+@ST.styled("chromatin", after=P._tag)
+def motif_pbars(table: pd.DataFrame, top: int = 20, tf: pd.DataFrame | None = None, title: str = "") -> go.Figure:
+    """-log10 adjusted p of the top motifs; bars coloured by family, or by the TF's RNA-seq fold change."""
+    d = _motif_frame(table, 1, top).iloc[::-1]
+    if d.empty:
+        return P.placeholder(ValueError("No enriched motifs."))
+    if tf is not None:
+        v = tf["tf_lfc"].reindex(d.index).to_numpy(float)
+        lim = max(float(np.nanmax(np.abs(v))) if np.isfinite(v).any() else 1.0, 0.5)
+        marker = dict(color=np.nan_to_num(v), colorscale=ST.get().div_scale, cmin=-lim, cmax=lim,
+                      colorbar=dict(title="TF log2FC<br>(RNA)"))
+    else:
+        fams = d["family"].fillna("other").astype(str)
+        cols = P.group_colors(fams)
+        marker = dict(color=[cols[f] for f in fams])
+    fig = go.Figure(go.Bar(x=d["mlog10p"], y=d["short"], orientation="h", marker=marker,
+                           customdata=np.stack([d["family"].astype(str), d["fold"]], axis=-1),
+                           hovertemplate="%{y}<br>-log10 padj %{x:.1f}<br>%{customdata[0]}<br>fold "
+                                         "%{customdata[1]:.2f}<extra></extra>"))
+    fig.add_vline(x=-np.log10(0.05), line=dict(color=ST.faint(), dash="dot"))
+    fig.update_xaxes(title="-log10 adjusted p")
+    return P._layout(fig, title or "Top motifs", height=max(340, 22 * len(d) + 120))
+
+
+@ST.styled("chromatin", after=S._finish)
+def s_motif_pbars(table, top=20, tf=None, title=""):
+    d = _motif_frame(table, 1, top).iloc[::-1]
+    fig, ax = S._subplots((4.2, max(2.2, 0.18 * len(d) + 1)))
+    if tf is not None:
+        from matplotlib import colormaps
+        from matplotlib.colors import Normalize
+
+        v = np.nan_to_num(tf["tf_lfc"].reindex(d.index).to_numpy(float))
+        lim = max(float(np.abs(v).max()), 0.5)
+        cols = colormaps[ST.get().div_cmap](Normalize(-lim, lim)(v))
+    else:
+        fams = d["family"].fillna("other").astype(str)
+        cmap = P.group_colors(fams)
+        cols = [cmap[f] for f in fams]
+    ax.barh(range(len(d)), d["mlog10p"], color=cols)
+    ax.set_yticks(range(len(d)), list(d["short"]))
+    ax.axvline(-np.log10(0.05), color="#999999", ls=":", lw=0.8)
+    ax.set_xlabel("-log10 adjusted p")
+    S._title(ax, title or "Top motifs")
+    return fig
