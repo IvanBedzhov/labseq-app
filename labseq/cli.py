@@ -345,6 +345,10 @@ def _main(argv: list[str] | None = None) -> None:
         sys.exit(check_export(args.check_export))
     if args.check_modules:
         sys.exit(check_modules())
+    from labseq import lifecycle
+
+    lifecycle.remember_argv(argv)  # for Restart in the sidebar
+    lifecycle.wait_for_previous()  # a restart: the old copy frees its port first, so the open tab reconnects
 
     if not args.no_browser:
         running = _already_running()

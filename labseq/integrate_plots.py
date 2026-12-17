@@ -208,6 +208,86 @@ def s_state_bars(states, conds, title=""):
     return fig
 
 
+@ST.styled("compare", after=P._tag)
+def transition_grid(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Figure:
+    """State in ``a`` (rows) x state in ``b`` (columns): dot area = regions. Click a dot to pick that transition
+    (customdata[-1] = "from → to")."""
+    order = list(dict.fromkeys(trans.groupby("from")["n"].sum().sort_values(ascending=False).index))
+    cols = list(dict.fromkeys(trans.groupby("to")["n"].sum().sort_values(ascending=False).index))
+    d = trans[trans["n"] > 0]
+    changed = d["from"] != d["to"]
+    size = 8 + 34 * np.sqrt(d["n"] / max(int(d["n"].max()), 1))
+    fig = go.Figure(go.Scatter(
+        x=d["to"], y=d["from"], mode="markers+text", text=[f"{n:,}" for n in d["n"]], textposition="middle right",
+        textfont=dict(size=10), marker=dict(size=size, color=np.where(changed, "#e6782a", "#b0b0b0"),
+                                            line=dict(width=0.5, color=ST.ink())),
+        customdata=np.stack([d["n"], d["from"] + " → " + d["to"]], axis=-1),
+        hovertemplate="%{y} → %{x}<br>%{customdata[0]:,} regions<extra>click to pick</extra>"))
+    fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-30)
+    fig.update_yaxes(title=f"State in {a}", categoryorder="array", categoryarray=order[::-1])
+    fig.update_layout(clickmode="event+select", dragmode="select")
+    return P._layout(fig, title or f"State transitions {a} → {b}",
+                     height=max(380, 44 * len(order) + 160))
+
+
+@ST.styled("compare", after=S._finish)
+def s_transition_grid(trans, a, b, title=""):
+    order = list(trans.groupby("from")["n"].sum().sort_values(ascending=False).index)
+    cols = list(trans.groupby("to")["n"].sum().sort_values(ascending=False).index)
+    d = trans[trans["n"] > 0]
+    fig, ax = S._subplots((max(3.5, 0.8 * len(cols) + 2), max(2.5, 0.5 * len(order) + 1.2)))
+    x = [cols.index(t) for t in d["to"]]
+    y = [len(order) - 1 - order.index(f) for f in d["from"]]
+    area = 20 + 600 * d["n"] / max(int(d["n"].max()), 1)
+    ax.scatter(x, y, s=area, c=np.where(d["from"] != d["to"], "#e6782a", "#b0b0b0"), edgecolors="#333333",
+               linewidths=0.4)
+    ax.set_xticks(range(len(cols)), cols, rotation=35, ha="right")
+    ax.set_yticks(range(len(order)), order[::-1])
+    ax.set_xlabel(f"State in {b}")
+    ax.set_ylabel(f"State in {a}")
+    ax.margins(0.15)
+    S._title(ax, title or f"State transitions {a} → {b}")
+    return fig
+
+
+def state_mark_table(states: pd.DataFrame, cond: str) -> pd.DataFrame:
+    """% of the regions in each state (in ``cond``) where each mark has a peak: what the state is made of."""
+    marks = [c[: -len(cond) - 1] for c in states.columns if c.endswith(f" {cond}") and not c.startswith("state ")]
+    if not marks:
+        return pd.DataFrame()
+    t = states.groupby(f"state {cond}")[[f"{m} {cond}" for m in marks]].mean() * 100
+    t.columns = marks
+    t["regions"] = states[f"state {cond}"].value_counts().reindex(t.index)
+    return t.sort_values("regions", ascending=False)
+
+
+@ST.styled("heatmap", after=P._tag)
+def state_marks(states: pd.DataFrame, cond: str, title: str = "") -> go.Figure:
+    t = state_mark_table(states, cond)
+    z = t.drop(columns="regions")
+    fig = go.Figure(go.Heatmap(z=z.to_numpy(), x=list(z.columns), y=[f"{i} ({n:,})" for i, n in t["regions"].items()],
+                               colorscale="Blues", zmin=0, zmax=100, colorbar=dict(title="% with peak"),
+                               text=np.round(z.to_numpy()).astype(int), texttemplate="%{text}",
+                               hovertemplate="%{y}<br>%{x}: %{z:.0f}% of regions<extra></extra>"))
+    fig.update_yaxes(autorange="reversed")
+    return P._layout(fig, title or f"What each state is made of ({cond})", height=max(300, 34 * len(t) + 140))
+
+
+@ST.styled("heatmap", after=S._finish)
+def s_state_marks(states, cond, title=""):
+    t = state_mark_table(states, cond)
+    z = t.drop(columns="regions")
+    fig, ax = S._subplots((max(3, 0.9 * z.shape[1] + 2.5), max(2, 0.35 * len(z) + 1)))
+    im = ax.imshow(z.to_numpy(), cmap="Blues", vmin=0, vmax=100, aspect="auto")
+    for (i, j), v in np.ndenumerate(z.to_numpy()):
+        ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize="x-small", color="white" if v > 60 else "black")
+    ax.set_xticks(range(z.shape[1]), list(z.columns), rotation=30, ha="right")
+    ax.set_yticks(range(len(z)), [f"{i} ({n:,})" for i, n in t["regions"].items()])
+    fig.colorbar(im, ax=ax, label="% with peak", shrink=0.7)
+    S._title(ax, title or f"What each state is made of ({cond})")
+    return fig
+
+
 NET_LAYOUTS = {"spring": "Spring (force)", "hub": "Hub-centred", "ring": "TF ring"}
 
 

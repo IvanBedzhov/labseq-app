@@ -219,6 +219,40 @@ def theme_picker() -> None:
                   help="Asks GitHub for the latest release number; nothing about you or your data is sent.")
 
 
+def _stopped_page(kind: str) -> None:
+    """What the page shows after Quit / Restart (the server is about to end)."""
+    if kind == "restart":
+        title, text = "Restarting IBlabSeq…", "This page reconnects by itself in a few seconds."
+    else:
+        title, text = "IBlabSeq has stopped.", "You can close this window. Start it again from the launcher or app."
+    st.markdown(f"<div style='margin:16vh auto 0;text-align:center'><h2>{title}</h2><p>{text}</p></div>",
+                unsafe_allow_html=True)
+    if kind == "restart":  # reload once the new copy answers (the old one has ended by then)
+        st.html("""<script>(function(){const t0=Date.now();function poll(){
+fetch('_stcore/health',{cache:'no-store'}).then(r=>{if(r.ok&&Date.now()-t0>4000){location.reload()}else{setTimeout(poll,1000)}})
+.catch(()=>setTimeout(poll,1000))}setTimeout(poll,4000)})()</script>""", unsafe_allow_javascript=True)
+
+
+def _quit() -> None:
+    from labseq import lifecycle
+
+    lifecycle.quit_app()
+    st.session_state["_app_stopping"] = "quit"
+    st.rerun()
+
+
+def _restart() -> None:
+    from labseq import lifecycle
+
+    try:
+        lifecycle.restart_app()
+    except OSError as e:
+        st.error(f"IBlabSeq could not restart itself ({e}). Quit and start it again instead.")
+        return
+    st.session_state["_app_stopping"] = "restart"
+    st.rerun()
+
+
 def help_panel(ws) -> None:
     """Version, What's new, Check my installation, Report a problem, update channel."""
     from labseq import about
@@ -306,6 +340,10 @@ def main() -> None:
     p = _prefs()
     if apply_theme(p["name"], p["accent"], p["contrast"], p["cb_safe"]):
         st.rerun()
+    stopping = st.session_state.get("_app_stopping")
+    if stopping:
+        _stopped_page(stopping)
+        st.stop()
     ui.stopped_note()
     from streamlit import config
 
@@ -370,6 +408,17 @@ def main() -> None:
             ui.glossary()
         with c[1].popover("Help", icon=":material/help:", width="stretch"):
             help_panel(ws)
+        c = st.columns(2)
+        with c[0].popover("Restart", icon=":material/restart_alt:", width="stretch"):
+            st.caption("Starts IBlabSeq again (a few seconds); this page reconnects by itself. Loaded data and "
+                       "results that are not saved in a project are cleared.")
+            if st.button("Restart now", key="app_restart", icon=":material/restart_alt:", type="primary"):
+                _restart()
+        with c[1].popover("Quit", icon=":material/power_settings_new:", width="stretch"):
+            st.caption("Ends IBlabSeq completely (closing the window alone keeps it running in the background). "
+                       "Results that are not saved in a project are lost.")
+            if st.button("Quit IBlabSeq", key="app_quit", icon=":material/power_settings_new:", type="primary"):
+                _quit()
         ui.resource_status()
         update_notice()
         whats_new_notice()

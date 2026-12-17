@@ -185,6 +185,44 @@ def app_running() -> str:
         return ""
 
 
+def quit_running_app(timeout: float = 15.0) -> bool:
+    """End the IBlabSeq that is running (pid from ~/.labseq/running.json). True once it no longer answers."""
+    try:
+        info = json.loads((HOME / "running.json").read_text())
+        pid = int(info["pid"])
+    except Exception:  # noqa: BLE001
+        return not app_running()
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            import signal
+
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    end = time.time() + timeout
+    while time.time() < end:
+        if not app_running():
+            break
+        time.sleep(0.3)
+    else:
+        if not sys.platform.startswith("win"):
+            try:
+                import signal
+
+                os.kill(pid, signal.SIGKILL)
+                time.sleep(0.5)
+            except OSError:
+                pass
+    try:
+        (HOME / "running.json").unlink()
+    except OSError:
+        pass
+    return not app_running()
+
+
 class Run:
     """One start of IBlabSeq through uv, with progress read from uv's output."""
 
@@ -422,6 +460,8 @@ padding:6px 10px;font-size:12px;cursor:pointer;text-decoration:none}
 .note{color:#a0a0a0;font-size:12px;text-align:center;margin:8px 0}
 .running{background:#22351f;border:1px solid #33502c;color:#cfe8c5;border-radius:9px;padding:10px 12px;margin-bottom:12px;
 display:flex;justify-content:space-between;align-items:center}.running a{color:{YELLOW};font-weight:600}
+.racts{display:flex;gap:8px;align-items:center}.racts button{background:none;border:1px solid #4d6a45;color:#cfe8c5;
+border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}.racts button:hover{border-color:#8fbf80}
 #prog{display:none}.bar{height:10px;border-radius:5px;background:#333336;overflow:hidden;margin-top:18px}
 .fill{height:10px;width:0;background:{YELLOW};border-radius:5px;transition:width .35s}
 .prow{display:flex;justify-content:space-between;margin:8px 2px 2px;color:#cfcfcf;font-size:13px}
@@ -435,13 +475,14 @@ li.now .m:after{content:"";display:inline-block;width:9px;height:9px;border-radi
 <div class="head">{ICON}<div class="name"><span class="y">IB</span><span class="g">lab</span><span class="y">Seq</span></div>
 <div class="ver"><select id="ver" aria-label="Version"></select><br><span id="pill" class="pill"></span></div></div>
 <div id="cfg">
-<div id="running" class="running" style="display:none"><span>IBlabSeq is already running.</span><a id="runlink" href="#">Open it</a></div>
+<div id="running" class="running" style="display:none"><span>IBlabSeq is already running.</span>
+<span class="racts"><a id="runlink" href="#">Open</a><button id="rrestart">Restart</button><button id="rquit">Quit</button></span></div>
 <div class="box"><h3>Included</h3><div id="mods"></div>
 <div class="row"><div><div class="t">Include example data</div><div class="d">Mouse RNA-seq, ATAC-seq and H3K27ac examples</div></div>
 <div style="display:flex;align-items:center;gap:10px"><span class="mb" id="exmb"></span>
 <label class="sw"><input type="checkbox" id="ex"><span></span></label></div></div></div>
 <div class="box"><h3>Optional add-ons</h3><div id="addons"></div></div>
-<div class="total"><span>Total download</span><b id="total"></b></div>
+<div class="total"><span id="totlab">Total download</span><b id="total"></b></div>
 <button class="start" id="start">Start IBlabSeq</button>
 <a class="dl" id="dl" href="#" target="_blank" rel="noopener"></a>
 <div class="other">Other systems</div><div class="oss" id="oss"></div>
@@ -468,7 +509,9 @@ function draw(){
   S.coming.map(c=>'<div class="row" style="opacity:.45"><div><div class="t">'+c[0]+'</div><div class="d">'+c[1]+'</div></div><span class="mb">coming later</span></div>').join('');
  $('ex').checked=S.examples;$('exmb').textContent='+'+mb(P.examples_mb);
  $('addons').innerHTML=S.addons.map(a=>'<div class="row"><div><div class="t">'+a.name+'</div><div class="d">'+a.desc+(a.available?'':' · coming later')+'</div></div><label class="sw"><input type="checkbox" data-a="'+a.id+'"'+(a.on?' checked':'')+(a.available?'':' disabled')+'><span></span></label></div>').join('');
- $('total').textContent=P.cached?(S.examples&&P.total_mb?mb(P.total_mb)+' (examples)':'none: already on this computer'):'≈ '+mb(P.total_mb);
+ if(P.cached){$('totlab').textContent='Core already installed';
+  $('total').textContent=S.examples&&P.total_mb?mb(P.total_mb)+' to download (examples)':'nothing to download'}
+ else{$('totlab').textContent='Total download';$('total').textContent='≈ '+mb(P.total_mb)}
  const vt=S.selected==='dev'?'(development)':S.version;
  $('start').textContent='Start IBlabSeq '+vt;
  const own=S.offline[S.platform];const vl=S.is_latest?'latest':vt;
@@ -493,9 +536,18 @@ async function poll(){
   $('pdet').textContent=(s.detail||'')+(s.phase===2&&s.expected_mb>1?'  ·  '+mb(s.mb)+' of ≈ '+mb(s.expected_mb):'');
   $('psteps').innerHTML=s.phases.map((n,i)=>'<li class="'+(i<s.phase?'done':i===s.phase?'now':'todo')+'"><span class="m">'+(i<s.phase?'✓':i===s.phase?'':'○')+'</span>'+n+'</li>').join('');
   if(s.error){const e=$('perr');e.style.display='block';e.textContent=s.error;return}
-  if(s.loading_url){location.replace(s.loading_url);return}
+  if(s.loading_url){handover(s.loading_url);return}
  }catch(e){}
  setTimeout(poll,400)}
+async function handover(url){
+ // IBlabSeq gets its own maximised window; this small one closes (or shows it, without such a browser)
+ let r={};try{r=await post('/open_app',{url:url})}catch(e){}
+ if(r.opened){window.close();setTimeout(()=>location.replace(url),1500)}else{location.replace(url)}}
+$('runlink').onclick=e=>{e.preventDefault();if(S&&S.running)handover(S.running)};
+$('rquit').onclick=async()=>{$('rquit').disabled=true;$('rquit').textContent='Quitting…';await post('/quit_app');load()};
+$('rrestart').onclick=async()=>{$('rrestart').textContent='Restarting…';$('rrestart').disabled=true;
+ $('cfg').style.display='none';$('ver').disabled=true;$('prog').style.display='block';
+ const r=await post('/restart_app');if(r.error){$('perr').style.display='block';$('perr').textContent=r.error;return}poll()};
 setInterval(()=>fetch('/ping').catch(()=>{}),3000);
 load();
 </script></body></html>"""
@@ -535,6 +587,18 @@ def serve(lau: Launcher, port: int = 0):
                 self._send({"ok": True})
             elif self.path == "/start":
                 self._send(lau.start())
+            elif self.path == "/quit_app":
+                self._send({"ok": quit_running_app()})
+            elif self.path == "/restart_app":
+                ok = quit_running_app()
+                if ok and lau.run and lau.run.proc:  # started by this launcher: let uv finish before starting again
+                    try:
+                        lau.run.proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        lau.run.proc.kill()
+                self._send(lau.start() if ok else {"error": "IBlabSeq did not stop; close it and try again."})
+            elif self.path == "/open_app":
+                self._send({"opened": open_window(str(data.get("url", "")), app=True)})
             else:
                 self.send_error(404)
 
@@ -569,18 +633,25 @@ def _app_browser() -> list[str] | None:
     return None
 
 
-def open_window(url: str) -> None:
-    if os.environ.get("LABSEQ_NO_OPEN"):
-        return
-    app = _app_browser()
-    if app:
+def open_window(url: str, app: bool = False) -> bool:
+    """Open ``url`` in a window without tabs or address bar: the small launcher window, or (``app``) IBlabSeq
+    itself, maximised. False when no such browser is installed and a normal browser tab was used (or nothing)."""
+    if os.environ.get("LABSEQ_NO_OPEN") or not url.startswith("http://127.0.0.1:") and \
+            not url.startswith("http://localhost:"):
+        return False
+    browser = _app_browser()
+    if browser:
+        size = ["--start-maximized", "--window-position=0,0", "--window-size=3840,2160"] if app else \
+            ["--window-size=520,860"]
         try:
-            subprocess.Popen([*app, f"--app={url}", "--window-size=520,860"], stdout=subprocess.DEVNULL,
+            subprocess.Popen([*browser, f"--app={url}", *size], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
-            return
+            return True
         except OSError:
             pass
-    webbrowser.open(url)
+    if not app:
+        webbrowser.open(url)
+    return False
 
 
 def main() -> None:
@@ -603,15 +674,15 @@ def main() -> None:
     print(f"IBlabSeq Launcher: {url}")
     open_window(url)
     # quit when the window has been closed before starting, or when IBlabSeq itself has stopped
+    # quit when no launcher window is open and IBlabSeq (if started here) has stopped
     while True:
         time.sleep(2)
-        if lau.run is None:
+        run = lau.run
+        if run is not None and run.proc is not None and run.proc.poll() is not None and not run.error:
+            lau.run = None  # IBlabSeq has ended (Quit): an open launcher window can start it again
+        if lau.run is None or lau.run.error:
             if time.time() - lau.last_ping > 30:
                 break
-        elif lau.run.proc is not None and lau.run.proc.poll() is not None:
-            if lau.run.error and time.time() - lau.last_ping < 30:
-                continue  # keep the error on screen while the window is open
-            break
     try:
         running.unlink()
     except OSError:

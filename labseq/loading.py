@@ -116,6 +116,7 @@ li.now .m:after{{content:"";display:inline-block;width:9px;height:9px;border-rad
 <ul id="steps"></ul>
 <div class="err" id="err"></div>
 </div><script>
+try{{if(window.outerWidth<screen.availWidth*0.8){{window.moveTo(0,0);window.resizeTo(screen.availWidth,screen.availHeight)}}}}catch(e){{}}
 let shown=0;
 function draw(s){{
   shown=Math.max(shown,s.frac);

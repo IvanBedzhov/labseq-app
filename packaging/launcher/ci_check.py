@@ -60,6 +60,18 @@ def main(base):
     print("app:", app)
     assert get(app + "/_stcore/health") == b"ok"
     print(f"OK: launcher -> uv -> IBlabSeq in {time.time() - t0:.0f} s")
+    # Restart and Quit from the launcher window ("IBlabSeq is already running" bar)
+    assert get(base + "/state")["running"], "launcher does not see the running app"
+    r = get(base + "/restart_app", {}, timeout=90)
+    assert r.get("ok"), r
+    wait(lambda: get(base + "/progress").get("loading_url"), "restarted app handed over", 600)
+    wait(lambda: get(base + "/state")["running"], "restarted app answering", 600)
+    print("OK: restart")
+    assert get(base + "/quit_app", {}, timeout=60).get("ok"), "quit"
+    assert not get(base + "/state")["running"], "app still running after Quit"
+    time.sleep(5)
+    assert get(base + "/ping").get("ok"), "launcher window should stay usable after Quit"
+    print("OK: quit; launcher still open")
 
 
 if __name__ == "__main__":

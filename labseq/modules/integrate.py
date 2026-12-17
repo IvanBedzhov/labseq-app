@@ -739,6 +739,9 @@ class Integrate(Module):
         else:
             st.caption("No peaks linked to this gene with the current link setting.")
         states = ws.cache.get("ig_states")
+        if states is None and len(comb.chrom) >= 2:
+            st.caption("Promoter chromatin state: open the Chromatin states tab once to call the states; it then "
+                       "shows here.")
         if states is not None and comb.genes is not None:
             g = comb.genes[comb.genes["gene_name"].astype(str).str.upper() == sym]
             if len(g):
@@ -1704,8 +1707,26 @@ class Integrate(Module):
         ui.figure(ws, "ig_st_sankey", IP.state_sankey(tr, ref, test), lambda: IP.s_state_sankey(tr, ref, test),
                   section=SECTION, title=f"Chromatin states {ref} → {test}",
                   caption="Grey: regions keeping their state; orange: regions changing state.")
+        with st.expander("What each state is made of", icon=":material/table_chart:"):
+            cond = st.radio("Condition", [ref, test], horizontal=True, key="ig_st_mk_c")
+            ui.figure(ws, "ig_st_marks", IP.state_marks(states, cond), lambda: IP.s_state_marks(states, cond),
+                      section=SECTION, title=f"Chromatin state composition ({cond})",
+                      caption="% of the regions in each state that have a peak of each mark.")
+        trc = trans[trans["n"] >= min_n]
+        ev = ui.figure(ws, "ig_st_grid", IP.transition_grid(trc, ref, test),
+                       lambda: IP.s_transition_grid(trc, ref, test), section=SECTION,
+                       title=f"State transitions {ref} → {test}", select=True,
+                       caption="Click a dot to pick that transition below (orange = state changes).")
         opts = [f"{r['from']} → {r['to']} ({r['n']:,})" for _, r in trans.iterrows() if r["from"] != r["to"]]
+        picked = P.selected_gene_ids(ev) if ev is not None else []
+        if picked:
+            want = next((o for o in opts if o.rsplit(" (", 1)[0] == picked[0]), None)
+            if want and st.session_state.get("ig_st_last_click") != want:
+                st.session_state["ig_st_last_click"] = want
+                st.session_state["ig_st_tr"] = want
         if opts:
+            if st.session_state.get("ig_st_tr") not in opts:
+                st.session_state["ig_st_tr"] = opts[0]
             c = st.columns([3, 1, 1])
             sel = c[0].selectbox("A transition", opts, key="ig_st_tr")
             f_, t_ = sel.rsplit(" (", 1)[0].split(" → ")

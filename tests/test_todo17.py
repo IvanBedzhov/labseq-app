@@ -601,3 +601,23 @@ def test_great_dot_sizes_bounded():
                       "odds_ratio": np.linspace(3, 6.5, 9), "gene_ratio": 0.1})
     fig = P.ora_dotplot(t, 9, "GREAT", x="odds_ratio", dot_scale=1.0)
     assert max(fig.data[0].marker.size) <= 20.01 * P.ST.get().point_size
+
+
+def test_lifecycle_restart_and_quit_helpers(monkeypatch):
+    """Sidebar Restart / Quit: command line to start again, waiting for the old copy, process checks."""
+    import os
+    import subprocess
+    import sys
+
+    from labseq import lifecycle as L
+
+    L.remember_argv(["--port", "8765"])
+    assert L.restart_command() == [sys.executable, "-m", "labseq", "--port", "8765"]
+    assert L.pid_alive(os.getpid()) and not L.pid_alive(0)
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"])
+    monkeypatch.setenv(L.WAIT_ENV, str(p.pid))
+    import threading
+
+    threading.Thread(target=p.wait, daemon=True).start()  # reap it so the pid disappears
+    L.wait_for_previous(timeout=10)
+    assert p.poll() is not None and L.WAIT_ENV not in os.environ

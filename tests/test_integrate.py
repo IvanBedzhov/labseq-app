@@ -96,6 +96,15 @@ def test_chromatin_states():
     assert prom["state WT"] == "Active promoter" and prom["state KO"] == "Bivalent promoter"
     tr = IG.transitions(st, "WT", "KO")
     assert ("Active enhancer", "Quiet") in set(zip(tr["from"], tr["to"], strict=True))
+    from labseq import integrate_plots as IP
+
+    comp = IP.state_mark_table(st, "KO")
+    assert comp.loc["Bivalent promoter", "H3K27me3"] == 100 and comp.loc["Bivalent promoter", "H3K27ac"] == 0
+    for fn in (IP.transition_grid, IP.s_transition_grid):
+        fn(tr, "WT", "KO")
+    grid = IP.transition_grid(tr, "WT", "KO")
+    assert "Active enhancer → Quiet" in list(grid.data[0].customdata[:, -1])
+    IP.state_marks(st, "KO"), IP.s_state_marks(st, "KO")
     learned = IG.chromatin_states(present, _genes(), learned=True)
     assert "H3K27me3 + H3K4me3" in set(learned["state KO"])
     assert IG.guess_mark("H3K27ac_KO_rep1") == "H3K27ac" and IG.state_label({"OPEN"}, False) == "Open, unmarked"
@@ -266,7 +275,7 @@ def test_integrate_page(monkeypatch):
     assert not at.exception, at.exception
     keys = {c.key for c in at.get("plotly_chart")}
     for k in ("ig_upset_regions", "ig_fc", "ig_card_arrows", "ig_sum_heat", "ig_beta", "ig_st_sankey",
-              "ig_abc_arcs"):
+              "ig_st_grid", "ig_abc_arcs"):
         assert any(x.startswith(f"plot_{k}") for x in keys), (k, keys)
     next(b for b in at.button if b.label == "Show the states in the genome browser").click().run()
     assert not at.exception
