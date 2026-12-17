@@ -7,6 +7,7 @@ set -e
 REF="$1"; OUT="$2"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 TMP="$(mktemp -d)"
 RAW="https://raw.githubusercontent.com/IvanBedzhov/labseq-app/$REF/packaging/launcher"
 README="$TMP/README.txt"

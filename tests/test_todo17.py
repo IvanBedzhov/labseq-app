@@ -569,7 +569,8 @@ def test_launcher_downloads(tmp_path):
     if not shutil.which("zip"):
         pytest.skip("zip not installed")
     root = Path(__file__).resolve().parents[1]
-    subprocess.run(["sh", str(root / "packaging/launcher/make_downloads.sh"), "v9.9.9", str(tmp_path)], check=True)
+    subprocess.run(["sh", str(root / "packaging/launcher/make_downloads.sh"), "v9.9.9", "out"], check=True, cwd=tmp_path)
+    tmp_path = tmp_path / "out"
     mac = zipfile.ZipFile(tmp_path / "IBlabSeq-Launcher-macos.zip")
     exe = "IBlabSeq Launcher.app/Contents/MacOS/IBlabSeq Launcher"
     assert (mac.getinfo(exe).external_attr >> 16) & 0o111
