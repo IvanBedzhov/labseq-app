@@ -65,4 +65,4 @@ A separate Python package can add modules without changing this repository:
 my_analysis = "my_package.my_module:MODULE"
 ```
 
-Install it into the same environment and restart LabSeq.
+Install it into the same environment and restart IBlabSeq.

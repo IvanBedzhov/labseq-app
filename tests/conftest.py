@@ -6,6 +6,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def _labseq_home(tmp_path, monkeypatch):
     monkeypatch.setenv("LABSEQ_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("LABSEQ_STRICT", "1")
 
 
 @pytest.fixture(scope="session")

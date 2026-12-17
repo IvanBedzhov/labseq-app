@@ -27,18 +27,42 @@ class ReportExport(Module):
                     st.rerun()
 
         st.subheader("Export")
-        c1, c2 = st.columns(2)
-        c1.download_button("HTML report", data=lambda: report.build_html(ws).encode(),
-                           file_name=f"{ui.slug(ws.project_name)}_report.html", mime="text/html",
-                           icon=":material/description:", type="primary", width="stretch",
-                           help="One file with interactive figures; opens in any browser, works offline.")
-        c2.download_button("Everything (zip)", data=lambda: report.build_zip(ws),
-                           file_name=f"{ui.slug(ws.project_name)}_results.zip", mime="application/zip",
-                           icon=":material/folder_zip:", width="stretch",
-                           help="Report, all tables (CSV + Excel), report figures as SVG and PDF, methods text.")
+        c = st.columns(4)
+        c[0].download_button("HTML report", data=lambda: report.build_html(ws).encode(),
+                             file_name=f"{ui.slug(ws.project_name)}_report.html", mime="text/html",
+                             icon=":material/description:", type="primary", width="stretch",
+                             help="One file with interactive figures; opens in any browser, works offline.")
+        c[1].download_button("PDF report", data=lambda: report.build_pdf(ws),
+                             file_name=f"{ui.slug(ws.project_name)}_report.pdf", mime="application/pdf",
+                             icon=":material/picture_as_pdf:", width="stretch",
+                             help="Summary, the figures added to the report (or a volcano plot per comparison), "
+                                  "top genes and the methods text.")
+        c[2].download_button("Excel workbook", data=lambda: report.build_xlsx(ws),
+                             file_name=f"{ui.slug(ws.project_name)}_results.xlsx",
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             icon=":material/table_view:", width="stretch",
+                             help="One sheet per analysis (DE tables, enrichment, TF activity, peaks, motifs, "
+                                  "gene lists…), a contents sheet and the methods.")
+        c[3].download_button("Everything (zip)", data=lambda: report.build_zip(ws),
+                             file_name=f"{ui.slug(ws.project_name)}_results.zip", mime="application/zip",
+                             icon=":material/folder_zip:", width="stretch",
+                             help="Report, all tables (CSV + Excel), report figures as SVG and PDF, methods text.")
+        n_tab = len(report.tables(ws))
+        st.caption(f"The Excel workbook holds {n_tab} table(s) from this project.")
 
         st.subheader("Methods text")
-        st.code(report.methods_text(ws), language=None, wrap_lines=True)
+        st.caption("Written from the analyses you ran in this project, with references. Copy it into your "
+                   "manuscript and edit as needed.")
+        md = report.methods_text(ws)
+        with st.container(border=True):
+            st.markdown(md)
+        c1, c2, _ = st.columns([1, 1, 3])
+        c1.download_button("Methods (Word-friendly text)", data=report.methods_plain(ws).encode(),
+                           file_name="methods.txt", mime="text/plain", icon=":material/download:", key="rep_mtxt")
+        c2.download_button("Methods (Markdown)", data=md.encode(), file_name="methods.md", mime="text/markdown",
+                           icon=":material/download:", key="rep_mmd")
+        with st.expander("Plain text to copy"):
+            st.code(report.methods_plain(ws), language=None, wrap_lines=True)
 
 
 MODULE = ReportExport(

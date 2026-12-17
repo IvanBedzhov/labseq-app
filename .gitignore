@@ -6,3 +6,5 @@ dist/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+labseq/_build.py
+clickthrough_out/
