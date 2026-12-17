@@ -100,7 +100,17 @@ PALETTE_UI["green"] = {
     "theme.dataframeBorderColor": "#C8D1C8", "theme.dataframeHeaderBackgroundColor": "#D8E0D7",
     "theme.sidebar.backgroundColor": "#EEF2EC", "theme.sidebar.secondaryBackgroundColor": "#E1E8E1",
     "theme.sidebar.textColor": "#222925"}
-PALETTE_ACCENT = {"light": PRIMARY, "dark": "#6aa5e6", "navy": "#2e6fdc", "warm": "#eab308",
+# White page and popovers with the Dark Yellow side panel; the selected page in the accent with black text.
+# panelblue: the same with the colour-blind-safe Okabe-Ito blue (white text) instead of yellow.
+for _pal in ("panelyellow", "panelblue"):
+    PALETTE_UI[_pal] = {
+        "theme.backgroundColor": "#ffffff", "theme.secondaryBackgroundColor": "#f2f2f3", "theme.textColor": "#1c1c1e",
+        "theme.borderColor": "#d9d9dc", "theme.showWidgetBorder": True,
+        "theme.sidebar.backgroundColor": "#2a2a2c", "theme.sidebar.secondaryBackgroundColor": "#333336",
+        "theme.sidebar.textColor": "#ededed", "theme.sidebar.borderColor": "#46464a"}
+PANEL_THEMES = {"panelyellow", "panelblue"}
+PALETTE_ACCENT = {"panelyellow": "#f5c518", "panelblue": "#0072b2", "light": PRIMARY, "dark": "#6aa5e6",
+                  "navy": "#2e6fdc", "warm": "#eab308",
                   "darkyellow": "#f5c518", "gruvbox": "#fabd2f", "green": "#5B8C7D"}
 PALETTE_LINK = {"green": "#4A7B6C"}
 _EXTRA_KEYS = sorted({k for v in PALETTE_UI.values() for k in v})
@@ -192,7 +202,8 @@ def theme_picker() -> None:
                              format_func=figure_style.UI_PALETTES.get, on_change=_set_theme,
                              help="Navy is a blue dark theme, Warm dark a brown one with a yellow-orange accent, "
                                   "IBlabSeq Dark Yellow the logo's charcoal and yellow, Gruvbox the warm retro "
-                                  "palette, Green a calm light sage theme.")
+                                  "palette, Green a calm light sage theme, Light with dark panel a white page with the Dark Yellow side "
+                                  "panel (yellow, or colour-blind-safe blue).")
         st.toggle("Plots on white", key="app_white_plots", on_change=_set_theme,
                   disabled=figure_style.palette(name) in figure_style.LIGHT_PALETTES,
                   help="With a dark theme, keep plots and heatmaps on white, as they will be published. "
@@ -349,6 +360,8 @@ def main() -> None:
 
     dark = figure_style.palette(p["name"]) not in figure_style.LIGHT_PALETTES
     primary = config.get_option("theme.primaryColor") or PRIMARY
+    if figure_style.palette(p["name"]) in PANEL_THEMES:
+        ui.panel_css(primary)
     ui.tab_css(primary, config.get_option("theme.secondaryBackgroundColor") or ("#262730" if dark else "#f0f2f6"),
                ui.text_on(primary))
     ws = workspace()
@@ -387,7 +400,8 @@ def main() -> None:
                 url_path="modules"))
     nav = st.navigation({("" if g == "Home" else g): v for g, v in sections.items() if v})
 
-    st.logo(themed_logo(primary), icon_image=str(paths_data("logo_icon.svg")), size="large")
+    st.logo(themed_logo("#56b4e9" if figure_style.palette(p["name"]) == "panelblue" and not p["accent"]
+                        else primary), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
         cd = ws.chrom_data()
         if not rna and cd is not None:

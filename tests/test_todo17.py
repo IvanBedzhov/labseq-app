@@ -621,3 +621,16 @@ def test_lifecycle_restart_and_quit_helpers(monkeypatch):
     threading.Thread(target=p.wait, daemon=True).start()  # reap it so the pid disappears
     L.wait_for_previous(timeout=10)
     assert p.poll() is not None and L.WAIT_ENV not in os.environ
+
+
+def test_dark_panel_themes():
+    """Light page with the Dark Yellow side panel: yellow accent (black text) or colour-blind blue (white text)."""
+    from labseq import app
+    from labseq import ui as U
+
+    for pal, accent, text in (("panelyellow", "#f5c518", "#111111"), ("panelblue", "#0072b2", "#ffffff")):
+        o = app.ui_options(pal)
+        assert o["theme.base"] == "light" and o["theme.backgroundColor"] == "#ffffff"
+        assert o["theme.sidebar.backgroundColor"] == "#2a2a2c" and o["theme.primaryColor"] == accent
+        assert U.text_on(accent) == text
+    assert {"panelyellow", "panelblue"} <= app.PANEL_THEMES

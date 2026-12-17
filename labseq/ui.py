@@ -100,6 +100,41 @@ div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; 
 </style>""")
 
 
+def panel_css(primary: str) -> None:
+    """Themes with a dark side panel on a white page: the selected page in the accent, popovers opened from the
+    panel (Project, Views, Appearance...) white like the page, primary buttons with readable text."""
+    on = text_on(primary)
+    pop = 'div[data-testid="stPopoverBody"]'
+    st.html(f"""<style>
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] {{ background: {primary}; }}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] span {{ color: {on} !important; }}
+{pop} {{ background: #ffffff !important; color: #1c1c1e !important; border: 1px solid #d9d9dc !important; }}
+{pop} p, {pop} label, {pop} span, {pop} small, {pop} li, {pop} h1, {pop} h2, {pop} h3, {pop} h4,
+{pop} div[data-testid="stCaptionContainer"], {pop} div[data-testid="stMarkdownContainer"] {{ color: #1c1c1e; }}
+{pop} div[data-testid="stCaptionContainer"] p {{ color: #6b6b70; }}
+{pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} div[data-baseweb="select"] > div,
+{pop} input, {pop} textarea, {pop} div[data-baseweb="textarea"] {{ background: #ffffff !important;
+  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
+{pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} [data-testid="stTextInputRootElement"],
+{pop} [data-testid="stNumberInputContainer"] {{ border-width: 1px !important; border-color: #d9d9dc !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]), {pop} [data-testid="stFileUploaderDropzone"] {{
+  border-color: #d9d9dc !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]) {{ background: #ffffff !important; }}
+{pop} button[kind^="secondary"], {pop} button[data-testid="stBaseButton-secondary"] {{ background: #ffffff !important;
+  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
+{pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: #1c1c1e !important; }}
+{pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #6b6b70 !important; }}
+button[data-variant="segmented_control"][data-selected="true"] {{ background: {primary} !important;
+  border-color: {primary} !important; }}
+button[data-variant="segmented_control"][data-selected="true"] * {{ color: {on} !important; }}
+{pop} hr {{ border-color: #e4e4e7; }}
+{pop} div[data-testid="stExpander"] details, {pop} div[data-testid="stExpander"] summary {{ background: #ffffff;
+  border-color: #d9d9dc; }}
+button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primary"] p,
+button[data-testid="stBaseButton-primary"] span {{ color: {on} !important; }}
+</style>""")
+
+
 def problem(message: Any, details: str = "", what: str = "This step could not be completed") -> None:
     """Show a limitation or error as a plain note (what happened, what to change), details folded away."""
     import traceback
