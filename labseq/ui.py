@@ -744,8 +744,10 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
         threading.stack_size(old)
     except (ValueError, RuntimeError):
         pass
-    box_ui = st.container(border=True)
-    with box_ui:
+    # an st.empty slot, so the whole panel can be removed when the task ends (container.empty() would only add
+    # an empty element inside the container and leave the frozen bar and spinning helix on the page)
+    box_ui = st.empty()
+    with box_ui.container(border=True):
         cols = st.columns([1.3, 6, 1.2], vertical_alignment="center")
         cols[0].html(helix_html())
         info = cols[1].empty()

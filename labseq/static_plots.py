@@ -536,10 +536,10 @@ def _cmap_scatter(ax, fig, x, y, size, color, cmap, label):
 
 
 @ST.styled("ora", after=_finish)
-def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60):
+def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale=1.0):
     d = P._ora_prepare(table).head(top).iloc[::-1]
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
-    _cmap_scatter(ax, fig, d[x], range(len(d)), np.clip(d["n_overlap"], 3, None) * 6 * ST.get().point_size,
+    _cmap_scatter(ax, fig, d[x], range(len(d)), (P.dot_sizes(d["n_overlap"], dot_scale) * 0.75) ** 2,
                   d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))

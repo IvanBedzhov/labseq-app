@@ -703,13 +703,21 @@ def _ora_prepare(table: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def dot_sizes(n: pd.Series | np.ndarray | list, scale: float = 1.0) -> np.ndarray:
+    """Marker diameters (px) for overlap counts: area follows the count relative to the largest one, from 5 to
+    20 px (times ``scale``), so thousands of regions (GREAT) give the same plot as a few dozen genes."""
+    v = np.sqrt(np.clip(np.asarray(n, dtype=float), 1, None))
+    rel = v / v.max() if len(v) and v.max() > 0 else v
+    return (5 + 15 * rel) * scale * ST.get().point_size
+
+
 @ST.styled("ora", after=_tag)
 def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "gene_ratio",
-                label_len: int = 60) -> go.Figure:
+                label_len: int = 60, dot_scale: float = 1.0) -> go.Figure:
     d = _ora_prepare(table).head(top).iloc[::-1]
     fig = go.Figure(go.Scatter(
         x=d[x], y=[_short(t, label_len) for t in d["term"]], mode="markers",
-        marker=dict(size=np.clip(d["n_overlap"], 3, None) ** 0.5 * 5 * ST.get().point_size,
+        marker=dict(size=dot_sizes(d["n_overlap"], dot_scale), sizemode="diameter",
                     color=d["neg_log10_padj"], colorscale=ST.get().seq_scale,
                     colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["overlap"], d["padj"], d["genes"]], axis=-1),

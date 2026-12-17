@@ -457,6 +457,8 @@ st.session_state["r"] = ui.long_task("Demo job", job, estimate=1)
 """, default_timeout=60).run()
     assert not at.exception, at.exception
     assert at.session_state["r"] == 42
+    # the busy panel (helix, bar, Stop) is gone once the task is done, not left frozen on the page
+    assert not [b for b in at.button if b.label == "Stop"]
 
 
 def test_two_long_tasks_in_one_run():
@@ -472,6 +474,7 @@ st.session_state["b"] = ui.long_task("two", lambda: 2, estimate=1)
     assert not at.exception, at.exception
     assert at.session_state["a"] == 1 and at.session_state["b"] == 2
     assert not at.info  # nothing was stopped
+    assert not [b for b in at.button if b.label == "Stop"]
 
 
 def test_loading_page():
@@ -583,3 +586,18 @@ def test_launcher_downloads(tmp_path):
         member = t.getmember("IBlabSeq-Launcher/iblabseq-launcher.sh")
         assert member.mode & 0o111
         assert "LABSEQ_REF=v9.9.9 sh" in t.extractfile(member).read().decode()
+
+
+def test_great_dot_sizes_bounded():
+    """GREAT overlaps are thousands of regions: dots stay 5-20 px (times the Dot size slider)."""
+    from labseq import plots as P
+
+    s = P.dot_sizes([3, 500, 2500, 6000])
+    assert s.max() <= 20.01 * P.ST.get().point_size and s.min() >= 5 * P.ST.get().point_size
+    assert np.all(np.diff(s) > 0)
+    assert np.allclose(P.dot_sizes([10, 6000], 0.5), P.dot_sizes([10, 6000]) * 0.5)
+    t = pd.DataFrame({"term": [f"T{i}" for i in range(9)], "padj": np.logspace(-70, -50, 9),
+                      "n_overlap": np.linspace(800, 3000, 9).astype(int), "overlap": "x/y", "genes": "",
+                      "odds_ratio": np.linspace(3, 6.5, 9), "gene_ratio": 0.1})
+    fig = P.ora_dotplot(t, 9, "GREAT", x="odds_ratio", dot_scale=1.0)
+    assert max(fig.data[0].marker.size) <= 20.01 * P.ST.get().point_size

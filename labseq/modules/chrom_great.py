@@ -87,8 +87,11 @@ class ChromGreat(Module):
         kind = st.radio("Plot", ["Dot plot", "Bar plot"], horizontal=True, key=f"{k}_kind")
         title = f"GREAT: {res.name}"
         if kind == "Dot plot":
-            ui.figure(ws, f"{k}_dot", P.ora_dotplot(ora, top, title, x="odds_ratio"),
-                      lambda: S.ora_dotplot(ora, top, title, x="odds_ratio"), section=SECTION, title=title)
+            ds = st.slider("Dot size", 0.3, 2.0, 1.0, 0.1, key=f"{k}_dotsize",
+                           help="Dot area follows the number of regions in the term, relative to the largest.")
+            ui.figure(ws, f"{k}_dot", P.ora_dotplot(ora, top, title, x="odds_ratio", dot_scale=ds),
+                      lambda: S.ora_dotplot(ora, top, title, x="odds_ratio", dot_scale=ds), section=SECTION,
+                      title=title)
         else:
             ui.figure(ws, f"{k}_bar", P.ora_barplot(ora, top, title), lambda: S.ora_barplot(ora, top, title),
                       section=SECTION, title=title)
