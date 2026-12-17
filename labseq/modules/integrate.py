@@ -296,6 +296,32 @@ class Integrate(Module):
                 fn(ws, comb, setup)
 
     @staticmethod
+    def _link_look(ws: Workspace) -> dict:
+        """Colours, width and opacity of the enhancer-gene arcs (kept with the project)."""
+        sty = ws.style
+        look = ws.ui.setdefault("ig_link_look", {"mode": "lfc", "width": 1.0, "opacity": 0.9})
+        with st.popover("Link colours and lines", icon=":material/palette:"):
+            c = st.columns(3)
+            look["mode"] = c[0].selectbox("Colour links by", list(IP.LINK_COLOR_MODES), format_func=IP.LINK_COLOR_MODES.get,
+                                          index=list(IP.LINK_COLOR_MODES).index(look.get("mode", "lfc")),
+                                          key="ig_link_mode")
+            look["width"] = c[1].slider("Line width", 0.3, 3.0, float(look.get("width", 1.0)), 0.1, key="ig_link_w")
+            look["opacity"] = c[2].slider("Opacity", 0.2, 1.0, float(look.get("opacity", 0.9)), 0.05,
+                                          key="ig_link_op")
+            c = st.columns(3)
+            if look["mode"] == "lfc":
+                look["up"] = c[0].color_picker("Up", look.get("up", sty.up), key="ig_link_up")
+                look["down"] = c[1].color_picker("Down", look.get("down", sty.down), key="ig_link_down")
+                c[2].caption("No change is drawn mid grey, so every link stays visible on light and dark "
+                             "backgrounds.")
+            elif look["mode"] == "kind":
+                look["distal"] = c[0].color_picker("Distal", look.get("distal", "#2a9d8f"), key="ig_link_dist")
+                look["promoter"] = c[1].color_picker("Promoter", look.get("promoter", "#7b52ab"), key="ig_link_prom")
+            else:
+                look["color"] = c[0].color_picker("Colour", look.get("color", "#d19a1f"), key="ig_link_one")
+        return dict(look)
+
+    @staticmethod
     def _example_button(ws: Workspace) -> None:
         with st.container(border=True):
             st.markdown("**Try it with example data:** mouse embryonic liver vs forebrain, RNA-seq + ATAC-seq + H3K27ac "
@@ -850,9 +876,24 @@ class Integrate(Module):
         m.columns = [c_.replace(" log2FC", "") for c_ in lfc_cols]
         m.index = top["gene_name"].astype(str)
         m = m[~m.index.duplicated()]
-        ui.figure(ws, "ig_sum_heat", P.lfc_heatmap(m, "Changes across datasets"),
-                  lambda: S.lfc_heatmap(m, "Changes across datasets"), section=SECTION,
-                  title="Changes across datasets", caption="Chromatin columns: the linked peak with the largest change.")
+        c = st.columns([2, 1, 1, 1])
+        cl = c[0].segmented_control("Cluster", list(IP.CLUSTER_CHOICES), format_func=IP.CLUSTER_CHOICES.get,
+                                    default="both", key="ig_sum_cluster",
+                                    help="Group genes with similar changes, and datasets that change alike "
+                                         "(hierarchical clustering).") or "none"
+        method = c[1].selectbox("Linkage", ["average", "complete", "ward", "single"], key="ig_sum_link",
+                                disabled=cl == "none")
+        metric = c[2].selectbox("Distance", ["euclidean", "correlation"], key="ig_sum_metric",
+                                disabled=cl == "none" or method == "ward",
+                                help="Correlation groups genes by the pattern of change, euclidean also by its size.")
+        if method == "ward":
+            metric = "euclidean"
+        dend = c[3].toggle("Dendrograms", True, key="ig_sum_dend", disabled=cl == "none")
+        args = dict(cluster=cl, dendrograms=dend, method=method, metric=metric)
+        ui.figure(ws, "ig_sum_heat", IP.clustered_lfc_heatmap(m, "Changes across datasets", **args),
+                  lambda: IP.s_clustered_lfc_heatmap(m, "Changes across datasets", **args), section=SECTION,
+                  title="Changes across datasets", caption="Chromatin columns: the linked peak with the largest "
+                  "change. Missing values count as 0 for the clustering.")
         st.dataframe(t, width="stretch", height=320)
         ui.table_download(t, "integrated genes", "ig_sum_tbl")
         st.markdown("**Motifs in regions changing in all chromatin datasets**")
@@ -1106,8 +1147,10 @@ class Integrate(Module):
                                 & (comb.genes["start"] < hi)][["gene_name", "start", "end", "strand"]]
                 gw = gw.drop_duplicates("gene_name").head(40)
                 nm = str(gg.iloc[0]["gene_name"])
-                ui.figure(ws, f"ig_abc_arcs_{ui.slug(nm)}", IP.link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk),
-                          lambda: IP.s_link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk), section=SECTION,
+                look = self._link_look(ws)
+                ui.figure(ws, f"ig_abc_arcs_{ui.slug(nm)}", IP.link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk,
+                                                                        look=look),
+                          lambda: IP.s_link_arcs(sub, nm, tss, chrom, genes=gw, peaks=pk, look=look), section=SECTION,
                           title=f"Elements linked to {nm}")
         all_genes = st.toggle("Table: all genes", False, key="ig_abc_all",
                               help="Off: the elements of the chosen gene. On: every link, ranked by the raw score.")

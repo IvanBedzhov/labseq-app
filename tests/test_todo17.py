@@ -98,3 +98,42 @@ def test_wordmark_follows_accent(tmp_path, monkeypatch):
     svg = open(app.themed_logo("#fabd2f"), encoding="utf-8").read()
     assert 'fill="#fabd2f">IB' in svg and '#8a929c' in svg and "#D19A1F" not in svg
     assert "#D19A1F" in open(app.themed_logo("not a colour"), encoding="utf-8").read()
+
+
+def test_link_colours_readable_and_custom():
+    """Enhancer-gene arcs: no near-white colours; colour mode, width and opacity apply."""
+    import matplotlib.colors as mc
+
+    from labseq import integrate_plots as IP
+
+    for v in (-3, -0.2, 0.0, 0.05, 0.3, 2.5):
+        r, g, b = mc.to_rgb(IP._lfc_color(v, 2.0))
+        assert 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.75  # never pale enough to vanish on white
+    links = pd.DataFrame({"peak": ["p1", "p2", "p3"], "abc": [0.6, 0.3, 0.1], "abc_raw": [3.0, 1.5, 0.5],
+                          "distance": [-20000, 500, 35000], "kind": ["distal", "promoter", "distal"],
+                          "mid": [80000, 100500, 135000], "peak_lfc": [1.2, 0.0, -0.8]})
+    fig = IP.link_arcs(links, "Sox9", 100000, "chr11", look={"mode": "one", "color": "#123456", "width": 2.0,
+                                                             "opacity": 0.5})
+    arcs = [t for t in fig.data if t.mode == "lines" and t.line.color == "#123456"]
+    assert len(arcs) == 3 and all(t.opacity == 0.5 for t in arcs)
+    fig = IP.link_arcs(links, "Sox9", 100000, "chr11", look={"mode": "kind"})
+    assert {t.line.color for t in fig.data if t.mode == "lines"} >= {"#2a9d8f", "#7b52ab"}
+    IP.s_link_arcs(links, "Sox9", 100000, "chr11", look={"mode": "lfc", "width": 0.5, "opacity": 0.4})
+
+
+@pytest.mark.parametrize("cluster", ["none", "rows", "cols", "both"])
+def test_summary_heatmap_clustering(cluster):
+    from labseq import integrate_plots as IP
+
+    rng = np.random.default_rng(3)
+    m = pd.DataFrame(rng.normal(0, 2, (25, 3)), index=[f"G{i}" for i in range(25)], columns=["RNA", "ATAC", "K27ac"])
+    m.iloc[0, 1] = np.nan
+    mm, zr, zc = IP.cluster_matrix(m, cluster)
+    assert (zr is not None) == (cluster in ("rows", "both")) and (zc is not None) == (cluster in ("cols", "both"))
+    assert sorted(mm.index) == sorted(m.index)
+    for metric in ("euclidean", "correlation"):
+        fig = IP.clustered_lfc_heatmap(m, cluster=cluster, metric=metric)
+        assert any(t.type == "heatmap" for t in fig.data)
+        IP.s_clustered_lfc_heatmap(m, cluster=cluster, metric=metric, method="complete")
+    # two datasets: columns can still be ordered
+    IP.clustered_lfc_heatmap(m.iloc[:, :2], cluster="both")

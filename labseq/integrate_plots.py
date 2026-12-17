@@ -201,18 +201,51 @@ def _arc_rows(links: pd.DataFrame, tss: int, score: str):
         yield r, x0, float(getattr(r, score)) / top, v, max(lim, 0.5)
 
 
-def _lfc_color(v: float, lim: float) -> str:
-    import matplotlib.colors as mc
-    from matplotlib import colormaps
+LINK_COLOR_MODES = {"lfc": "Element log2FC (up / down colours)", "kind": "Promoter vs distal", "one": "One colour"}
+NEUTRAL = "#7d838c"  # mid grey: visible on white and on dark backgrounds
 
+
+def _mix(a: str, b: str, t: float) -> str:
+    import matplotlib.colors as mc
+
+    ca, cb = np.array(mc.to_rgb(a)), np.array(mc.to_rgb(b))
+    return mc.to_hex((1 - t) * ca + t * cb)
+
+
+def _lfc_color(v: float, lim: float, look: dict | None = None) -> str:
+    """Up / down colour of the theme, from mid grey (no change) to full colour; never white (unreadable)."""
+    look = look or {}
+    s = ST.get()
     if not np.isfinite(v):
-        return "#8a8f98"
-    return mc.to_hex(colormaps["RdBu_r"](0.5 + 0.5 * max(-1.0, min(1.0, v / lim))))
+        return NEUTRAL
+    t = max(0.0, min(1.0, abs(v) / lim))
+    return _mix(NEUTRAL, look.get("up", s.up) if v > 0 else look.get("down", s.down), 0.35 + 0.65 * t)
+
+
+def _link_color(r, v: float, lim: float, look: dict | None) -> str:
+    look = look or {}
+    mode = look.get("mode", "lfc")
+    if mode == "one":
+        return look.get("color", "#d19a1f")
+    if mode == "kind":
+        return look.get("promoter", "#7b52ab") if getattr(r, "kind", "distal") == "promoter" else \
+            look.get("distal", "#2a9d8f")
+    return _lfc_color(v, lim, look)
+
+
+def _legend_text(look: dict | None) -> str:
+    mode = (look or {}).get("mode", "lfc")
+    if mode == "kind":
+        return "solid = distal element, dashed = promoter · colour = promoter / distal"
+    if mode == "one":
+        return "solid = distal element, dashed = promoter"
+    return "solid = distal element, dashed = promoter · colour = element log2FC (up / down colours, grey = no change)"
 
 
 @ST.styled("compare", after=P._tag)
 def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str = "abc", title: str = "",
-              genes: pd.DataFrame | None = None, peaks: pd.DataFrame | None = None) -> go.Figure:
+              genes: pd.DataFrame | None = None, peaks: pd.DataFrame | None = None,
+              look: dict | None = None) -> go.Figure:
     """Elements linked to one gene: arcs to the TSS (height = score; solid = distal enhancer, dashed = promoter;
     colour = the element's log2FC), with the elements and the genes of the window drawn underneath."""
     from plotly.subplots import make_subplots
@@ -222,26 +255,29 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     if links.empty:
         return P.placeholder(ValueError(f"No linked elements for {gene}."))
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.14, 0.24], vertical_spacing=0.03)
+    look = look or {}
+    wk, op = float(look.get("width", 1.0)), float(look.get("opacity", 0.9))
     for r, x0, h, v, lim in _arc_rows(links, tss, score):
         x, y = _arc(min(x0, tss), max(x0, tss), h)
         prom = getattr(r, "kind", "distal") == "promoter"
+        col = _link_color(r, v, lim, look)
         fig.add_trace(go.Scatter(
-            x=x, y=y, mode="lines", showlegend=False,
-            line=dict(color=_lfc_color(v, lim), width=1.5 + 4 * h, dash="dash" if prom else "solid"),
+            x=x, y=y, mode="lines", showlegend=False, opacity=op,
+            line=dict(color=col, width=(1.5 + 4 * h) * wk, dash="dash" if prom else "solid"),
             hovertemplate=(f"{r.peak} ({'promoter' if prom else 'distal'})<br>ABC {float(r.abc):.3f}"
                            + (f" · raw {float(r.abc_raw):.3g}" if hasattr(r, "abc_raw") else "")
                            + f"<br>{int(r.distance):+,} bp from the TSS"
                            + (f"<br>log2FC {v:+.2f}" if np.isfinite(v) else "") + "<extra></extra>")), row=1, col=1)
         fig.add_trace(go.Scatter(x=[x0], y=[h], mode="markers+text", text=[str(r.peak)[-12:]],
                                  textposition="top center", textfont=dict(size=9), showlegend=False,
-                                 marker=dict(size=6, color=_lfc_color(v, lim)), hoverinfo="skip"), row=1, col=1)
+                                 marker=dict(size=6, color=col), hoverinfo="skip"), row=1, col=1)
     fig.add_vline(x=tss, line=dict(color=ST.ink(), width=1.5), row=1, col=1)
     fig.add_annotation(x=tss, y=1.12, text=f"{gene} TSS", showarrow=False, row=1, col=1)
     if peaks is not None and len(peaks):
         lim = float(np.nanmax(np.abs(peaks["lfc"].to_numpy(float)))) if peaks["lfc"].notna().any() else 1.0
         for pk in peaks.itertuples():
             fig.add_shape(type="rect", x0=pk.start, x1=pk.end, y0=0.15, y1=0.85, line_width=0,
-                          fillcolor=_lfc_color(float(pk.lfc), max(lim, 0.5)), row=2, col=1)
+                          fillcolor=_lfc_color(float(pk.lfc), max(lim, 0.5), look), row=2, col=1)
         fig.add_trace(go.Scatter(x=((peaks["start"] + peaks["end"]) // 2).to_numpy(), y=[0.5] * len(peaks),
                                  mode="markers", marker=dict(size=10, opacity=0), showlegend=False,
                                  text=[f"{i}<br>log2FC {v:+.2f}" for i, v in zip(peaks.index, peaks["lfc"], strict=True)],
@@ -251,7 +287,7 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
             y = 0.3 + 0.4 * (i % 2)
             bold = str(g.gene_name).upper() == gene.upper()
             fig.add_trace(go.Scatter(x=[g.start, g.end], y=[y, y], mode="lines", showlegend=False,
-                                     line=dict(color=ST.ink() if bold else "#8a8f98", width=4 if bold else 2),
+                                     line=dict(color=ST.ink() if bold else NEUTRAL, width=4 if bold else 2),
                                      hovertemplate=f"{g.gene_name} ({g.strand})<extra></extra>"), row=3, col=1)
             fig.add_annotation(x=(g.start + g.end) / 2, y=y + 0.18, text=f"{g.gene_name} {'→' if g.strand == '+' else '←'}",
                                showarrow=False, font=dict(size=9), row=3, col=1)
@@ -260,12 +296,12 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     fig.update_yaxes(visible=False, range=[0, 1.2], row=3, col=1)
     fig.update_xaxes(title=f"{chrom} position", row=3, col=1)
     fig.add_annotation(xref="paper", yref="paper", x=1, y=-0.18, showarrow=False, font=dict(size=10),
-                       text="solid = distal element, dashed = promoter · colour = element log2FC (red up, blue down)")
+                       text=_legend_text(look))
     return P._layout(fig, title or f"Regulatory elements linked to {gene}", height=520)
 
 
 @ST.styled("compare", after=S._finish)
-def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peaks=None):
+def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peaks=None, look=None):
     from labseq.chrom_plots import _arc
 
     fig, (ax, axp, axg) = S.plt.subplots(3, 1, figsize=(5.5, 3.6), sharex=True,
@@ -273,7 +309,8 @@ def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peak
     if not links.empty:
         for r, x0, h, v, lim in _arc_rows(links, tss, score):
             x, y = _arc(min(x0, tss), max(x0, tss), h)
-            ax.plot(x, y, color=_lfc_color(v, lim), lw=0.6 + 2.5 * h,
+            ax.plot(x, y, color=_link_color(r, v, lim, look), lw=(0.6 + 2.5 * h) * float((look or {}).get("width", 1.0)),
+                    alpha=float((look or {}).get("opacity", 0.9)),
                     ls="--" if getattr(r, "kind", "distal") == "promoter" else "-")
     ax.axvline(tss, color="#333333", lw=1)
     ax.set_ylabel(f"{score.upper()} (relative)")
@@ -281,13 +318,13 @@ def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peak
     if peaks is not None and len(peaks):
         lim = float(np.nanmax(np.abs(peaks["lfc"].to_numpy(float)))) if peaks["lfc"].notna().any() else 1.0
         for pk in peaks.itertuples():
-            axp.axvspan(pk.start, pk.end, 0.15, 0.85, color=_lfc_color(float(pk.lfc), max(lim, 0.5)), lw=0)
+            axp.axvspan(pk.start, pk.end, 0.15, 0.85, color=_lfc_color(float(pk.lfc), max(lim, 0.5), look), lw=0)
     axp.set_yticks([])
     if genes is not None and len(genes):
         for i, g in enumerate(genes.itertuples(index=False)):
             y = 0.3 + 0.4 * (i % 2)
             bold = str(g.gene_name).upper() == gene.upper()
-            axg.plot([g.start, g.end], [y, y], color="#222222" if bold else "#8a8f98", lw=3 if bold else 1.5)
+            axg.plot([g.start, g.end], [y, y], color="#222222" if bold else NEUTRAL, lw=3 if bold else 1.5)
             axg.text((g.start + g.end) / 2, y + 0.12, str(g.gene_name), ha="center", fontsize=5)
     axg.set_ylim(0, 1.1)
     axg.set_yticks([])
@@ -327,4 +364,118 @@ def s_gene_arrows(rows, gene, title=""):
     ax.set_xlim(-lim, lim)
     ax.set_xlabel("log2 fold change")
     S._title(ax, title or f"{gene} in every dataset")
+    return fig
+
+
+# --------------------------------------------------------------------------- clustered summary heatmap
+CLUSTER_CHOICES = {"none": "No clustering (ranked)", "rows": "Genes", "cols": "Datasets", "both": "Genes and datasets"}
+
+
+def _linkage(x: np.ndarray, method: str = "average", metric: str = "euclidean"):
+    from scipy.cluster.hierarchy import linkage
+
+    x = np.nan_to_num(np.asarray(x, dtype=float))
+    if metric == "correlation":
+        # constant rows have no correlation: fall back to euclidean for them
+        if (x.std(axis=1) == 0).any():
+            metric = "euclidean"
+    return linkage(x, method=method, metric=metric)
+
+
+def cluster_matrix(m: pd.DataFrame, cluster: str = "both", method: str = "average", metric: str = "euclidean"):
+    """Reordered matrix with the row and column linkages (None when that side is not clustered)."""
+    from scipy.cluster.hierarchy import leaves_list
+
+    zr = zc = None
+    if cluster in ("rows", "both") and len(m) >= 3:
+        zr = _linkage(m.values, method, metric)
+        m = m.iloc[leaves_list(zr)]
+    if cluster in ("cols", "both") and m.shape[1] >= 3:
+        zc = _linkage(m.values.T, method, metric)
+        m = m.iloc[:, leaves_list(zc)]
+    elif cluster in ("cols", "both") and m.shape[1] == 2:
+        zc = np.array([[0, 1, float(np.linalg.norm(np.nan_to_num(m.values[:, 0] - m.values[:, 1]))), 2]])
+    return m, zr, zc
+
+
+@ST.styled("compare", after=P._tag)
+def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both", dendrograms: bool = True,
+                          method: str = "average", metric: str = "euclidean") -> go.Figure:
+    """Fold changes (genes x datasets), clustered on rows, columns or both, with dendrograms."""
+    from plotly.subplots import make_subplots
+
+    m = m.astype(float)
+    m, zr, zc = cluster_matrix(m, cluster, method, metric)
+    s = ST.get()
+    lim = float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0
+    lim = lim or 1.0
+    top = dendrograms and zc is not None
+    left = dendrograms and zr is not None
+    fig = make_subplots(rows=2, cols=2, shared_xaxes="columns", shared_yaxes="rows",
+                        row_heights=[0.14 if top else 0.001, 0.86 if top else 0.999],
+                        column_widths=[0.16 if left else 0.001, 0.84 if left else 0.999],
+                        horizontal_spacing=0.005, vertical_spacing=0.005)
+    nr, nc = m.shape
+    fig.add_trace(go.Heatmap(z=m.values, x=list(range(nc)), y=list(range(nr)), colorscale=s.div_scale, zmid=0,
+                             zmin=-lim, zmax=lim, colorbar=dict(title="log2FC"),
+                             customdata=np.array([[f"{g} · {d}" for d in m.columns] for g in m.index]),
+                             hovertemplate="%{customdata}<br>log2FC %{z:.2f}<extra></extra>"), row=2, col=2)
+    ink = ST.ink()
+    if top:
+        ic, dc, _ = P.dendro_coords(zc)
+        for xs, ys in zip(ic, dc, strict=True):
+            fig.add_trace(go.Scatter(x=(np.array(xs) - 5) / 10, y=ys, mode="lines", line=dict(color=ink, width=1),
+                                     hoverinfo="skip", showlegend=False), row=1, col=2)
+    if left:
+        ic, dc, _ = P.dendro_coords(zr)
+        for xs, ys in zip(ic, dc, strict=True):
+            fig.add_trace(go.Scatter(x=[-v for v in ys], y=(np.array(xs) - 5) / 10, mode="lines",
+                                     line=dict(color=ink, width=1), hoverinfo="skip", showlegend=False), row=2, col=1)
+    fig.update_xaxes(tickvals=list(range(nc)), ticktext=[P._short(str(c), 30) for c in m.columns], tickangle=-45,
+                     row=2, col=2)
+    fig.update_yaxes(tickvals=list(range(nr)), ticktext=[P._short(str(r), 30) for r in m.index], side="right",
+                     autorange="reversed", row=2, col=2)
+    fig.update_yaxes(autorange="reversed", row=2, col=1)
+    for r, c in ((1, 1), (1, 2), (2, 1)):
+        fig.update_xaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
+        fig.update_yaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
+    fig.update_xaxes(showgrid=False, zeroline=False, row=2, col=2)
+    fig.update_yaxes(showgrid=False, zeroline=False, row=2, col=2)
+    return P._layout(fig, title or "Changes across datasets", height=max(360, 20 * nr + 220))
+
+
+@ST.styled("compare", after=S._finish)
+def s_clustered_lfc_heatmap(m, title="", cluster="both", dendrograms=True, method="average", metric="euclidean"):
+    from scipy.cluster.hierarchy import dendrogram as dg
+
+    m = m.astype(float)
+    m, zr, zc = cluster_matrix(m, cluster, method, metric)
+    s = ST.get()
+    lim = float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0
+    lim = lim or 1.0
+    nr, nc = m.shape
+    top = dendrograms and zc is not None
+    left = dendrograms and zr is not None
+    fig = S._figure((2.2 + 0.45 * nc + (0.8 if left else 0), 1.4 + 0.16 * nr + (0.6 if top else 0)))
+    gs = fig.add_gridspec(2, 3, width_ratios=[0.8 if left else 0.01, max(1, 0.45 * nc), 0.15],
+                          height_ratios=[0.6 if top else 0.01, max(1, 0.16 * nr)], wspace=0.02, hspace=0.02)
+    ax = fig.add_subplot(gs[1, 1])
+    im = ax.imshow(m.values, aspect="auto", cmap=s.div_cmap, vmin=-lim, vmax=lim, interpolation="nearest")
+    ax.set_xticks(range(nc), [str(c) for c in m.columns], rotation=45, ha="right")
+    ax.set_yticks(range(nr), [str(r) for r in m.index], fontsize=max(4, 7 - nr / 40))
+    ax.yaxis.tick_right()
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    cax = fig.add_subplot(gs[1, 2])
+    fig.colorbar(im, cax=cax, label="log2FC")
+    if top:
+        axt = fig.add_subplot(gs[0, 1])
+        dg(zc, ax=axt, color_threshold=0, above_threshold_color="#444444", no_labels=True)
+        axt.axis("off")
+    if left:
+        axl = fig.add_subplot(gs[1, 0])
+        dg(zr, ax=axl, orientation="left", color_threshold=0, above_threshold_color="#444444", no_labels=True)
+        axl.invert_yaxis()
+        axl.axis("off")
+    fig.suptitle(title or "Changes across datasets")
     return fig
