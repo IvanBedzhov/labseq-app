@@ -186,6 +186,11 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAGV="$VERSION"; else TAGV="$VERSION-beta.${{ github.run_number }}"; fi
           tar -C labseq/data -czf "dist/iblabseq-examples-$TAGV.tar.gz" example example_integration
           unzip -l dist/*.whl | grep -c "data/example" | grep -q "^0$" && echo "wheel has no example data"
+          # downloadable launchers; they install from this release's tag (or this commit when not released)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then LREF="$GITHUB_REF_NAME";
+          elif [[ "${{ github.event_name }}" == workflow_dispatch && "${{ inputs.beta_release }}" == true ]]; then LREF="v$TAGV";
+          else LREF="$GITHUB_SHA"; fi
+          sh packaging/launcher/make_downloads.sh "$LREF" dist
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           ls -la dist
       - uses: actions/upload-artifact@v4

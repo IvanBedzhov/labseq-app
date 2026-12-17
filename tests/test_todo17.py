@@ -556,3 +556,29 @@ def test_wheel_leaves_examples_out():
     cfg = tomllib.loads(open("pyproject.toml").read())
     ex = cfg["tool"]["hatch"]["build"]["targets"]["wheel"]["exclude"]
     assert "labseq/data/example" in ex and "labseq/data/example_integration" in ex
+
+
+def test_launcher_downloads(tmp_path):
+    """The release's downloadable launchers: Mac app, Windows .cmd and Linux script, pointing at the given ref."""
+    import shutil
+    import subprocess
+    import tarfile
+    import zipfile
+    from pathlib import Path
+
+    if not shutil.which("zip"):
+        pytest.skip("zip not installed")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(["sh", str(root / "packaging/launcher/make_downloads.sh"), "v9.9.9", str(tmp_path)], check=True)
+    mac = zipfile.ZipFile(tmp_path / "IBlabSeq-Launcher-macos.zip")
+    exe = "IBlabSeq Launcher.app/Contents/MacOS/IBlabSeq Launcher"
+    assert (mac.getinfo(exe).external_attr >> 16) & 0o111
+    body = mac.read(exe).decode()
+    assert "LABSEQ_NO_APP=1" in body and "/v9.9.9/packaging/launcher/install.sh" in body
+    assert "LABSEQ_REF=v9.9.9" in mac.read("README.txt").decode()
+    cmd = zipfile.ZipFile(tmp_path / "IBlabSeq-Launcher-windows.zip").read("IBlabSeq Launcher.cmd").decode()
+    assert "\r\n" in cmd and "set LABSEQ_REF=v9.9.9" in cmd and "install.ps1" in cmd
+    with tarfile.open(tmp_path / "IBlabSeq-Launcher-linux.tar.gz") as t:
+        member = t.getmember("IBlabSeq-Launcher/iblabseq-launcher.sh")
+        assert member.mode & 0o111
+        assert "LABSEQ_REF=v9.9.9 sh" in t.extractfile(member).read().decode()

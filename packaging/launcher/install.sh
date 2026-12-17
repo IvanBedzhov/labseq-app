@@ -25,6 +25,7 @@ echo "  getting Python 3.13 (once, about 20 MB)"
 uv python install 3.13 >/dev/null 2>&1 || true
 printf '%s\n' "$REF" > "$DIR/ref"
 
+if [ -n "$LABSEQ_NO_APP" ]; then exit 0; fi  # called by the downloaded launcher app itself
 case "$(uname -s)" in
   Darwin)
     APP="$HOME/Applications/IBlabSeq Launcher.app"
