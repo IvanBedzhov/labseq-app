@@ -472,3 +472,31 @@ st.session_state["b"] = ui.long_task("two", lambda: 2, estimate=1)
     assert not at.exception, at.exception
     assert at.session_state["a"] == 1 and at.session_state["b"] == 2
     assert not at.info  # nothing was stopped
+
+
+def test_loading_page():
+    import json
+    import urllib.request
+
+    from labseq import __version__, loading
+
+    s = loading.Startup()
+    srv, url = loading.serve(s)
+    try:
+        page = urllib.request.urlopen(url + "/").read().decode()
+        assert "IBlabSeq is starting" in page and f"version {__version__}" in page and loading.YELLOW in page
+        assert ">IB<" in page and ">lab<" in page and ">Seq<" in page
+        st0 = json.loads(urllib.request.urlopen(url + "/status").read())
+        assert st0["frac"] == 0 and st0["steps"][0]["state"] == "now" and st0["url"] == ""
+        s.finish("Starting IBlabSeq")
+        s.finish("Loading the web framework")
+        s.within(0.5, "scipy")
+        st1 = json.loads(urllib.request.urlopen(url + "/status").read())
+        assert [x["state"] for x in st1["steps"]] == ["done", "done", "now", "todo", "todo"]
+        assert 0.25 < st1["frac"] < 0.6 and st1["detail"] == "scipy"
+        s.ready("http://localhost:8501")
+        st2 = json.loads(urllib.request.urlopen(url + "/status").read())
+        assert st2["frac"] == 1 and st2["url"] == "http://localhost:8501"
+        assert all(x["state"] == "done" for x in st2["steps"])
+    finally:
+        srv.shutdown()

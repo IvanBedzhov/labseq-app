@@ -83,6 +83,42 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
     print(f"IBlabSeq did not start within {timeout:.0f} s. See the log above.")
 
 
+def _show_loading_page():
+    """Open the loading page (logo, progress bar, steps) at once; returns its Startup, or None if it failed."""
+    try:
+        from labseq import loading
+
+        startup = loading.Startup()
+        _srv, lurl = loading.serve(startup, int(os.environ.get("LABSEQ_LOADING_PORT", "0")))
+        startup.finish("Starting IBlabSeq")
+        webbrowser.open(lurl)
+        return startup
+    except Exception:  # noqa: BLE001 - the app still starts, only without the loading page
+        traceback.print_exc()
+        return None
+
+
+def _finish_loading(startup, url: str, preload: threading.Thread, timeout: float = 240) -> None:
+    """Move the loading page on: server answering + libraries loaded -> open the app."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
+                if r.status == 200:
+                    break
+        except Exception:  # noqa: BLE001
+            time.sleep(0.4)
+    else:
+        from labseq.paths import user_dir
+
+        startup.fail(f"IBlabSeq did not start within {timeout:.0f} s.\nDetails are in {user_dir() / 'labseq.log'}.")
+        return
+    preload.join(timeout=max(1.0, deadline - time.time()))
+    startup.finish("Starting the app server")
+    print(f"IBlabSeq is ready: {url}")
+    startup.ready(url)
+
+
 IDLE_MINUTES = 30  # the desktop app stops itself after this long with no browser tab open
 
 
@@ -312,12 +348,23 @@ def _main(argv: list[str] | None = None) -> None:
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
     print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself 30 minutes after you close its browser tab)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
+    startup = None
     if not args.no_browser:
         _note_running(port)
-        threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+        startup = _show_loading_page()
+        if startup is None:  # no loading page: open the app itself once it answers
+            threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
         threading.Thread(target=_stop_when_idle, daemon=True).start()
 
     from streamlit.web import cli as stcli
+
+    if startup is not None:
+        from labseq import loading
+
+        startup.finish("Loading the web framework")
+        pre = threading.Thread(target=loading.preload, args=(startup,), daemon=True)
+        pre.start()
+        threading.Thread(target=_finish_loading, args=(startup, url, pre), daemon=True).start()
 
     from labseq.settings import load as load_settings
 
