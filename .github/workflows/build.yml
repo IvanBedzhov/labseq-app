@@ -21,12 +21,17 @@ on:
         type: choice
         options: [full, quick, off]
         default: full
+      add_launchers_to:
+        description: "Only add the downloadable launchers to this existing release tag (e.g. v0.3.0-beta.49); builds nothing else"
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: inputs.add_launchers_to == ''
     strategy:
       fail-fast: false
       matrix:
@@ -171,6 +176,7 @@ jobs:
 
   wheel:
     # What the launcher installs: the app as a wheel (example data left out) + the example data on its own
+    if: inputs.add_launchers_to == ''
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +221,7 @@ jobs:
 
   launcher:
     # Install the launcher the way users do (install script), then start IBlabSeq through it with uv
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && inputs.add_launchers_to == ''
     strategy:
       fail-fast: false
       matrix:
@@ -261,3 +267,16 @@ jobs:
           cat ~/.labseq/launcher/launcher.log || true
           tail -60 ~/.labseq/launcher/last_start.log || true
           cat ~/.labseq/labseq.log || true
+
+  launcher_downloads:
+    # Manual run with add_launchers_to: attach the downloadable launchers to an existing release
+    if: inputs.add_launchers_to != ''
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build launcher downloads (they install from this branch)
+        run: sh packaging/launcher/make_downloads.sh "$GITHUB_REF_NAME" out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.add_launchers_to }}
+          files: out/IBlabSeq-Launcher-*
