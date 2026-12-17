@@ -1262,7 +1262,7 @@ class Integrate(Module):
                           section=SECTION, title="TF modules")
             st.caption("TFs in one module switch the same genes: they may bind together (co-factors) or be redundant "
                        "family members. Module colours are used in the network and chord diagram.")
-        self._net_gene_card(ws, comb)
+        self._quick_card(ws, comb, "ig_net_gene", "ig_net_card")
 
         # tables + export
         hubs = IG.hub_table(draw)
@@ -1310,32 +1310,30 @@ class Integrate(Module):
             st.session_state["ig_net_focus_next"] = f"TF: {tfs[0]}"
             st.rerun()
 
-    def _net_gene_card(self, ws, comb: Combined) -> None:
-        g = st.session_state.get("ig_net_gene")
-        if not g:
-            return
-        sym = str(g).upper()
-        t = comb.table
-        if t is None or sym not in t.index:
-            return
-        with st.container(border=True):
-            h = st.columns([5, 1])
-            h[0].markdown(f"#### {t.loc[sym, 'gene_name']}")
-            if h[1].button("Close", key="ig_net_card_x", icon=":material/close:"):
-                st.session_state.pop("ig_net_gene", None)
-                st.rerun()
-            st.info(self._summary_line(comb, sym, str(t.loc[sym, "gene_name"])), icon=":material/lightbulb:")
-            rows = [{"dataset": p.label, "lfc": float(t.loc[sym, f"{p.label} log2FC"]),
-                     "padj": t.loc[sym, f"{p.label} padj"]}
-                    for p in comb.picks if f"{p.label} log2FC" in t.columns and pd.notna(t.loc[sym, f"{p.label} log2FC"])]
-            if rows:
-                rows = pd.DataFrame(rows)
-                name = str(t.loc[sym, "gene_name"])
-                ui.figure(ws, "ig_net_card", IP.gene_arrows(rows, name), lambda: IP.s_gene_arrows(rows, name),
-                          section=SECTION, title=f"{name} in every dataset")
-            st.caption("The full card (expression, nearby peaks, motifs, browser) is selected in the Gene cards tab.")
-
     # ------------------------------------------------------------------ BETA
+    BETA_REGIONS = ["all peaks (binding / mark present)", "gained peaks", "lost peaks"]
+    BETA_VIEWS = ["Direct targets", "Peak-to-gene", "All factors and marks", "Robustness"]
+
+    def _beta_regions(self, p, which: str):
+        return p.cd.consensus if which.startswith("all") else self._sig_regions(p, "up" if "gained" in which
+                                                                                 else "down")
+
+    def _beta_run(self, ws, comb: Combined, p, which: str, dist_kb: int):
+        """(links, BetaResult) for one factor / mark and region set, cached; None with fewer than 20 regions."""
+        reg = self._beta_regions(p, which)
+        if reg is None or len(reg) < 20:
+            return None
+        ck = (p.key, which, int(dist_kb), len(reg), comb.rna.key, comb.rna.alpha, comb.rna.lfc)
+        cache = ws.cache.setdefault("ig_beta", {})
+        if ck not in cache:
+            links = IG.rp_links(reg, comb.genes, int(dist_kb) * 1000)
+            tt = p.res.table
+            links["peak_lfc"] = tt["log2FoldChange"].reindex(links["peak"]).to_numpy() if len(links) else []
+            rp = links.groupby("sym")["rp"].sum().sort_values(ascending=False) if len(links) else \
+                pd.Series(dtype=float)
+            cache[ck] = (links, rp, IG.beta(rp, comb.rna.res.table, comb.rna.alpha, comb.rna.lfc), len(reg))
+        return cache[ck]
+
     def _beta(self, ws, comb: Combined, setup) -> None:
         if comb.rna is None:
             ui.problem("Activator / repressor prediction asks whether genes near the regions go up or down: it needs an "
@@ -1344,44 +1342,203 @@ class Integrate(Module):
         if comb.genes is None:
             ui.problem("Needs gene models (GTF or built-in genome).")
             return
-        c = st.columns([2, 2, 1])
+        c = st.columns([2, 2, 2])
         p = c[0].selectbox("Factor / mark", [x.label for x in comb.chrom], key="ig_beta_src")
         p = next(x for x in comb.chrom if x.label == p)
-        which = c[1].selectbox("Regions", ["all peaks (binding / mark present)", "gained peaks", "lost peaks"],
-                               key="ig_beta_reg")
-        dist = c[2].number_input("Within (kb)", 10, 500, 100, 10, key="ig_beta_kb")
-        reg = p.cd.consensus if which.startswith("all") else self._sig_regions(p, "up" if "gained" in which else "down")
-        if reg is None or len(reg) < 20:
+        which = c[1].selectbox("Regions", self.BETA_REGIONS, key="ig_beta_reg")
+        dist = c[2].slider("Distance to the TSS (kb)", 10, 500, 100, 10, key="ig_beta_kb",
+                           help="Regions up to this far from a gene's start count towards its regulatory potential, "
+                                "closer ones much more (BETA's default: 100 kb).")
+        run = self._beta_run(ws, comb, p, which, int(dist))
+        if run is None:
             ui.problem("Fewer than 20 regions: not enough for the prediction.")
             return
-        rp = IG.regulatory_potential(reg, comb.genes, int(dist) * 1000)
-        res = IG.beta(rp, comb.rna.res.table, comb.rna.alpha, comb.rna.lfc)
-        st.caption(f"Regions in use: {len(reg):,} {which.split(' (')[0]} of {p.label}, genes within {int(dist)} kb. "
-                   f"Up: p = {res.pvalues.get('up', float('nan')):.2g}; down: p = "
-                   f"{res.pvalues.get('down', float('nan')):.2g}.")
-        verdict = {"activator": f"**{p.label} looks like an activator:** genes with more {p.label} regions nearby "
-                                "tend to go up.",
-                   "repressor": f"**{p.label} looks like a repressor:** genes with more {p.label} regions nearby tend "
-                                "to go down.",
-                   "activator and repressor": f"**{p.label} acts both ways:** genes near its regions go up and down "
-                                              "more than unchanged genes.",
-                   "unclear": f"**No clear effect:** genes near {p.label} regions are not more often up or down than "
-                              "unchanged genes."}[res.function]
-        st.info(verdict, icon=":material/lightbulb:")
+        links, rp, res, n_reg = run
+        verdict, sentence = IG.beta_verdict(res, p.label)
+        color = {"Activator": "green", "Repressor": "red", "Both": "orange", "Unclear": "gray"}[verdict]
+        with st.container(border=True):
+            h = st.columns([1, 5])
+            h[0].badge(verdict, color=color, icon={"Activator": ":material/trending_up:",
+                                                   "Repressor": ":material/trending_down:",
+                                                   "Both": ":material/swap_vert:",
+                                                   "Unclear": ":material/help:"}[verdict])
+            h[1].markdown(f"**{p.label}** · {which.split(' (')[0]} ({n_reg:,}) · within {int(dist)} kb  \n{sentence}")
         tag = f"{p.label} ({which.split(' (')[0]}, {int(dist)} kb)"
         ui.figure(ws, f"ig_beta_{ui.slug(tag)}", IP.beta_curves(res, tag), lambda: IP.s_beta_curves(res, tag),
                   section=SECTION, title=f"BETA: {tag}",
                   caption="Genes ranked by regulatory potential (many close regions = high rank, left). A curve above "
                           "the dashed unchanged-gene curve means that group is enriched near the regions. p: one-sided "
-                          "Kolmogorov-Smirnov test vs unchanged genes (BETA, Wang et al. 2013).")
-        top = rp.head(500)
-        r = IG.rna_by_symbol(comb.rna.res.table)
-        c_ = IG.call(r["log2FoldChange"], r["padj"].fillna(1), comb.rna.alpha, comb.rna.lfc)
-        targets = [s_ for s_ in top.index if c_.get(s_, "") != ""]
-        st.caption(f"Direct target candidates: {len(targets)} changed genes among the 500 with the highest "
-                   "regulatory potential.")
-        if targets and st.button("Save direct target candidates", key="ig_beta_save", icon=":material/playlist_add:"):
-            self._save_genes(ws, f"BETA targets of {p.label}", targets, comb, "beta")
+                          "Kolmogorov-Smirnov test vs unchanged genes; p < 0.001 calls an activator / repressor "
+                          "(BETA, Wang et al. 2013).")
+        view = st.segmented_control("Show", self.BETA_VIEWS, default="Direct targets", key="ig_beta_view") \
+            or "Direct targets"
+        fn = res.function if res.function in ("activator", "repressor") else ""
+        if view == "Direct targets":
+            self._beta_targets(ws, comb, p, links, fn)
+        elif view == "Peak-to-gene":
+            self._beta_gene(ws, comb, links, int(dist), fn)
+        elif view == "All factors and marks":
+            self._beta_all(ws, comb, int(dist))
+        else:
+            self._beta_robust(ws, comb, p, which, rp, verdict)
+        self._quick_card(ws, comb, "ig_beta_gene", "ig_beta_card")
+        with st.expander("What this can and cannot tell you", icon=":material/info:"):
+            st.markdown(
+                "- BETA asks whether genes **near** the regions change more than genes far from them. Nearness is not "
+                "proof of regulation: enhancers can act over longer distances or skip the closest gene.\n"
+                "- It assumes the factor or mark mostly works on nearby promoters/enhancers within the chosen "
+                "distance; try 50 and 200 kb in Robustness to see whether the call holds.\n"
+                "- Broad marks (H3K27ac, H3K4me3, ATAC) sit at most active genes, so 'Both' is common: it says these "
+                "regions mark changing genes, not that the mark itself switches them.\n"
+                "- Without gene changes (few DE genes) the test has little power: 'Unclear' can mean 'not enough "
+                "data'.\n"
+                "- Direct targets are candidates: a strong nearby region plus a strong expression change. Confirm "
+                "with perturbation (knock-down, CRISPRi) before calling them targets.")
+
+    def _beta_targets(self, ws, comb: Combined, p, links, fn: str) -> None:
+        mx = st.select_slider("Rank product cut-off", [0.005, 0.01, 0.02, 0.05, 0.1, 0.2], 0.05, key="ig_beta_rpc",
+                              help="Genes must rank high for both the nearby regions and the expression change; "
+                                   "smaller = stricter.")
+        tg = IG.beta_direct_targets(links, comb.rna.res.table, comb.rna.alpha, comb.rna.lfc, fn, p.res.table,
+                                    float(mx))
+        side = {"activator": "up genes (activator)", "repressor": "down genes (repressor)"}.get(fn, "up and down genes")
+        st.caption(f"{len(tg)} direct target candidates among {side}: significant expression change and strong "
+                   f"{p.label} regions nearby. Click a row for the gene card; sort by any column.")
+        if tg.empty:
+            ui.problem("No direct target candidates with this cut-off: try a larger rank product cut-off.")
+            return
+        ev = st.dataframe(tg, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          key="ig_beta_tbl", column_config={
+                              "RNA log2FC": st.column_config.NumberColumn(format="%.2f"),
+                              "RNA padj": st.column_config.NumberColumn(format="%.1e"),
+                              "regulatory potential": st.column_config.NumberColumn(format="%.2f"),
+                              "closest (kb)": st.column_config.NumberColumn(format="%.1f"),
+                              "region log2FC": st.column_config.NumberColumn(format="%.2f"),
+                              "rank product": st.column_config.NumberColumn(format="%.4f")})
+        rows = ev.selection.rows if ev is not None else []
+        if rows:
+            g = str(tg.iloc[rows[0]]["gene"])
+            if st.session_state.get("ig_beta_last") != g:
+                st.session_state["ig_beta_last"] = g
+                st.session_state["ig_beta_gene"] = g
+                st.session_state["ig_gene_next"] = g.upper()
+        c = st.columns([1, 1, 2])
+        with c[0]:
+            ui.table_download(tg, f"BETA direct targets {p.label}", "ig_beta_tdl")
+        if c[1].button("Save as gene list", key="ig_beta_save", icon=":material/playlist_add:"):
+            self._save_genes(ws, f"BETA targets of {p.label}", [g.upper() for g in tg["gene"]], comb, "beta")
+        g = st.session_state.get("ig_beta_gene")
+        if g and c[2].button(f"Open {g} in the genome browser", key="ig_beta_gb", icon=":material/genetics:"):
+            ws.active[p.cd.assay] = p.key
+            st.session_state["_assay"] = p.cd.assay
+            CU.open_in_browser(g, g)
+            st.toast(f"Switch to {ASSAY_SHORT.get(p.cd.assay)} → Genome browser: it opens at {g}.")
+
+    def _beta_gene(self, ws, comb: Combined, links, dist: int, fn: str) -> None:
+        if links.empty:
+            ui.problem("No regions near any gene.")
+            return
+        tot = links.groupby("gene_name")["rp"].sum().sort_values(ascending=False)
+        opts = list(tot.index[:3000])
+        cur = st.session_state.get("ig_beta_gene")
+        if cur in opts:
+            st.session_state["ig_beta_pg"] = cur
+        g = st.selectbox("Gene", opts, key="ig_beta_pg", help="Genes with the highest regulatory potential first. "
+                                                               "Type to search.")
+        sub = links[links["gene_name"] == g].sort_values("distance")
+        ui.figure(ws, "ig_beta_pg", IP.beta_gene_peaks(sub, g, dist * 1000),
+                  lambda: IP.s_beta_gene_peaks(sub, g, dist * 1000), section=SECTION, title=f"{g}: regions near the TSS",
+                  caption="Each dot is a region; its height is how much it adds to the gene's regulatory potential "
+                          "(closer = more). Colour: the region's change (up / down colours, grey = unchanged).")
+        st.dataframe(sub[["peak", "distance", "rp", "peak_lfc"]].rename(
+            columns={"distance": "distance to TSS (bp)", "rp": "weight", "peak_lfc": "region log2FC"}),
+            hide_index=True, width="stretch")
+
+    def _beta_all(self, ws, comb: Combined, dist: int) -> None:
+        rows = []
+        for x in comb.chrom:
+            for which in self.BETA_REGIONS:
+                run = self._beta_run(ws, comb, x, which, dist)
+                if run is None:
+                    continue
+                res = run[2]
+                v, _ = IG.beta_verdict(res, x.label)
+                for d in ("up", "down"):
+                    rows.append({"what": f"{x.label} · {which.split(' ')[0]}", "direction": d,
+                                 "p": res.pvalues.get(d, np.nan), "n": res.n_genes.get(d, 0), "verdict": v})
+        sc = pd.DataFrame(rows, columns=["what", "direction", "p", "n", "verdict"])
+        ui.figure(ws, "ig_beta_dots", IP.beta_dots(sc), lambda: IP.s_beta_dots(sc), section=SECTION,
+                  title="Activator or repressor? All factors and marks",
+                  caption=f"Every chromatin dataset and region set at {dist} kb. Dot size = −log10 p; full colour = "
+                          "p < 0.001 (called), pale = p < 0.05, grey = no enrichment.")
+        if len(sc):
+            st.dataframe(sc.pivot_table(index=["what", "verdict"], columns="direction", values="p").reset_index(),
+                         hide_index=True, width="stretch",
+                         column_config={k: st.column_config.NumberColumn(f"p ({k} genes)", format="%.1e")
+                                        for k in ("up", "down")})
+
+    def _beta_robust(self, ws, comb: Combined, p, which: str, rp, verdict: str) -> None:
+        st.markdown("**Distance**: does the call hold at other distances?")
+        rows = []
+        for d in (50, 100, 200, 500):
+            run = self._beta_run(ws, comb, p, which, d)
+            if run is None:
+                continue
+            v, _ = IG.beta_verdict(run[2], p.label)
+            rows.append({"distance (kb)": d, "verdict": v, "p (up)": run[2].pvalues.get("up"),
+                         "p (down)": run[2].pvalues.get("down")})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
+                     column_config={"p (up)": st.column_config.NumberColumn(format="%.1e"),
+                                    "p (down)": st.column_config.NumberColumn(format="%.1e")})
+        st.markdown("**Permutation**: shuffle which genes are up / down / unchanged and redo the test.")
+        c = st.columns([1, 3])
+        n = c[0].number_input("Shuffles", 100, 2000, 200, 100, key="ig_beta_nperm")
+        ck = (p.key, which, len(rp), int(n))
+        store = ws.cache.setdefault("ig_beta_perm", {})
+        if c[1].button("Run the permutation test", key="ig_beta_perm_go", icon=":material/shuffle:"):
+            store[ck] = ui.long_task("Shuffling gene labels", IG.beta_permutation, rp, comb.rna.res.table,
+                                     comb.rna.alpha, comb.rna.lfc, int(n), estimate=0.02 * int(n))
+        if ck in store:
+            t = store[ck]
+            st.dataframe(t, hide_index=True, width="stretch",
+                         column_config={"empirical p": st.column_config.NumberColumn(format="%.4f"),
+                                        "KS D": st.column_config.NumberColumn(format="%.3f"),
+                                        "shuffled D (95th pct)": st.column_config.NumberColumn(format="%.3f")})
+            ok = t.set_index("direction")["empirical p"]
+            same = {"Activator": ok.get("up", 1) < 0.05, "Repressor": ok.get("down", 1) < 0.05,
+                    "Both": ok.get("up", 1) < 0.05 and ok.get("down", 1) < 0.05}.get(verdict)
+            if same is True:
+                st.success(f"The '{verdict}' call holds: real data beat the shuffles.", icon=":material/check:")
+            elif same is False:
+                st.warning(f"Shuffled data reach the same strength: treat '{verdict}' with caution.")
+            else:
+                st.caption("No call to confirm.")
+
+    def _quick_card(self, ws, comb: Combined, state_key: str, fig_key: str) -> None:
+        """Compact gene card for a gene picked in a plot or table (the full card is in the Gene cards tab)."""
+        g = st.session_state.get(state_key)
+        if not g:
+            return
+        sym = str(g).upper()
+        t = comb.table
+        if t is None or sym not in t.index:
+            return
+        name = str(t.loc[sym, "gene_name"])
+        with st.container(border=True):
+            h = st.columns([5, 1])
+            h[0].markdown(f"#### {name}")
+            if h[1].button("Close", key=f"{fig_key}_x", icon=":material/close:"):
+                st.session_state.pop(state_key, None)
+                st.rerun()
+            st.info(self._summary_line(comb, sym, name), icon=":material/lightbulb:")
+            rows = [{"dataset": p.label, "lfc": float(t.loc[sym, f"{p.label} log2FC"]),
+                     "padj": t.loc[sym, f"{p.label} padj"]}
+                    for p in comb.picks if f"{p.label} log2FC" in t.columns and pd.notna(t.loc[sym, f"{p.label} log2FC"])]
+            if rows:
+                rows = pd.DataFrame(rows)
+                ui.figure(ws, fig_key, IP.gene_arrows(rows, name), lambda: IP.s_gene_arrows(rows, name),
+                          section=SECTION, title=f"{name} in every dataset")
+            st.caption("The full card (expression, nearby peaks, motifs, browser) is selected in the Gene cards tab.")
 
     # ------------------------------------------------------------------ ABC
     def _abc(self, ws, comb: Combined, setup) -> None:

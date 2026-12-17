@@ -51,6 +51,99 @@ def s_beta_curves(res, name="", title=""):
     return fig
 
 
+def _beta_p_color(direction: str, p: float) -> str:
+    s = ST.get()
+    if not np.isfinite(p) or p >= 0.05:
+        return NEUTRAL
+    base = s.up if direction == "up" else s.down
+    return base if p < 1e-3 else _mix(NEUTRAL, base, 0.55)
+
+
+@ST.styled("compare", after=P._tag)
+def beta_dots(scores: pd.DataFrame, title: str = "") -> go.Figure:
+    """Cross-dataset BETA: one column per factor / mark and region set, rows up / down genes; dot size =
+    -log10 p, full colour when p < 0.001 (activator / repressor call), pale when p < 0.05, grey otherwise."""
+    if scores.empty:
+        return P.placeholder(ValueError("No BETA results to compare."))
+    lp = -np.log10(scores["p"].clip(lower=1e-50).fillna(1))
+    top = max(float(lp.max()), 3.0)
+    fig = go.Figure(go.Scatter(
+        x=scores["what"], y=scores["direction"].map({"up": "Up genes", "down": "Down genes"}), mode="markers",
+        marker=dict(size=8 + 34 * lp / top, color=[_beta_p_color(d, p) for d, p in
+                                                    zip(scores["direction"], scores["p"], strict=True)],
+                    line=dict(width=0.6, color=ST.ink())),
+        customdata=np.c_[scores["p"], scores["verdict"], scores["n"]],
+        hovertemplate="%{x}<br>%{y}: p = %{customdata[0]:.1e} (%{customdata[2]} genes)<br>verdict: "
+                      "%{customdata[1]}<extra></extra>"))
+    fig.update_xaxes(tickangle=-30)
+    fig.update_yaxes(categoryorder="array", categoryarray=["Down genes", "Up genes"])
+    return P._layout(fig, title or "Activator or repressor? All factors and marks", height=360)
+
+
+@ST.styled("compare", after=S._finish)
+def s_beta_dots(scores, title=""):
+    fig, ax = S._subplots((max(3.5, 0.8 * scores["what"].nunique() + 1.5), 2.6))
+    if scores.empty:
+        ax.text(0.5, 0.5, "No BETA results", ha="center")
+        ax.set_axis_off()
+        return fig
+    xs = list(dict.fromkeys(scores["what"]))
+    lp = -np.log10(scores["p"].clip(lower=1e-50).fillna(1))
+    top = max(float(lp.max()), 3.0)
+    ax.scatter([xs.index(w) for w in scores["what"]], [1 if d == "up" else 0 for d in scores["direction"]],
+               s=[S._ps(15 + 260 * v / top) for v in lp],
+               color=[_beta_p_color(d, p) for d, p in zip(scores["direction"], scores["p"], strict=True)],
+               edgecolors="#333333", linewidths=0.5)
+    ax.set_xticks(range(len(xs)), xs, rotation=30, ha="right", fontsize="small")
+    ax.set_yticks([0, 1], ["Down genes", "Up genes"])
+    ax.set_xlim(-0.6, len(xs) - 0.4)
+    ax.set_ylim(-0.6, 1.6)
+    S._title(ax, title or "Activator or repressor?")
+    return fig
+
+
+@ST.styled("compare", after=P._tag)
+def beta_gene_peaks(links: pd.DataFrame, gene: str, distance: int, title: str = "") -> go.Figure:
+    """Peak-to-gene view: the gene's regions by distance to its TSS and their weight in the regulatory potential
+    (BETA's exponential decay, drawn as the grey curve); colour = the region's change."""
+    s = ST.get()
+    if links.empty:
+        return P.placeholder(ValueError(f"No regions within {distance // 1000} kb of {gene}."))
+    x = np.linspace(-distance, distance, 301)
+    fig = go.Figure(go.Scatter(x=x / 1000, y=np.exp(-(0.5 + 4 * np.abs(x) / distance)), mode="lines",
+                               line=dict(color=NEUTRAL, dash="dot"), name="weight by distance", hoverinfo="skip"))
+    v = links["peak_lfc"].to_numpy(float) if "peak_lfc" in links else np.full(len(links), np.nan)
+    lim = max(float(np.nanmax(np.abs(v))) if np.isfinite(v).any() else 1.0, 0.5)
+    fig.add_trace(go.Scatter(
+        x=links["distance"] / 1000, y=links["rp"], mode="markers", name="regions",
+        marker=dict(size=13, color=[_lfc_color(a, lim) for a in v], line=dict(width=0.6, color=ST.ink())),
+        customdata=np.c_[links["peak"], np.nan_to_num(v)],
+        hovertemplate="%{customdata[0]}<br>%{x:.1f} kb from TSS<br>weight %{y:.3f}<br>region log2FC "
+                      "%{customdata[1]:.2f}<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color=s.colors[0], width=1.5))
+    fig.update_xaxes(title=f"Distance to the {gene} TSS (kb; + = downstream)")
+    fig.update_yaxes(title="Weight in regulatory potential", range=[0, 0.65])
+    return P._layout(fig, title or f"{gene}: regions and their weight (total {links['rp'].sum():.2f})", height=360)
+
+
+@ST.styled("compare", after=S._finish)
+def s_beta_gene_peaks(links, gene, distance, title=""):
+    fig, ax = S._subplots((4.5, 2.6))
+    x = np.linspace(-distance, distance, 301)
+    ax.plot(x / 1000, np.exp(-(0.5 + 4 * np.abs(x) / distance)), color=NEUTRAL, ls=":", lw=1)
+    ax.axvline(0, color=ST.get().colors[0], lw=1)
+    if len(links):
+        v = links["peak_lfc"].to_numpy(float) if "peak_lfc" in links else np.full(len(links), np.nan)
+        lim = max(float(np.nanmax(np.abs(v))) if np.isfinite(v).any() else 1.0, 0.5)
+        ax.scatter(links["distance"] / 1000, links["rp"], c=[_lfc_color(a, lim) for a in v], s=S._ps(30),
+                   edgecolors="#333333", linewidths=0.5, zorder=3)
+    ax.set_xlabel(f"Distance to the {gene} TSS (kb)")
+    ax.set_ylabel("Weight")
+    ax.set_ylim(0, 0.65)
+    S._title(ax, title or f"{gene}: regions near the TSS")
+    return fig
+
+
 def _state_color(name: str, i: int) -> str:
     return STATE_COLORS.get(name) or ST.get().colors[i % len(ST.get().colors)]
 

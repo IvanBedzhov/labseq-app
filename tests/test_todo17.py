@@ -311,3 +311,90 @@ def _motif_result():
     fg = rng.random((300, len(mot))) < np.linspace(0.6, 0.2, len(mot))
     bg = rng.random((600, len(mot))) < 0.15
     return MO.MotifResult("scan", MO.enrichment(fg, bg, mot), 300, 600, {})
+
+
+def _beta_case():
+    rng = np.random.default_rng(0)
+    n = 400
+    genes = pd.DataFrame({"gene_name": [f"G{i}" for i in range(n)], "chrom": "1",
+                          "start": np.arange(n) * 200_000 + 50_000, "end": np.arange(n) * 200_000 + 60_000,
+                          "strand": "+"}, index=[f"g{i}" for i in range(n)])
+    bound = rng.choice(n, 80, replace=False)
+    peaks = pd.DataFrame({"chrom": "1", "start": [int(genes.iloc[i]["start"]) - 3000 for i in bound],
+                          "end": [int(genes.iloc[i]["start"]) - 2500 for i in bound]},
+                         index=[f"p{i}" for i in range(len(bound))])
+    lfc = rng.normal(0, 0.2, n)
+    lfc[bound[:60]] = 2.0
+    rna = pd.DataFrame({"gene_name": genes["gene_name"].to_numpy(), "log2FoldChange": lfc,
+                        "padj": np.where(np.abs(lfc) > 1, 1e-5, 0.8)}, index=genes.index)
+    return genes, peaks, rna, bound
+
+
+def test_beta_upgrade():
+    from labseq import integrate_plots as IP
+    from labseq.analysis import integrate as IG
+
+    genes, peaks, rna, bound = _beta_case()
+    links = IG.rp_links(peaks, genes, 100_000)
+    rp = links.groupby("sym")["rp"].sum()
+    res = IG.beta(rp, rna)
+    v, sentence = IG.beta_verdict(res, "Hnf4a")
+    assert v == "Activator" and "go up" in sentence
+    # direct targets: the bound genes that went up, only up for an activator
+    tg = IG.beta_direct_targets(links, rna, function="activator")
+    assert len(tg) >= 30 and set(tg["direction"]) == {"up"}
+    assert set(tg["gene"]) <= {f"G{i}" for i in bound[:60]}
+    assert tg["rank product"].is_monotonic_increasing and (tg["closest (kb)"] < 5).all()
+    # permutation: real data beat shuffles for up, not for down
+    perm = IG.beta_permutation(rp, rna, n=100).set_index("direction")
+    assert perm.loc["up", "empirical p"] < 0.05 and perm.loc["up", "KS D"] > perm.loc["up", "shuffled D (95th pct)"]
+    # unclear when nothing is near the changed genes
+    far = IG.beta(pd.Series(dtype=float), rna)
+    assert IG.beta_verdict(far, "x")[0] == "Unclear"
+    sc = pd.DataFrame({"what": ["A · all", "A · all"], "direction": ["up", "down"], "p": [1e-8, 0.5],
+                       "n": [60, 3], "verdict": ["Activator"] * 2})
+    fig = IP.beta_dots(sc)
+    assert fig.data[0].marker.color[0] != fig.data[0].marker.color[1]
+    sub = links[links["gene_name"] == f"G{bound[0]}"].assign(peak_lfc=1.5)
+    assert len(IP.beta_gene_peaks(sub, "G", 100_000).data) == 2
+    import matplotlib.pyplot as plt
+
+    plt.close(IP.s_beta_dots(sc))
+    plt.close(IP.s_beta_gene_peaks(sub, "G", 100_000))
+
+
+def test_beta_tab_in_app(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from labseq.app import workspace
+    from labseq.modules import integrate as I
+    from labseq.modules.integrate import load_example
+
+    monkeypatch.setenv("LABSEQ_STRICT", "1")
+    ws = workspace()
+    ws.chrom.clear()
+    ws.results.clear()
+    ws.cache.clear()
+    load_example(ws)
+    at = AppTest.from_string("""
+from labseq.app import workspace
+from labseq.modules.integrate import MODULE
+MODULE.render(workspace())
+""", default_timeout=600).run()
+    next(b for b in at.button if b.label == "Combine").click().run()
+    assert not at.exception, at.exception
+    at.slider(key="ig_beta_kb").set_value(50).run()
+    assert not at.exception, at.exception
+    for v in I.Integrate.BETA_VIEWS:
+        at.segmented_control(key="ig_beta_view").set_value(v).run()
+        assert not at.exception, (v, at.exception)
+    next(b for b in at.button if b.label == "Run the permutation test").click().run()
+    assert not at.exception, at.exception
+    keys = {c.key for c in at.get("plotly_chart")}
+    assert any(k.startswith("plot_ig_beta") for k in keys)
+    at.segmented_control(key="ig_beta_view").set_value("All factors and marks").run()
+    assert any(k.startswith("plot_ig_beta_dots") for k in (c.key for c in at.get("plotly_chart")))
+    at.session_state["ig_beta_gene"] = str(at.selectbox(key="ig_gene").value)
+    at.run()
+    assert not at.exception, at.exception
+    assert any(k.startswith("plot_ig_beta_card") for k in (c.key for c in at.get("plotly_chart")))

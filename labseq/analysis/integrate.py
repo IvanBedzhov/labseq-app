@@ -183,13 +183,15 @@ def changed_union(sets: Mapping[str, pd.DataFrame]) -> tuple[pd.DataFrame, dict[
 # --------------------------------------------------------------------------- BETA
 
 
+BETA_P = 1e-3  # BETA's default cut-off for calling an activator / repressor
+
+
 def regulatory_potential(regions: pd.DataFrame, genes: pd.DataFrame, distance: int = 100_000) -> pd.Series:
     """BETA regulatory potential per gene: sum over peaks within ``distance`` of the TSS of
     exp(-(0.5 + 4 * d / distance)) (Wang et al. 2013). Index = upper-case symbol."""
-    links = peak_gene_links(regions, genes, "window", distance)
+    links = rp_links(regions, genes, distance)
     if links.empty:
         return pd.Series(dtype=float)
-    links["rp"] = np.exp(-(0.5 + 4 * links["distance"].abs() / distance))
     return links.groupby("sym")["rp"].sum().sort_values(ascending=False)
 
 
@@ -222,9 +224,102 @@ def beta(rp: pd.Series, rna: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0
             p[k] = float(ks_2samp(groups[k], groups["static"], alternative="greater").pvalue)
         else:
             p[k] = float("nan")
-    act, rep = p["up"] < 1e-3, p["down"] < 1e-3
+    act, rep = p["up"] < BETA_P, p["down"] < BETA_P
     fn = "activator and repressor" if act and rep else "activator" if act else "repressor" if rep else "unclear"
     return BetaResult(curves, p, fn, {k: len(v) for k, v in groups.items()})
+
+
+
+def rp_links(regions: pd.DataFrame, genes: pd.DataFrame, distance: int = 100_000) -> pd.DataFrame:
+    """Peak -> gene links within ``distance`` of the TSS with each peak's BETA weight
+    exp(-(0.5 + 4 * d / distance))."""
+    links = peak_gene_links(regions, genes, "window", distance)
+    if links.empty:
+        return links.assign(rp=[])
+    links["rp"] = np.exp(-(0.5 + 4 * links["distance"].abs() / distance))
+    return links
+
+
+def beta_verdict(res: BetaResult, label: str) -> tuple[str, str]:
+    """('Activator' / 'Repressor' / 'Both' / 'Unclear', one plain sentence)."""
+    pu, pd_ = res.pvalues.get("up", np.nan), res.pvalues.get("down", np.nan)
+    f = res.function
+    if f == "activator":
+        return "Activator", (f"Genes with more {label} regions nearby tend to go up (p = {pu:.1e}); down genes are "
+                             f"{'also mildly enriched' if pd_ < 0.05 else 'not enriched'}.")
+    if f == "repressor":
+        return "Repressor", (f"Genes with more {label} regions nearby tend to go down (p = {pd_:.1e}); up genes are "
+                             f"{'also mildly enriched' if pu < 0.05 else 'not enriched'}.")
+    if f == "activator and repressor":
+        which = "up" if pu < pd_ else "down"
+        return "Both", (f"Genes near {label} regions go up (p = {pu:.1e}) and down (p = {pd_:.1e}) more than "
+                        f"unchanged genes; the {which} side is stronger. Common for marks at many active genes.")
+    return "Unclear", (f"Genes near {label} regions are not clearly more often up (p = {pu:.2g}) or down "
+                       f"(p = {pd_:.2g}) than unchanged genes (cut-off p < {BETA_P:g}).")
+
+
+def beta_permutation(rp: pd.Series, rna: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, n: int = 200,
+                     seed: int = 0) -> pd.DataFrame:
+    """Robustness: shuffle which genes are up / down / unchanged ``n`` times and recompute the KS statistic.
+    Empirical p = share of shuffles at least as extreme as the real data."""
+    from scipy.stats import ks_2samp
+
+    r = rna_by_symbol(rna)
+    rank = rp.reindex(r.index).fillna(0.0).rank(ascending=False, method="first").to_numpy()
+    c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc).to_numpy()
+    rng = np.random.default_rng(seed)
+    rows = []
+    for k in ("up", "down"):
+        a, b = rank[c == k], rank[c == ""]
+        if len(a) < 5 or len(b) < 5:
+            rows.append({"direction": k, "KS D": np.nan, "shuffled D (95th pct)": np.nan, "empirical p": np.nan})
+            continue
+        obs = ks_2samp(a, b, alternative="greater").statistic
+        pool = np.concatenate([a, b])
+        null = np.empty(n)
+        for i in range(n):
+            rng.shuffle(pool)
+            null[i] = ks_2samp(pool[:len(a)], pool[len(a):], alternative="greater").statistic
+        rows.append({"direction": k, "KS D": float(obs), "shuffled D (95th pct)": float(np.quantile(null, 0.95)),
+                     "empirical p": float((1 + (null >= obs).sum()) / (n + 1))})
+    return pd.DataFrame(rows)
+
+
+def beta_direct_targets(links: pd.DataFrame, rna: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0,
+                        function: str = "", peak_table: pd.DataFrame | None = None,
+                        max_rank_product: float = 0.05) -> pd.DataFrame:
+    """Direct target candidates as in BETA: changed genes ranked by the rank product of their regulatory-potential
+    rank and their differential-expression rank (both as fractions; small = strong peak and strong change). Only
+    the direction(s) the verdict supports; rank product <= ``max_rank_product``."""
+    cols = ["gene", "direction", "RNA log2FC", "RNA padj", "regulatory potential", "regions", "closest (kb)",
+            "strongest region", "region log2FC", "rank product"]
+    if links.empty:
+        return pd.DataFrame(columns=cols)
+    r = rna_by_symbol(rna)
+    rp = links.groupby("sym")["rp"].sum().reindex(r.index).fillna(0.0)
+    n = len(r)
+    rp_rank = rp.rank(ascending=False, method="average") / n
+    c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc)
+    want = {"activator": ["up"], "repressor": ["down"]}.get(function, ["up", "down"])
+    rows = []
+    for d in want:
+        sign = 1 if d == "up" else -1
+        de_rank = (sign * r["log2FoldChange"] * -np.log10(r["padj"].fillna(1).clip(lower=1e-300))).rank(
+            ascending=False, method="average") / n
+        prod = rp_rank * de_rank
+        ok = (c == d) & (rp > 0) & (prod <= max_rank_product)
+        for sym in r.index[ok]:
+            lk = links[links["sym"] == sym].sort_values("rp", ascending=False)
+            best = lk.iloc[0]
+            v = np.nan
+            if peak_table is not None and best["peak"] in peak_table.index:
+                v = float(peak_table.loc[best["peak"], "log2FoldChange"])
+            rows.append({"gene": r.loc[sym, "gene_name"], "direction": d,
+                         "RNA log2FC": float(r.loc[sym, "log2FoldChange"]), "RNA padj": float(r.loc[sym, "padj"]),
+                         "regulatory potential": float(rp[sym]), "regions": len(lk),
+                         "closest (kb)": float(lk["distance"].abs().min()) / 1000, "strongest region": best["peak"],
+                         "region log2FC": v, "rank product": float(prod[sym])})
+    return pd.DataFrame(rows, columns=cols).sort_values("rank product").reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------- enhancer -> gene (ABC-style)
