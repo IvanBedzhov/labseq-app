@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import os
 import re
 from collections.abc import Callable
@@ -551,17 +552,33 @@ def gene_table(df: pd.DataFrame, key: str, *, title: str = "Table", search_cols:
 
 # --------------------------------------------------------------------------- long tasks
 
+class Stopped(Exception):  # noqa: N818 - reads as "the task was stopped"
+    """Raised inside a background task when the user presses Stop."""
+
+
 class Progress:
-    """Shared progress of a background task: set ``frac`` (0-1) and ``text`` from the worker."""
+    """Shared progress of a background task: set ``frac`` (0-1) and ``text`` from the worker, optionally the
+    step (``step(i, n, text)``). Calling it after Stop raises :class:`Stopped`, so tasks that report progress end
+    at their next step."""
 
     def __init__(self) -> None:
         self.frac: float | None = None
         self.text = ""
+        self.i: int | None = None
+        self.n: int | None = None
+        self.cancelled = False
 
     def __call__(self, frac: float, text: str = "") -> None:
+        if self.cancelled:
+            raise Stopped
         self.frac = float(max(0.0, min(1.0, frac)))
         if text:
             self.text = text
+
+    def step(self, i: int, n: int, text: str = "") -> None:
+        """Step ``i`` (1-based) of ``n`` starts."""
+        self.i, self.n = int(i), int(n)
+        self(max(0.0, (i - 1) / max(n, 1)), text)
 
 
 def _mem_text() -> str:
@@ -595,11 +612,100 @@ def resource_status() -> None:
     _show()
 
 
+def _accent() -> str:
+    from streamlit import config
+
+    return config.get_option("theme.primaryColor") or "#F5C518"
+
+
+HELIX_DOTS = 12
+
+
+def helix_html(color: str | None = None) -> str:
+    """Two strands of dots in a travelling wave (a DNA helix seen from the side), pure CSS."""
+    c = color or _accent()
+    dots = []
+    for i in range(HELIX_DOTS):
+        d = -i * 0.12
+        dots.append(f'<span class="lsq-hx" style="left:{i * 9}px;animation-delay:{d:.2f}s"></span>'
+                    f'<span class="lsq-hx lsq-hx2" style="left:{i * 9}px;animation-delay:{d:.2f}s"></span>')
+    return (f"<style>.lsq-helix{{position:relative;height:34px;width:{HELIX_DOTS * 9}px;margin-top:4px}}"
+            f".lsq-hx{{position:absolute;top:13px;width:7px;height:7px;border-radius:50%;background:{c};"
+            "animation:lsq-a 1.4s ease-in-out infinite}"
+            ".lsq-hx2{background:#8a8a8a;animation-name:lsq-b}"
+            "@keyframes lsq-a{0%,100%{transform:translateY(-12px) scale(.8);opacity:.75}"
+            "50%{transform:translateY(12px) scale(1.15);opacity:1}}"
+            "@keyframes lsq-b{0%,100%{transform:translateY(12px) scale(1.15);opacity:1}"
+            "50%{transform:translateY(-12px) scale(.8);opacity:.75}}</style>"
+            f'<div class="lsq-helix" aria-label="working">{"".join(dots)}</div>')
+
+
+def busy_html(label: str, step: str, elapsed: float, frac: float | None, i: int | None = None,
+              n: int | None = None, extra: str = "", color: str | None = None) -> str:
+    """What is running, the current step, elapsed time and a bar (Step N of M, %)."""
+    import html
+
+    c = color or _accent()
+    m, s = divmod(int(elapsed), 60)
+    el = f"{m}:{s:02d}" if m else f"{s} s"
+    pct = "" if frac is None else f"{100 * frac:.0f}%"
+    where = (f"Step {i} of {n}" + (f" · {pct}" if pct else "")) if i and n else (pct or "working…")
+    width = 100 * frac if frac is not None else 0
+    bar_bg = "rgba(128,128,128,.25)"
+    return (f'<div style="line-height:1.35">'
+            f'<div style="font-weight:600">{html.escape(label)}</div>'
+            f'<div style="opacity:.8;font-size:.9em">{html.escape(step) if step else "&nbsp;"}</div>'
+            f'<div style="display:flex;justify-content:space-between;font-size:.85em;opacity:.75;margin-top:4px">'
+            f'<span>{html.escape(where)}</span><span>{el}{html.escape(extra)}</span></div>'
+            f'<div style="height:8px;border-radius:4px;background:{bar_bg};margin-top:3px;overflow:hidden">'
+            f'<div style="height:8px;width:{width:.1f}%;background:{c};border-radius:4px;transition:width .3s">'
+            f"</div></div></div>")
+
+
+def _raise_in_thread(t, exc=Stopped) -> bool:
+    """Ask Python to raise ``exc`` in thread ``t`` (takes effect at its next Python step; a running C routine
+    finishes first)."""
+    import ctypes
+
+    if not t.is_alive() or t.ident is None:
+        return False
+    n = ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t.ident), ctypes.py_object(exc))
+    return n == 1
+
+
+_STOPPED: dict[str, str] = {}  # session -> label of the task running now
+STOP_KEY = "_stop_task"
+_STOP_IDS = itertools.count()
+
+
+def _session_id() -> str:
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+    ctx = get_script_run_ctx()
+    return ctx.session_id if ctx is not None else ""
+
+
+def stopped_note() -> None:
+    """Called once per page run: say that the last task was stopped."""
+    # the Stop click arrives with the rerun it causes; the stopped run unwinds in parallel
+    lab = _STOPPED.pop(_session_id(), None)
+    if not any(st.session_state.get(k) for k in list(st.session_state.keys())
+               if isinstance(k, str) and k.startswith(STOP_KEY)):
+        return
+    if lab:
+        st.info(f"Stopped: {lab}. Nothing was changed; press its button again to restart.",
+                icon=":material/stop_circle:")
+
+
 def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0, memory_gb: float | None = None,
               **kw) -> Any:
-    """Run ``fn`` with a progress bar. ``fn`` may accept ``progress=`` (a :class:`Progress`) to report its
-    steps; otherwise the bar follows the expected duration (``estimate`` seconds). ``memory_gb``: expected memory
-    use, checked against the free memory first (a plain warning; the job still runs)."""
+    """Run ``fn`` in the background with a busy indicator (helix, what is running, current step, elapsed time,
+    bar with Step N of M / %) and a Stop button. ``fn`` may accept ``progress=`` (a :class:`Progress`) to report
+    its steps; otherwise the bar follows the expected duration (``estimate`` seconds). ``memory_gb``: expected
+    memory use, checked against the free memory first (a plain warning; the job still runs).
+
+    Stop (or any other click while it runs) ends the task: Progress raises at the task's next step and the worker
+    thread is interrupted; no result is stored."""
     import inspect
     import threading
     import time
@@ -638,21 +744,39 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
         threading.stack_size(old)
     except (ValueError, RuntimeError):
         pass
-    bar = st.progress(0.0, text=label)
+    box_ui = st.container(border=True)
+    with box_ui:
+        cols = st.columns([1.3, 6, 1.2], vertical_alignment="center")
+        cols[0].html(helix_html())
+        info = cols[1].empty()
+        # a click anywhere (this button included) makes Streamlit rerun the page, which ends this loop below
+        _STOPPED[_session_id()] = label
+        cols[2].button("Stop", key=f"{STOP_KEY}{next(_STOP_IDS)}", icon=":material/stop_circle:", type="secondary",
+                       help="Stop this step. Results so far are not kept.")
     start = time.time()
     t.start()
-    while t.is_alive():
-        t.join(0.25)
-        el = time.time() - start
-        frac = prog.frac if prog.frac is not None else min(0.95, 1 - pow(2.718, -el / max(estimate, 1)))
-        left = ""
-        if prog.frac and 0.05 < prog.frac < 0.99 and el > 5:
-            left = f", about {el * (1 - prog.frac) / prog.frac:.0f} s left"
-        elif prog.frac is None and el < estimate:
-            left = f", usually ~{estimate:.0f} s"
-        bar.progress(frac, text=f"{label} {prog.text and '· ' + prog.text}  ({el:.0f} s{left}{_mem_text()})")
-    bar.empty()
+    try:
+        while t.is_alive():
+            t.join(0.25)
+            el = time.time() - start
+            frac = prog.frac if prog.frac is not None else min(0.95, 1 - pow(2.718, -el / max(estimate, 1)))
+            left = ""
+            if prog.frac and 0.05 < prog.frac < 0.99 and el > 5:
+                left = f" · about {el * (1 - prog.frac) / prog.frac:.0f} s left"
+            elif prog.frac is None and el < estimate:
+                left = f" · usually ~{estimate:.0f} s"
+            info.html(busy_html(label, prog.text, el, frac, prog.i, prog.n, left + _mem_text()))
+    except BaseException:
+        # the page is rerunning (Stop or another click): end the worker instead of letting it run on unseen
+        prog.cancelled = True
+        _raise_in_thread(t)
+        raise
+    box_ui.empty()
+    _STOPPED.pop(_session_id(), None)
     if "error" in box:
+        if isinstance(box["error"], Stopped):
+            st.info(f"Stopped: {label}.", icon=":material/stop_circle:")
+            st.stop()
         st.toast(f"{label} failed.", icon=":material/error:")
         raise box["error"]
     el = time.time() - start

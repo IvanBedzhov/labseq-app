@@ -398,3 +398,77 @@ MODULE.render(workspace())
     at.run()
     assert not at.exception, at.exception
     assert any(k.startswith("plot_ig_beta_card") for k in (c.key for c in at.get("plotly_chart")))
+
+
+def test_busy_indicator_and_stop():
+    import threading
+    import time
+
+    from labseq import ui
+
+    h = ui.busy_html("Running DESeq2", "fitting dispersions", 75, 0.4, 2, 5, color="#F5C518")
+    assert "Step 2 of 5 · 40%" in h and "1:15" in h and "fitting dispersions" in h and "#F5C518" in h
+    assert "40.0%" in h  # bar width
+    assert "working" in ui.busy_html("x", "", 3, None)
+    hx = ui.helix_html("#F5C518")
+    assert hx.count('class="lsq-hx"') == ui.HELIX_DOTS and "@keyframes" in hx
+
+    # Progress raises once stopped
+    p = ui.Progress()
+    p.step(3, 4, "testing")
+    assert p.i == 3 and p.n == 4 and abs(p.frac - 0.5) < 1e-9 and p.text == "testing"
+    p.cancelled = True
+    with pytest.raises(ui.Stopped):
+        p(0.6)
+
+    # Stop interrupts a pure-Python worker
+    box = {}
+
+    def spin():
+        try:
+            while True:
+                sum(range(1000))
+        except ui.Stopped:
+            box["stopped"] = True
+
+    t = threading.Thread(target=spin, daemon=True)
+    t.start()
+    time.sleep(0.05)
+    assert ui._raise_in_thread(t)
+    t.join(2)
+    assert not t.is_alive() and box.get("stopped")
+
+
+def test_long_task_shows_indicator():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_string("""
+import time
+import streamlit as st
+from labseq import ui
+
+def job(progress):
+    for i in range(1, 4):
+        progress.step(i, 3, f"part {i}")
+        time.sleep(0.3)
+    return 42
+
+st.session_state["r"] = ui.long_task("Demo job", job, estimate=1)
+""", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert at.session_state["r"] == 42
+
+
+def test_two_long_tasks_in_one_run():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_string("""
+import streamlit as st
+from labseq import ui
+ui.stopped_note()
+st.session_state["a"] = ui.long_task("one", lambda: 1, estimate=1)
+st.session_state["b"] = ui.long_task("two", lambda: 2, estimate=1)
+""", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert at.session_state["a"] == 1 and at.session_state["b"] == 2
+    assert not at.info  # nothing was stopped

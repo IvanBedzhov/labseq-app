@@ -306,6 +306,7 @@ def main() -> None:
     p = _prefs()
     if apply_theme(p["name"], p["accent"], p["contrast"], p["cb_safe"]):
         st.rerun()
+    ui.stopped_note()
     from streamlit import config
 
     dark = figure_style.palette(p["name"]) not in figure_style.LIGHT_PALETTES
