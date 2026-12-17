@@ -1,5 +1,15 @@
 # What's new
 
+## 0.3.0 (December 2026)
+- **IBlabSeq Launcher**: one install line per system creates an *IBlabSeq Launcher* (Mac app, Windows shortcut, Linux menu entry) that always starts the newest version through uv, or a version you pin. It shows what is included with download sizes, an *Include example data* switch, add-ons, and links to the offline app for every system.
+- **Loading page** while the app starts: progress bar, current step and the steps ticking off.
+- **Stop button** and a new busy indicator (what is running, current step, elapsed time, Step N of M) for long steps.
+- **Themes**: *IBlabSeq Dark Yellow*, *Gruvbox* and *Green*; plots on white work with every theme. The *IB* and *Seq* of the logo follow the theme's accent colour.
+- **Integrate**: interactive TF network (click a gene for its card, a TF to focus on it; hub-centred and TF-ring layouts; filters; draggable view; TF × target heatmap; chord diagram; TF modules; Cytoscape export). Activator / repressor (BETA): verdict card, distance slider, direct targets table, peak-to-gene view, all factors at a glance, robustness checks and a note on limits. Summary: clustered heatmap with dendrograms and seven motif views. Enhancer-gene links: readable colours with your own colours, widths and opacity.
+- Figure studio: *Reverse colour scale* and dark-background settings no longer leak into later figures.
+- Ensembl buttons open the gene's page.
+- Example data is downloaded on first use when it is not part of your copy.
+
 ## 0.2.0 (December 2026)
 - **Batch correction**: a batch-effect check (variance from batch vs your groups, clustering by batch, confounding) that recommends *not needed*, *batch as a DE covariate* or *ComBat-seq*, and checks again after correction. PCA plots are titled *Before* / *After correction*.
 - **WGCNA**: full gene list per module (kME, GS) with Copy, CSV, Send to Gene lists and one Excel file with every module; an *All modules* tab (block heatmap, eigengene heatmap, eigengene lines, eigengene tree); genes ticked in the hub table are marked on the kME vs GS plot.

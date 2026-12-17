@@ -9,39 +9,53 @@ regulatory networks, see below).
 
 ## Start the app
 
-### Option 1: portable app (no installation)
+### Recommended: IBlabSeq Launcher (always the newest version, small download)
 
-1. Open the repository's **Releases** page and download the file for your computer:
+Paste one line, once. It installs [uv](https://docs.astral.sh/uv/) (a Python installer, into your home folder, no
+administrator rights) and an **IBlabSeq Launcher** with the IBlabSeq icon:
+
+- **Mac** (Terminal): `curl -LsSf https://raw.githubusercontent.com/IvanBedzhov/labseq-app/main/packaging/launcher/install.sh | sh`
+  → *IBlabSeq Launcher* in your Applications folder (and in Spotlight).
+- **Windows** (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/IvanBedzhov/labseq-app/main/packaging/launcher/install.ps1 | iex"`
+  → *IBlabSeq Launcher* on the desktop and in the Start menu.
+- **Linux** (terminal): same command as Mac → *IBlabSeq Launcher* in the app menu and on the desktop.
+
+The launcher window shows the version (latest, or pick an older one to pin it), what is included with download sizes,
+an *Include example data* switch, optional add-ons, and **Start IBlabSeq**. The first start downloads about 240 MB;
+later starts take seconds and work offline. Each version stays cached, so switching back is instant. Because
+the launcher is made on your own computer, the Mac does not block it (no "unidentified developer" warning).
+
+### Offline app (no internet needed after download)
+
+1. Open the repository's **Releases** page (or the launcher's *Download offline app* link) and download the file for
+   your computer:
    - Windows: `IBlabSeq-…-windows-x64.zip`
    - Mac with Apple chip (M1–M4): `IBlabSeq-…-macos-arm64.zip`, older Intel Macs: `IBlabSeq-…-macos-intel.zip`
    - Linux: `IBlabSeq-…-linux-x64.tar.gz`
 2. Unzip it anywhere (Desktop, a USB stick…).
-3. Double-click **IBlabSeq** (`IBlabSeq.exe` on Windows, `IBlabSeq.app` on Mac).
-   A small terminal window opens and your browser shows the app. Close that window to quit.
+3. Double-click **IBlabSeq** (`IBlabSeq.exe` on Windows, `IBlabSeq.app` on Mac). A loading page opens in your
+   browser and moves on to the app when it is ready.
 
 First start takes 10–60 seconds. If nothing happens, the log is in `~/.labseq/labseq.log`
 (Windows: `C:\Users\<you>\.labseq\labseq.log`). Builds between releases are under
 *Actions → Portable app → (latest run) → Artifacts*.
 
-> **Mac:** the app is not signed by Apple yet, so macOS blocks it the first time. Either
+> **Mac:** the offline app is not signed by Apple, so macOS blocks it the first time. Either
 > double-click it once, close the warning, then go to **System Settings → Privacy & Security** and click
 > **Open Anyway**; or run once in Terminal:
-> `xattr -dr com.apple.quarantine ~/Downloads/IBlabSeq.app` (adjust the path).
-> The app has no window of its own: your browser opens when it is ready (up to a minute the first time).
+> `xattr -dr com.apple.quarantine ~/Downloads/IBlabSeq.app` (adjust the path). If it still does not open,
+> use the launcher above.
 >
 > **Windows:** if SmartScreen warns, click **More info → Run anyway**.
 
-### Option 2: one command, always the newest version
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then:
+### For people who use the command line
 
 ```bash
 uvx --from git+https://github.com/IvanBedzhov/labseq-app iblabseq
 ```
 
-The repository is private, so git must be signed in to GitHub on that computer
-(e.g. `gh auth login`, or Git Credential Manager on Windows).
-Add `--port 8600` to use another port and `--no-browser` to not open a browser.
+Add `--port 8600` to use another port and `--no-browser` to not open a browser. Example data is downloaded the
+first time you load it.
 
 ## What it does
 

@@ -57,6 +57,9 @@ jobs:
       - name: Build
         working-directory: packaging
         run: uv run pyinstaller labseq.spec --noconfirm --distpath ../dist --workpath ../build
+      - name: Mac signature (ad-hoc, whole bundle, so macOS checks one consistent signature)
+        if: runner.os == 'macOS'
+        run: codesign --force --deep --sign - dist/IBlabSeq.app
       - name: Smoke test (start the app and check it answers)
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;

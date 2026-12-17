@@ -1,6 +1,6 @@
 """IBlabSeq: point-and-click analysis of processed sequencing data."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 # Filled in by the build (packaging/stamp_build.py writes labseq/_build.py); empty when run from source.
 try:

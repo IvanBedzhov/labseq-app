@@ -5,6 +5,15 @@ Point-and-click analysis of processed sequencing data: bulk RNA-seq, ChIP-seq, C
 and their integration. Runs on your own computer; your data never leaves it.
 
 
+EASIER ON A MAC: THE IBLABSEQ LAUNCHER
+-------------------------------------
+If macOS will not open this app, use the launcher instead: open Terminal and paste
+     curl -LsSf https://raw.githubusercontent.com/IvanBedzhov/labseq-app/main/packaging/launcher/install.sh | sh
+It puts an "IBlabSeq Launcher" in your Applications folder that starts the newest IBlabSeq (no Apple
+warning, because it is made on your own computer). Windows: see the README on GitHub for the one-line
+PowerShell command.
+
+
 STARTING THE APP
 ----------------
 macOS (Apple silicon "M1/M2/M3/M4" = macos-arm64 download; older Intel Macs = macos-intel)
