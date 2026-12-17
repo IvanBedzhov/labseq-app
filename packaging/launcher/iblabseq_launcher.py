@@ -37,9 +37,9 @@ MODULES = [
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
     ("integrate", "Integrate datasets", "RNA + chromatin: overlaps, TF networks, BETA, enhancer-gene links"),
 ]
+COMING = [("Single-cell", "scRNA-seq, scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out
 ADDONS = [
-    ("singlecell", "Single-cell RNA-seq", "10x and BD Rhapsody", False),
-    ("scvi", "scVI integration", "batch correction for single-cell (needs a GPU for large data)", False),
+    ("scvi", "scVI batch integration", "for single-cell data (large data sets need a GPU)", False),
 ]
 SIZES = {"python_mb": 20.0, "core_mb": 149.5, "modules": {"rna": 39.8, "chromatin": 8.9, "integrate": 0.1},
          "examples_mb": 17.7}
@@ -337,7 +337,7 @@ class Launcher:
                 "examples": examples, "addons": [{"id": a, "name": n, "desc": d, "available": ok,
                                                   "on": a in self.cfg.get("addons", [])} for a, n, d, ok in ADDONS],
                 "platform": plat, "platform_label": PLATFORMS[plat], "platforms": PLATFORMS, "offline": offline,
-                "release_page": rel_page, "running": app_running(), "uv": bool(find_uv()),
+                "release_page": rel_page, "coming": COMING, "running": app_running(), "uv": bool(find_uv()),
                 "launcher_version": LAUNCHER_VERSION}
 
     def set(self, data: dict) -> None:
@@ -464,7 +464,8 @@ function draw(){
  const p=$('pill');p.className='pill '+(S.pinned?'pin':'ok');p.textContent=S.pinned?'pinned':(S.is_latest?'up to date':'development');
  const P=S.plan;
  $('mods').innerHTML='<div class="row"><div><div class="t">IBlabSeq core</div><div class="d">Python '+'3.13, app, plots, reports</div></div><span class="mb">'+mb(P.core_mb)+'</span></div>'+
-  P.modules.map(m=>'<div class="row"><div><div class="t">'+m.name+'</div><div class="d">'+m.desc+'</div></div><span class="mb">'+(m.mb<1?'< 1 MB':mb(m.mb))+'</span></div>').join('');
+  P.modules.map(m=>'<div class="row"><div><div class="t">'+m.name+'</div><div class="d">'+m.desc+'</div></div><span class="mb">'+(m.mb<1?'< 1 MB':mb(m.mb))+'</span></div>').join('')+
+  S.coming.map(c=>'<div class="row" style="opacity:.45"><div><div class="t">'+c[0]+'</div><div class="d">'+c[1]+'</div></div><span class="mb">coming later</span></div>').join('');
  $('ex').checked=S.examples;$('exmb').textContent='+'+mb(P.examples_mb);
  $('addons').innerHTML=S.addons.map(a=>'<div class="row"><div><div class="t">'+a.name+'</div><div class="d">'+a.desc+(a.available?'':' · coming later')+'</div></div><label class="sw"><input type="checkbox" data-a="'+a.id+'"'+(a.on?' checked':'')+(a.available?'':' disabled')+'><span></span></label></div>').join('');
  $('total').textContent=P.cached?(S.examples&&P.total_mb?mb(P.total_mb)+' (examples)':'none: already on this computer'):'≈ '+mb(P.total_mb);
