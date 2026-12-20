@@ -1,5 +1,18 @@
 # What's new
 
+## 0.4.0 (December 2026)
+- **WGCNA on the whole transcriptome**: pick *Whole transcriptome* to use every expressed gene. Genes are split into blocks of correlated genes (like R's blockwiseModules), and modules are merged across blocks. About 15,000 genes take under a minute and less than 2 GB of memory.
+- **TF & pathway activity**: new views. *Dots* (size = targets), *Volcano*, *Per group* (box plots of the per-sample scores), *Compare comparisons* (heatmap of every comparison with significance stars) and *Target network* (a factor with its most changed targets).
+- **Signal profiles and heatmaps**:
+  - the heatmap has its own Appearance settings;
+  - *Mean per group* now applies to the heatmap too;
+  - new *Sort regions by* and *Colour max (percentile)* options;
+  - external tracks drawn over your regions work again (picking one used to stop the page).
+- **Figure studio**: the profiles above an exported heatmap share one scale, as on screen. Figures already in the report have an **Update in report** button that replaces them with the current version. The studio shows when each figure was added.
+- **Analysis history**: every analysis shows its settings, outcome, top results and run log. This covers GSEA, enrichment, TF activity, promoter motifs, WGCNA, gene-set scores, GREAT and motifs.
+- **Footprinting**: *Browse…* buttons for each sample's BAM file, and *Match BAM files to samples* from a folder.
+- Notifications have a dark background so they stand out; the Stop button is red.
+
 ## 0.3.0 (December 2026)
 - **IBlabSeq Launcher**: one install line per system creates an *IBlabSeq Launcher* (Mac app, Windows shortcut, Linux menu entry) that always starts the newest version through uv, or a version you pin. It shows what is included with download sizes, an *Include example data* switch, add-ons, and links to the offline app for every system.
 - **Loading page** while the app starts: progress bar, current step and the steps ticking off.
