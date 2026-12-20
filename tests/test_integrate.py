@@ -280,6 +280,30 @@ def test_integrate_page(monkeypatch):
     next(b for b in at.button if b.label == "Show the states in the genome browser").click().run()
     assert not at.exception
     assert any(t["name"].startswith("Chromatin states") for t in ws.chrom["atac"].extra_tracks)
+    # where the tracks went, and a way there (at a gene)
+    assert any("were added to the genome browser" in str(s_.value) for s_ in at.success)
+    at.selectbox(key="ig_st_gb_ds").set_value("chip")
+    at.selectbox(key="ig_st_gb_gene").set_value(str(names[0])).run()
+    assert not at.exception, at.exception
+    at.button(key="ig_st_gb_go").click().run()
+    assert not at.exception, at.exception
+    assert ws.active.get("chip") == "chip" and at.session_state["gb_goto"] == str(names[0])
+
+    # RNA-seq reads (Genome browser of RNA-seq) join the gene card's mini browser
+    import tempfile
+    from pathlib import Path
+
+    from labseq.core import rnatracks as RT
+    from tests.test_todo20b import nfcore_folder
+
+    folder = nfcore_folder(Path(tempfile.mkdtemp()), ["r0", "r1", "r3"])
+    rt = RT.ensure(ws)
+    rt.samples = smp
+    RT.add(rt, RT.scan(folder, list(smp.index)), use_bams=False)
+    at.run()
+    assert not at.exception, at.exception
+    assert any(b.key == "ig_card_rgb" for b in at.button)
+    ws.rna_tracks = None
 
 
 def test_motif_views(monkeypatch):

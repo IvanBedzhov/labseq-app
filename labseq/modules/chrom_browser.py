@@ -282,7 +282,8 @@ def _combined(ws, cd, weights: dict[str, float], sizes, kind) -> Path | None:
         scale = _spike_scale(cd)
         w = {s: weights[s] * scale.get(s, 1.0) for s in paths}
         cache[key] = ui.long_task(f"Building the {kind.replace('_', ' ')} track for the whole genome (once)…",
-                                  TR.combined_bigwig, paths, w, sizes, kind, estimate=20)
+                                  TR.combined_bigwig, paths, w, sizes, kind,
+                                  25 if getattr(cd, "assay", "") == "rna" else None, estimate=20)
     return cache[key]
 
 
@@ -399,11 +400,16 @@ def build_spec(ws, cd, genome: Genome, samples, sets, diff, show, scale, rng, di
 
 
 class ChromBrowser(Module):
+    rna = False  # the RNA-seq browser (labseq.modules.rna_browser) has no peaks
+
     def render(self, ws: Workspace) -> None:
         st.title(f"Genome browser: {CU.assay_name(ws)}")
         cd = CU.needs(ws, self)
         if cd is None:
             return
+        self._show(ws, cd)
+
+    def _show(self, ws: Workspace, cd) -> None:
         sizes = chrom_sizes(cd)
         if not sizes:
             st.info("The genome browser needs bigWigs, peaks, gene models or a built-in genome (Import page) to "
@@ -424,6 +430,9 @@ class ChromBrowser(Module):
         with st.container(key=f"{k}_work"):
             try:
                 spec = build_spec(ws, cd, genome, samples, sets, diff, show, scale, rng, diff_pair, roi)
+                if getattr(self, "_rna_extra", None):
+                    n_sig = sum(1 for t in spec["tracks"] if t.get("type") == "wig")
+                    spec["tracks"][n_sig:n_sig] = self._rna_extra
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="The tracks could not be prepared")
                 return
@@ -443,7 +452,7 @@ class ChromBrowser(Module):
         cur_key, nav_key = f"{k}_cur", f"{k}_nav"
         sizes = genome.sizes
         if cur_key not in st.session_state:
-            st.session_state[cur_key] = parse_locus(self._default_locus(cd, sizes), cd, sizes)
+            st.session_state[cur_key] = parse_locus(self._default_locus(cd, sizes, ws), cd, sizes)
         goto = st.session_state.pop("gb_goto", None)
         if goto:
             p = parse_locus(goto, cd, sizes, genome.back)
@@ -543,10 +552,34 @@ class ChromBrowser(Module):
             st.rerun()
 
     @staticmethod
-    def _default_locus(cd, sizes) -> str:
+    def _default_locus(cd, sizes, ws=None) -> str:
         if cd.consensus is not None and len(cd.consensus):
             r = cd.consensus.iloc[len(cd.consensus) // 3]
             return f"{r['chrom']}:{max(1, int(r['start']) - 5000)}-{int(r['end']) + 5000}"
+        # no peaks (RNA-seq): open where the data are, at the most changed gene there if there is a comparison
+        data: list[str] = []
+        for p in list(cd.bigwigs.values())[:1]:
+            try:
+                data = [c for c in SG.chroms(p) if c in sizes]
+            except Exception:  # noqa: BLE001
+                data = []
+        if data and cd.genes is not None:
+            g = cd.genes.genes
+            g = g[g["chrom"].isin(data)]
+            if len(g):
+                pick = g.iloc[0]
+                if ws is not None:
+                    for res in ws.store("de").values():
+                        t = res.table.dropna(subset=["padj"]).sort_values("padj")
+                        names = set(g["gene_name"].astype(str))
+                        hit = next((n for n in t.get("gene_name", t.index).astype(str) if n in names), None)
+                        if hit:
+                            pick = g[g["gene_name"].astype(str) == hit].iloc[0]
+                            break
+                pad = max(2000, int((pick["end"] - pick["start"]) * 0.2))
+                return f"{pick['chrom']}:{max(1, int(pick['start']) - pad)}-{int(pick['end']) + pad}"
+        if data:
+            return f"{data[0]}:1-{min(sizes[data[0]], 20000)}"
         c, n = next(iter(sizes.items()))
         return f"{c}:1-{min(n, 20000)}"
 
@@ -575,15 +608,18 @@ class ChromBrowser(Module):
             if dp != "None":
                 b, a = dp.split(" minus ")
                 diff_pair = (a, b)
-            sets_all = CU.peak_sets(ws)
-            dflt = [n for n in sets_all if n.startswith("Peaks of ")][:4] or [CU.ALL_PEAKS]
-            c = st.columns([3, 2])
-            show_sets = c[0].multiselect("Peak tracks", list(sets_all), default=[d for d in dflt if d in sets_all],
-                                         key=f"{k}_sets")
-            de_store = CU.store(ws, "cde")
-            de_name = c[1].selectbox("Differential peaks", ["None", *de_store], index=1 if de_store else 0,
-                                     key=f"{k}_de")
-            diff = de_store.get(de_name) if de_name != "None" else None
+            sets_all = {} if self.rna else CU.peak_sets(ws)
+            diff, show_sets = None, []
+            if not self.rna:
+                dflt = [n for n in sets_all if n.startswith("Peaks of ")][:4] or [CU.ALL_PEAKS]
+                c = st.columns([3, 2])
+                show_sets = c[0].multiselect("Peak tracks", list(sets_all),
+                                             default=[d for d in dflt if d in sets_all], key=f"{k}_sets")
+                de_store = CU.store(ws, "cde")
+                de_name = c[1].selectbox("Differential peaks", ["None", *de_store], index=1 if de_store else 0,
+                                         key=f"{k}_de")
+                diff = de_store.get(de_name) if de_name != "None" else None
+            rna_extra = self._rna_options(ws, cd, k)
             seq_ok = bool(cd.genome_fasta) and Path(cd.genome_fasta).is_file() and not TR.is_region_fasta(
                 cd.genome_fasta)
             st.toggle("DNA sequence (from the genome FASTA)", key=f"{k}_seq", disabled=not seq_ok,
@@ -591,7 +627,45 @@ class ChromBrowser(Module):
                            "unpacked once." if seq_ok else "Add the whole-genome FASTA on the Import page to see "
                                                                "the DNA sequence.")
         roi = self._highlights(ws, cd, k, diff, genome)
+        self._rna_extra = rna_extra
         return samples, {n: sets_all[n] for n in show_sets}, diff, show, scale, rng, diff_pair, roi
+
+    def _rna_options(self, ws, cd, k) -> list[dict]:
+        """On ChIP / ATAC browsers: RNA-seq coverage of the same genome as extra tracks (group means)."""
+        from labseq.core import rnatracks as RT
+
+        rt = RT.get(ws)
+        if self.rna or rt is None or not rt.bigwigs:
+            return []
+        if rt.genome_build and cd.genome_build and rt.genome_build != cd.genome_build:
+            st.caption(f"RNA-seq tracks are on {rt.genome_build}, this data on {cd.genome_build}: not shown.")
+            return []
+        mode = st.segmented_control("RNA-seq coverage", ["Off", "Group means", "Samples"], default="Off",
+                                    key=f"{k}_rna", help="The RNA-seq bigWigs (Genome browser of RNA-seq) drawn "
+                                                         "under this signal.") or "Off"
+        if mode == "Off":
+            return []
+        groups = rt.groups().to_dict()
+        colors = CP._colors(list(rt.bigwigs), groups)
+        out = []
+        if mode == "Samples":
+            for s_, p in rt.bigwigs.items():
+                out.append({"name": f"RNA {s_}", "type": "wig", "format": "bigwig", "url": FS.url(p),
+                            "color": colors.get(s_), "height": 45, "autoscaleGroup": "rna"})
+        else:
+            for g, members in _members(list(rt.bigwigs), groups).items():
+                paths = {s_: rt.bigwigs[s_] for s_ in members}
+                cache = ws.cache.setdefault("rna_combined", {})
+                key = (g, tuple(sorted(paths.items())))
+                if key not in cache or not Path(cache[key]).exists():
+                    sizes = chrom_sizes(rt)
+                    cache[key] = ui.long_task(f"Building the RNA-seq mean track of {g} (once)…", TR.combined_bigwig,
+                                              paths, {s_: 1 / len(paths) for s_ in paths}, sizes, f"rna_mean_{g}",
+                                              25, estimate=30)
+                out.append({"name": f"RNA {g} (mean of {len(members)})", "type": "wig", "format": "bigwig",
+                            "url": FS.url(cache[key]), "color": colors.get(members[0]), "height": 55,
+                            "autoscaleGroup": "rna"})
+        return out
 
     def _highlights(self, ws, cd, k, diff, genome: Genome) -> list[dict]:
         roi: list[dict] = []
@@ -896,9 +970,14 @@ class ChromBrowser(Module):
     def _sashimi(self, ws, cd, k, chrom, start, end) -> None:
         junc = [t for t in cd.extra_tracks if t.get("kind") == "junctions" and t.get("path")]
         cov = [t for t in cd.extra_tracks if t.get("kind") == "signal" and t.get("path")]
+        if self.rna:  # the RNA-seq samples' own coverage, in the junction files' order
+            own = [{"name": s_, "path": p} for s_, p in cd.bigwigs.items()]
+            by_sample = {t.get("sample"): t for t in junc}
+            cov = [next(c for c in own if c["name"] == s_) for s_ in by_sample if s_ in cd.bigwigs] + \
+                [c for c in own if c["name"] not in by_sample] + cov
         if not junc:
-            st.info("Add RNA-seq splice junctions under *Add tracks*: STAR `*.SJ.out.tab` files from nf-core/rnaseq "
-                    "(star_salmon/log/). Add the RNA-seq bigWigs too to draw coverage.", icon=":material/info:")
+            st.info("Add RNA-seq splice junctions: STAR `*.SJ.out.tab` files from nf-core/rnaseq (star_salmon/log/), "
+                    "on the RNA-seq Genome browser (*RNA-seq tracks*) or under *Add tracks*.", icon=":material/info:")
             return
         c = st.columns(3)
         jsel = c[0].multiselect("Junction files", [t["name"] for t in junc], default=[t["name"] for t in junc][:4],
