@@ -1,0 +1,136 @@
+"""2026-12-20 list: signal heatmap options, external tracks, report snapshots, history details."""
+
+from __future__ import annotations
+
+import matplotlib
+
+matplotlib.use("Agg")
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from labseq import chrom_plots as CP  # noqa: E402
+from labseq.analysis import external as EX  # noqa: E402
+from labseq.analysis import signal as SG  # noqa: E402
+from labseq.core import chromatin as C  # noqa: E402
+
+
+def _sm(n=40, bins=8, seed=0):
+    rng = np.random.default_rng(seed)
+    vals = {s: rng.gamma(2, 1 + i, (n, bins)) for i, s in enumerate(["a1", "a2", "b1", "b2"])}
+    reg = pd.DataFrame({"chrom": "chr1", "start": np.arange(n) * 1000, "end": np.arange(n) * 1000 + 200})
+    return SG.SignalMatrix(vals, reg, 200, 200, 50)
+
+
+def test_group_matrix_means_per_group():
+    sm = _sm()
+    gm, names = CP.group_matrix(sm, ["a1", "a2", "b1", "b2"], {"a1": "A", "a2": "A", "b1": "B", "b2": "B"})
+    assert names == ["A", "B"]
+    assert np.allclose(gm.values["A"], (sm.values["a1"] + sm.values["a2"]) / 2)
+    same, names = CP.group_matrix(sm, ["a1"], None)
+    assert same is sm and names == ["a1"]
+
+
+def test_heat_order_and_vmax():
+    sm = _sm()
+    o, _ = CP._heat_order(sm, ["a1", "b1"], None, "none")
+    assert list(o) == list(range(40))
+    o, _ = CP._heat_order(sm, ["a1", "b1"], None, "b1")
+    sc = sm.values["b1"].mean(axis=1)[o]
+    assert np.all(np.diff(sc) <= 0)
+    o, _ = CP._heat_order(sm, ["a1", "b1"], None, "mean")
+    assert CP._vmax(sm, ["a1"], o, None, 100) == sm.values["a1"].max()
+    assert CP._vmax(sm, ["a1"], o, None, 90) < CP._vmax(sm, ["a1"], o, None, 99)
+    assert CP._vmax(sm, ["a1"], o, 7, 90) == 7
+
+
+def test_heatmap_figures_and_shared_profile_scale():
+    sm = _sm()
+    fig = CP.signal_heatmap(sm, ["a1", "b2"], sort_by="a1", pct=95)
+    zmax = {t.zmax for t in fig.data if t.type == "heatmap"}
+    assert len(zmax) == 1  # one colour scale for all samples
+    f = CP.s_signal_heatmap(sm, ["a1", "b2"], sort_by="none", pct=99)
+    tops = [ax for ax in f.axes if ax.get_title() in ("a1", "b2")]
+    assert len(tops) == 2 and tops[0].get_ylim() == tops[1].get_ylim()  # same y scale as on screen
+
+
+def test_external_track_over_regions():
+    """'Show over my regions': a bigWig from outside the experiment lines up with the user's matrix."""
+    cd = C.prepare(C.example_chromatin("atac"))
+    s0 = cd.sample_names[0]
+    reg = cd.consensus.head(60)
+    sm = SG.compute_matrix({s0: cd.bigwigs[s0]}, reg, 1000, 1000, 50)
+    track = {"name": "ext", "path": cd.bigwigs[cd.sample_names[-1]], "format": "bigwig"}
+    m = EX.matrix(track, sm, {})
+    assert m.shape == sm.values[s0].shape and m.sum() > 0
+    # the same file read as an external equals reading it as a sample
+    same = EX.matrix({"name": "self", "path": cd.bigwigs[s0]}, sm, {})
+    assert np.corrcoef(same.ravel(), sm.values[s0].ravel())[0, 1] > 0.99
+    sm.values["ext [external]"] = m
+    fig = CP.signal_heatmap(sm, [s0], external={"ext [external]": "ext (ATAC, external)"})
+    assert sum(t.type == "heatmap" for t in fig.data) == 2
+    CP.s_signal_heatmap(sm, [s0], external={"ext [external]": "ext (ATAC, external)"})
+
+
+def test_signal_page_group_sort_and_external():
+    from labseq.app import workspace
+    from tests.test_chromatin import no_errors, page
+
+    ws = workspace()
+    ws.chrom.clear()
+    ws.assay = "atac"
+    at = page("chrom_import", "atac").run()
+    next(b for b in at.button if b.label == "Load example data").click().run()
+    cd = ws.chrom["atac"]
+    cd.extra_tracks.append({"name": "public", "path": cd.bigwigs[cd.sample_names[0]], "format": "bigwig",
+                            "type": "wig", "meta": {"signal_type": "ATAC-seq", "cell": "liver"}})
+    at = page("chrom_signal", "atac").run()
+    no_errors(at)
+    tg = next(t for t in at.toggle if t.key and t.key.endswith("_bygroup"))
+    k = tg.key[: -len("_bygroup")]
+    tg.set_value(True).run()
+    no_errors(at)
+    at.selectbox(key=f"{k}_sort").set_value(cd.sample_names[0]).run()
+    at.select_slider(key=f"{k}_pct").set_value(99.5).run()
+    no_errors(at)
+    at.multiselect(key=f"{k}_ext_pick").set_value(["public"]).run()
+    no_errors(at)
+    heat = [c for c in at.get("plotly_chart") if "heat" in (c.key or "")]
+    assert heat
+    assert any("One panel per group" in m.value for m in at.caption)
+
+
+def test_profile_with_external_and_clusters():
+    sm = _sm()
+    sm.values["e [external]"] = sm.values["a1"] * 3
+    cl = np.arange(40) % 2
+    ext = {"e [external]": "e (external)"}
+    for by_group in (False, True):
+        CP.profile_plot(sm, ["a1", "b1"], cl, {"a1": "A", "b1": "B"}, by_group, "t", external=ext)
+        CP.s_profile_plot(sm, ["a1", "b1"], cl, {"a1": "A", "b1": "B"}, by_group, "t", external=ext)
+        gm, names = CP.group_matrix(sm, ["a1", "b1"], {"a1": "A", "b1": "B"})
+        CP.s_signal_heatmap(gm, names, cl, external=ext)
+
+
+def test_update_in_report_replaces_snapshot():
+    from streamlit.testing.v1 import AppTest
+
+    script = """
+import streamlit as st
+import plotly.graph_objects as go
+from labseq import ui
+from labseq.app import workspace
+ws = workspace()
+n = st.number_input("n", 1, 10, 2, key="n")
+ui.figure(ws, "demo", go.Figure(go.Scatter(y=list(range(int(n))))), lambda: None, title="Demo")
+"""
+    at = AppTest.from_string(script, default_timeout=60).run()
+    next(b for b in at.button if b.label == "Add to report").click().run()
+    from labseq.app import workspace
+
+    ws = workspace()
+    assert len(ws.report["demo"].figure.data[0].y) == 2
+    at.number_input(key="n").set_value(5).run()
+    assert len(ws.report["demo"].figure.data[0].y) == 2  # a snapshot: unchanged until updated
+    next(b for b in at.button if b.label == "Update in report").click().run()
+    assert len(ws.report["demo"].figure.data[0].y) == 5
+    ws.report.pop("demo", None)

@@ -95,6 +95,10 @@ class FigureStudio(Module):
                 self._groups(ws)
         with right:
             st.markdown("**Preview of the export**")
+            if pick in report:
+                st.caption(f"Data and options as they were when added ({item.added:%d %b, %H:%M}); colours, fonts and "
+                           "sizes follow the settings here. To bring in later changes, press **Update in report** "
+                           "under the plot.")
             try:
                 st.image(S.to_bytes(item.static(), "png", dpi=110), width="stretch")
             except Exception as e:  # noqa: BLE001 - a broken figure must not break the page

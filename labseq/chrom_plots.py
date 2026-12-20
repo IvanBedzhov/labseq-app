@@ -239,7 +239,7 @@ def profile_plot(sm, samples: list[str], clusters: np.ndarray | None = None, gro
     for r, n in enumerate(external, start=2):
         for c in sorted(np.unique(cl)):
             fig.add_trace(go.Scatter(x=sm.x, y=sm.profile(n, cl == c), mode="lines", name=f"{n} (external)",
-                                     legendgroup=n, showlegend=c == 0, line=dict(color="#5b3f8c", width=1.4,
+                                     legendgroup=n, showlegend=bool(c == 0), line=dict(color="#5b3f8c", width=1.4,
                                                                                 dash="dot"),
                                      hovertemplate=f"{n} (external)<br>%{{x}}: %{{y:.3g}}<extra></extra>"),
                           row=r, col=int(c) + 1)
@@ -288,13 +288,25 @@ def s_profile_plot(sm, samples, clusters=None, groups=None, by_group=False, titl
     return fig
 
 
-def _heat_order(sm, samples, clusters):
-    score = np.mean([sm.values[s].mean(axis=1) for s in samples], axis=0)
+def _heat_order(sm, samples, clusters, sort_by: str = "mean"):
+    """Row order: by cluster, then by mean signal of all samples (``mean``), of one panel (its name), or kept
+    in the regions' order (``none``)."""
+    if sort_by in sm.values and sort_by not in ("mean", "none"):
+        score = sm.values[sort_by].mean(axis=1)
+    else:
+        score = np.mean([sm.values[s].mean(axis=1) for s in samples], axis=0)
     cl = clusters if clusters is not None else np.zeros(len(score), int)
+    if sort_by == "none":
+        return np.lexsort((np.arange(len(score)), cl)), cl
     return np.lexsort((-score, cl)), cl
 
 
-@ST.styled("chromatin", after=P._tag)
+def _vmax(sm, samples, order, zmax, pct: float = 98) -> float:
+    if zmax:
+        return float(zmax)
+    return float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), pct / 100)) or 1.0
+
+
 def _wrap(text: str, width: int) -> list[str]:
     import textwrap
 
@@ -310,16 +322,36 @@ def _ext_vmax(sm, name, order) -> float:
     return float(np.quantile(v, 0.98)) if len(v) else 1.0
 
 
+def group_matrix(sm, samples: list[str], groups: Mapping[str, str] | None):
+    """``sm`` with one panel per group (the mean of its samples' matrices) instead of one per sample, and the panel
+    names. External tracks are kept as they are."""
+    from dataclasses import replace
+
+    if not groups:
+        return sm, list(samples)
+    gs = list(dict.fromkeys(str(groups.get(s, s)) for s in samples))
+    vals = {k: v for k, v in sm.values.items() if k not in samples}
+    for g in gs:
+        mem = [s for s in samples if str(groups.get(s, s)) == g]
+        vals[g] = np.mean([sm.values[s] for s in mem], axis=0)
+    out = replace(sm, values=vals)
+    if hasattr(sm, "ref_points"):
+        out.ref_points = sm.ref_points
+    return out, gs
+
+
+@ST.styled("chromatin", after=P._tag)
 def signal_heatmap(sm, samples: list[str], clusters: np.ndarray | None = None, zmax: float | None = None,
-                   title: str = "", max_rows: int = 3000, external: Mapping[str, str] | None = None) -> go.Figure:
+                   title: str = "", max_rows: int = 3000, external: Mapping[str, str] | None = None,
+                   sort_by: str = "mean", pct: float = 98) -> go.Figure:
     """deepTools plotHeatmap-style: one panel per sample, regions sorted by mean signal (within clusters).
     ``external``: extra panels (name -> title) from external tracks, each on its own purple colour scale and never
     used for the sorting."""
     external = {n: t for n, t in (external or {}).items() if n in sm.values}
-    order, cl = _heat_order(sm, samples, clusters)
+    order, cl = _heat_order(sm, samples, clusters, sort_by)
+    vmax = _vmax(sm, samples, order, zmax, pct)  # from every region, as in the export
     if len(order) > max_rows:  # thin for the screen; the export keeps every region
         order = order[np.linspace(0, len(order) - 1, max_rows).astype(int)]
-    vmax = zmax or float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), 0.98)) or 1
     panels = list(samples) + list(external)
     n = len(panels)
     titles = list(samples) + ["<br>".join(_wrap(t, 28)) for t in external.values()]
@@ -358,10 +390,11 @@ def signal_heatmap(sm, samples: list[str], clusters: np.ndarray | None = None, z
 
 
 @ST.styled("chromatin", after=S._finish)
-def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3000, external=None):
+def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3000, external=None, sort_by="mean",
+                     pct=98):
     external = {n: t for n, t in (external or {}).items() if n in sm.values}
-    order, cl = _heat_order(sm, samples, clusters)
-    vmax = zmax or float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), 0.98)) or 1
+    order, cl = _heat_order(sm, samples, clusters, sort_by)
+    vmax = _vmax(sm, samples, order, zmax, pct)
     panels = list(samples) + list(external)
     n = len(panels)
     fig = S._figure((min(1.5 * n + 1.2, 11), 6.4 if external else 6))
@@ -370,17 +403,21 @@ def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3
     pal = P.cluster_colors(max(1, len(np.unique(cl))))
     tv, tt = _xticks(sm)
     im = None
+    first_top = None
     for j, s in enumerate(panels):
         ext = s in external
         col = j if not ext else len(samples) + 2 + 2 * (j - len(samples))
-        top = fig.add_subplot(gs[0, col])
+        # the samples' profiles share one y scale (as on screen); each external track keeps its own
+        top = fig.add_subplot(gs[0, col], sharey=None if ext or first_top is None else first_top)
+        if not ext and first_top is None:
+            first_top = top
         for c in np.unique(cl):
             top.plot(sm.x, sm.profile(s, cl == c), lw=0.9,
                      color=pal[int(c) % len(pal)] if clusters is not None else ("#5b3f8c" if ext else "#222222"))
         top.set_xticks([])
         top.set_title("\n".join(_wrap(external[s], 24)) if ext else s, fontsize="x-small" if ext else "small")
         if j and not ext:
-            top.set_yticklabels([])
+            top.tick_params(labelleft=False)
         ax = fig.add_subplot(gs[1, col])
         if ext:
             e_im = ax.imshow(sm.values[s][order], aspect="auto", cmap=EXTERNAL_CMAP, vmin=0,

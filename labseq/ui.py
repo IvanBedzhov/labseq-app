@@ -195,10 +195,12 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
                                 mime=mime, key=f"dl_{fmt}_{key}", icon=":material/download:", width="stretch",
                                 help="Publication export using the settings in the Figure studio"
                                 if fmt == "svg" else None)
-    in_report = key in ws.report
-    if cols[4].button("In report" if in_report else "Add to report", key=f"rep_{key}", disabled=in_report,
-                      icon=":material/check:" if in_report else ":material/add:", width="stretch",
-                      help="Also makes the figure available in the Figure studio."):
+    old = ws.report.get(key)
+    if cols[4].button("Update in report" if old else "Add to report", key=f"rep_{key}",
+                      icon=":material/sync:" if old else ":material/add:", width="stretch",
+                      help=(f"In the report since {old.added:%H:%M}, as it looked then. Press to replace it with the "
+                            "figure as it is now (data and options)." if old else
+                            "Also makes the figure available in the Figure studio.")):
         ws.add_to_report(key, ReportItem(section=section, title=title or key, figure=fig, static=static,
                                          text=caption, kind=kind or ""))
         st.rerun()
