@@ -42,7 +42,16 @@ the portable build includes it).
 - Keep the computation in `labseq/analysis/` as plain functions that take and return
   pandas objects, and test them in `tests/`. The module file only does the UI.
 - Show figures with `ui.figure(ws, key, plotly_fig, static=lambda: matplotlib_fig, …)`:
-  that gives SVG/PDF/PNG downloads and the *Add to report* button for free.
+  that gives SVG/PDF/PNG/TIFF downloads, the *Add to report* button and the Figure builder for free.
+  Pass `select=True` to get click / box / lasso selections back, and `ui.selection_actions(...)`
+  to let the user label or save the picked genes.
+- Plot functions read colours, fonts and sizes from `labseq.style.get()` (set on the *Figure style*
+  page). Use `plots.group_colors(levels)` for group colours so a group has the same colour everywhere,
+  and in static figures create the figure with `static_plots._figure(...)` / `_subplots(...)`, which
+  applies the journal width and lets the Figure builder place it as a panel.
+- Let users bring their own genes with `ui.gene_list_input(ws, key, gene_names)`; it returns
+  `{list name: gene IDs}` from saved lists, pasted genes or pathway terms. Save lists with
+  `ui.save_gene_list(...)` so other pages can use them.
 - Show tables with `ui.table_download(df, name, key)` for CSV/Excel downloads.
 - Long computations: wrap in `with st.spinner(...)` and take `labseq.analysis.compute.LOCK`
   if they use worker processes.
@@ -56,4 +65,4 @@ A separate Python package can add modules without changing this repository:
 my_analysis = "my_package.my_module:MODULE"
 ```
 
-Install it into the same environment and restart LabSeq.
+Install it into the same environment and restart IBlabSeq.

@@ -11,12 +11,27 @@ on:
     paths: ["packaging/**", ".github/workflows/build.yml", "pyproject.toml", "uv.lock", "labseq/cli.py",
             "labseq/static_plots.py"]
   workflow_dispatch:
+    inputs:
+      beta_release:
+        description: "Also publish this build as a beta (pre-release) on the Releases page"
+        type: boolean
+        default: false
+      clickthrough:
+        description: "Click through every page of the built app (full = every assay, quick = RNA only)"
+        type: choice
+        options: [full, quick, off]
+        default: full
+      add_launchers_to:
+        description: "Only add the downloadable launchers to this existing release tag (e.g. v0.3.0-beta.49); builds nothing else"
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: inputs.add_launchers_to == ''
     strategy:
       fail-fast: false
       matrix:
@@ -40,14 +55,21 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: uv sync --extra build
+      - name: Stamp version, build number, date and commit
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=beta; fi
+          uv run python packaging/stamp_build.py "${{ github.run_number }}" "${{ github.sha }}" "$CHANNEL"
       - name: Build
         working-directory: packaging
         run: uv run pyinstaller labseq.spec --noconfirm --distpath ../dist --workpath ../build
+      - name: Mac signature (ad-hoc, whole bundle, so macOS checks one consistent signature)
+        if: runner.os == 'macOS'
+        run: codesign --force --deep --sign - dist/IBlabSeq.app
       - name: Smoke test (start the app and check it answers)
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
-          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
-          else BIN=dist/LabSeq/LabSeq; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
           "$BIN" --version
           "$BIN" --no-browser --port 8599 > app.log 2>&1 &
           for i in $(seq 1 60); do
@@ -56,45 +78,206 @@ jobs:
           done
           cat app.log
           curl -sf http://127.0.0.1:8599/_stcore/health
-      - name: Figure export test (SVG, PDF, PNG from the built app)
+      - name: Figure export test (SVG, PDF, PNG, TIFF from the built app)
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/LabSeq.app/Contents/MacOS/LabSeq;
-          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/LabSeq/LabSeq.exe;
-          else BIN=dist/LabSeq/LabSeq; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
           "$BIN" --check-export export-check
+      - name: Module check (every page and its libraries load in the built app, tiny WGCNA run)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
+          "$BIN" --check-modules
       - name: Mac checks (signature, start through Finder's launcher)
         if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep --strict --verbose=2 dist/LabSeq.app
-          spctl -a -vv dist/LabSeq.app || echo "Gatekeeper rejects it as expected: the app is not notarised"
-          open -n dist/LabSeq.app --args --port 8598  # like a double-click: browser mode, no stdin
+          codesign --verify --deep --strict --verbose=2 dist/IBlabSeq.app
+          spctl -a -vv dist/IBlabSeq.app || echo "Gatekeeper rejects it as expected: the app is not notarised"
+          open -n dist/IBlabSeq.app --args --port 8598  # like a double-click: browser mode, no stdin
           for i in $(seq 1 60); do
             if curl -sf http://127.0.0.1:8598/_stcore/health; then echo " up after ${i}s"; break; fi
             sleep 2
           done
           cat ~/.labseq/labseq.log || true
           curl -sf http://127.0.0.1:8598/_stcore/health
-      - name: Package
+      - name: Package (app + README)
         run: |
           VERSION=$(uv run python -c "import labseq; print(labseq.__version__)")
-          OUT="LabSeq-${VERSION}-${{ matrix.name }}"
+          LABEL=$(uv run python -c "import labseq; print(labseq.version_label())")
+          OUT="IBlabSeq-${VERSION}-b${{ github.run_number }}-${{ matrix.name }}"
+          DATE=$(date -u +"%d %b %Y")
+          sed -e "s/{VERSION}/${VERSION} build ${{ github.run_number }}/" -e "s/{DATE}/${DATE}/" \
+              -e "s/{COMMIT}/${GITHUB_SHA::7}/" packaging/README_download.txt > README.txt
           if [ "$RUNNER_OS" = "macOS" ]; then
-            (cd dist && ditto -c -k --keepParent LabSeq.app "../$OUT.zip")
+            mkdir -p "stage/$OUT" && cp -R dist/IBlabSeq.app README.txt "stage/$OUT/"
+            (cd stage && ditto -c -k --keepParent "$OUT" "../$OUT.zip")
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            (cd dist && 7z a -tzip "../$OUT.zip" LabSeq > /dev/null)
+            cp README.txt dist/IBlabSeq/README.txt
+            (cd dist && 7z a -tzip "../$OUT.zip" IBlabSeq > /dev/null)
           else
-            tar -C dist -czf "$OUT.tar.gz" LabSeq
+            cp README.txt dist/IBlabSeq/README.txt
+            cp packaging/IBlabSeq.desktop dist/IBlabSeq/
+            cp packaging/icons/iblabseq_512.png dist/IBlabSeq/iblabseq.png
+            tar -C dist -czf "$OUT.tar.gz" IBlabSeq
           fi
           echo "OUT=$OUT" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Built $LABEL"
           ls -la "$OUT".*
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.OUT }}
           path: ${{ env.OUT }}.*
           retention-days: 30
-      - name: Publish release
+      - name: Click-through test of the built app (every page, tab, button and dropdown)
+        if: github.event_name != 'workflow_dispatch' || inputs.clickthrough != 'off'
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/IBlabSeq.app/Contents/MacOS/IBlabSeq;
+          elif [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/IBlabSeq/IBlabSeq.exe;
+          else BIN=dist/IBlabSeq/IBlabSeq; fi
+          export LABSEQ_HOME="$RUNNER_TEMP/ct_home"
+          "$BIN" --no-browser --port 8597 > ct_app.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8597/_stcore/health && break; sleep 2; done
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null && npm i playwright@1 > /dev/null
+          if [ "$RUNNER_OS" = "Linux" ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+          cd "$GITHUB_WORKSPACE"
+          MODE=""
+          if [ "${{ inputs.clickthrough }}" = "quick" ] || [ "${{ github.event_name }}" = "pull_request" ]; then
+            MODE="--quick --assays=rna"; fi
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node packaging/clickthrough/clickthrough.cjs \
+            http://127.0.0.1:8597 clickthrough $MODE
+      - name: Upload click-through screenshots and report
+        if: always() && hashFiles('clickthrough/report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: clickthrough-${{ matrix.name }}
+          path: |
+            clickthrough/
+            ct_app.log
+          retention-days: 14
+      - name: Publish beta (pre-release)
+        if: github.event_name == 'workflow_dispatch' && inputs.beta_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-beta.${{ github.run_number }}
+          name: IBlabSeq ${{ env.VERSION }} beta ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: ${{ env.OUT }}.*
+          body_path: labseq/data/CHANGELOG.md
+      - name: Publish release (stable)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.OUT }}.*
-          generate_release_notes: true
+          body_path: labseq/data/CHANGELOG.md
+
+  wheel:
+    # What the launcher installs: the app as a wheel (example data left out) + the example data on its own
+    if: inputs.add_launchers_to == ''
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Build wheel and examples archive
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=beta; fi
+          uv run --no-project python packaging/stamp_build.py "${{ github.run_number }}" "${{ github.sha }}" "$CHANNEL"
+          uv build --wheel -o dist
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' labseq/__init__.py)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAGV="$VERSION"; else TAGV="$VERSION-beta.${{ github.run_number }}"; fi
+          tar -C labseq/data -czf "dist/iblabseq-examples-$TAGV.tar.gz" example example_integration
+          rm -f dist/.gitignore
+          unzip -l dist/*.whl | grep -c "data/example" | grep -q "^0$" && echo "wheel has no example data"
+          # downloadable launchers; they install from this release's tag (or this commit when not released)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then LREF="$GITHUB_REF_NAME";
+          elif [[ "${{ github.event_name }}" == workflow_dispatch && "${{ inputs.beta_release }}" == true ]]; then LREF="v$TAGV";
+          else LREF="$GITHUB_SHA"; fi
+          sh packaging/launcher/make_downloads.sh "$LREF" dist
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-and-examples
+          path: dist/*
+          retention-days: 30
+      - name: Publish beta (pre-release)
+        if: github.event_name == 'workflow_dispatch' && inputs.beta_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-beta.${{ github.run_number }}
+          name: IBlabSeq ${{ env.VERSION }} beta ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: dist/*
+      - name: Publish release (stable)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+
+  launcher:
+    # Install the launcher the way users do (install script), then start IBlabSeq through it with uv
+    if: github.event_name != 'pull_request' && inputs.add_launchers_to == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LABSEQ_REF: ${{ github.sha }}
+      LABSEQ_INSTALL_ONLY: "1"
+      LABSEQ_NO_OPEN: "1"
+      LABSEQ_LAUNCHER_PORT: "8811"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install (as a user would)
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/${{ github.repository }}/$LABSEQ_REF/packaging/launcher/install.ps1 | iex"
+            ls "$USERPROFILE/.labseq/launcher"
+            ls "$APPDATA/Microsoft/Windows/Start Menu/Programs/" | grep "IBlabSeq Launcher"
+          else
+            curl -LsSf "https://raw.githubusercontent.com/${{ github.repository }}/$LABSEQ_REF/packaging/launcher/install.sh" | sh
+            ls ~/.labseq/launcher
+            if [ "$RUNNER_OS" = "macOS" ]; then plutil -lint "$HOME/Applications/IBlabSeq Launcher.app/Contents/Info.plist"; fi
+            if [ "$RUNNER_OS" = "Linux" ]; then cat ~/.local/share/applications/iblabseq-launcher.desktop; fi
+          fi
+      - name: Start IBlabSeq through the launcher
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -Command "Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',\"\$HOME\\.labseq\\launcher\\start.ps1\""
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            # what Finder runs (called directly so the test settings above reach it)
+            nohup "$HOME/Applications/IBlabSeq Launcher.app/Contents/MacOS/IBlabSeq Launcher" > /dev/null 2>&1 &
+          else
+            nohup ~/.labseq/launcher/start.sh > /dev/null 2>&1 &
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=python; else PY=python3; fi
+          $PY packaging/launcher/ci_check.py http://127.0.0.1:8811
+      - name: Logs
+        if: always()
+        run: |
+          cat ~/.labseq/launcher/launcher.log || true
+          tail -60 ~/.labseq/launcher/last_start.log || true
+          cat ~/.labseq/labseq.log || true
+
+  launcher_downloads:
+    # Manual run with add_launchers_to: attach the downloadable launchers to an existing release
+    if: inputs.add_launchers_to != ''
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build launcher downloads (they install from this branch)
+        run: sh packaging/launcher/make_downloads.sh "$GITHUB_REF_NAME" out
+      - name: Upload to the release (assets only, the release itself is left as it is)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.add_launchers_to }}" out/IBlabSeq-Launcher-* --clobber -R "$GITHUB_REPOSITORY"

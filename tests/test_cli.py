@@ -35,7 +35,7 @@ def test_check_export_writes_every_format(tmp_path):
     proc = subprocess.run([sys.executable, "-m", "labseq", "--check-export", str(tmp_path)], capture_output=True,
                           text=True, timeout=300)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    for ext in ("svg", "pdf", "png"):
+    for ext in ("svg", "pdf", "png", "tiff"):
         assert (tmp_path / f"volcano.{ext}").stat().st_size > 1000
 
 

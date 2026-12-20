@@ -37,6 +37,10 @@ def _cache_file(library: str, organism: str):
     return cache_dir("genesets") / f"{safe}.json"
 
 
+def is_cached(library: str, organism: str = "Human") -> bool:
+    return _cache_file(library, organism).exists()
+
+
 def cached_libraries() -> list[str]:
     return sorted(p.stem for p in cache_dir("genesets").glob("*.json"))
 
@@ -124,6 +128,10 @@ def ora(genes: list[str], gene_sets: dict[str, list[str]], background: list[str]
         return ORAResult(name, pd.DataFrame(), len(query), len(universe), library, log + ["Nothing to test."])
     res = gseapy.enrich(gene_list=query, gene_sets=sets, background=sorted(universe), outdir=None,
                         no_plot=True, verbose=False)
+    if not isinstance(res.results, pd.DataFrame) or res.results.empty:
+        # gseapy returns an empty list when no gene set overlaps the query
+        return ORAResult(name, pd.DataFrame(), len(query), len(universe), library,
+                         log + ["None of the gene sets contain these genes."])
     t = res.results.rename(columns={"P-value": "pvalue", "Adjusted P-value": "padj",
                                     "Odds Ratio": "odds_ratio", "Combined Score": "combined_score",
                                     "Overlap": "overlap", "Genes": "genes", "Term": "term"})
