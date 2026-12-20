@@ -97,6 +97,14 @@ div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ backgro
 div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: {text}; }}
 div[data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
 div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; }}
+div[data-testid="stToast"] {{ background: #26262b !important; color: #ffffff !important;
+  box-shadow: 0 6px 22px rgba(0,0,0,.35) !important; border: 1px solid #3a3a40 !important; }}
+div[data-testid="stToast"] *:not(button):not(svg):not(path) {{ color: #ffffff !important; }}
+div[data-testid="stToast"] button svg, div[data-testid="stToast"] button {{ color: #d0d0d4 !important;
+  fill: #d0d0d4 !important; }}
+div[class*="st-key-{STOP_KEY}"] button {{ background: #d64545 !important; border-color: #b83232 !important; }}
+div[class*="st-key-{STOP_KEY}"] button:hover {{ background: #b83232 !important; }}
+div[class*="st-key-{STOP_KEY}"] button * {{ color: #ffffff !important; }}
 </style>""")
 
 
