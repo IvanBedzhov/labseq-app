@@ -288,7 +288,7 @@ class Integrate(Module):
                        "or pick a built-in genome on the chromatin Import page.")
         names = ["Overlaps", "FC vs FC", "Profiles", "Gene cards", "Summary", "TF network", "Activator / repressor",
                  "Enhancer-gene links", "Chromatin states"]
-        tabs = dict(zip(names, ui.tabs(names), strict=True))
+        tabs = dict(zip(names, ui.tabs(names, key="ig_tabs"), strict=True))
         for n, fn in (("Overlaps", self._overlaps), ("FC vs FC", self._fc), ("Profiles", self._profiles),
                       ("Gene cards", self._gene_cards), ("Summary", self._summary), ("TF network", self._network),
                       ("Activator / repressor", self._beta), ("Enhancer-gene links", self._abc),
@@ -761,11 +761,18 @@ class Integrate(Module):
         if comb.genes is not None and c[1].button("Open in the genome browser", key="ig_card_gb",
                                                    icon=":material/genetics:", width="stretch"):
             p = comb.chrom[0]
-            ws.active[p.cd.assay] = p.key
-            st.session_state["_assay"] = p.cd.assay
-            CU.open_in_browser(name, name)
-            st.toast(f"Switch to {ASSAY_SHORT.get(p.cd.assay)} → Genome browser: it opens at {name}.")
-        c[2].caption("Export each figure with its download button.")
+            CU.open_dataset_browser(ws, p.cd.assay, p.key, name, name)
+        from labseq.core import rnatracks as RT
+
+        rt = RT.get(ws)
+        if rt is not None and rt.bigwigs:
+            if c[2].button("RNA-seq reads in the browser", key="ig_card_rgb", icon=":material/genetics:",
+                           width="stretch"):
+                from labseq.modules.rna_browser import open_gene
+
+                open_gene(name)
+        else:
+            c[2].caption("Add RNA-seq bigWigs / BAMs on the RNA-seq Genome browser to see the reads here too.")
 
     @staticmethod
     def _summary_line(comb: Combined, sym: str, name: str) -> str:
@@ -858,6 +865,20 @@ class Integrate(Module):
                 groups[c_] = c_.rsplit(" ", 1)[1]
             frames.append(mean)
             peaks[f"{p.label} changed"] = self._sig_regions(p)
+        from labseq.core import rnatracks as RT
+
+        rt = RT.get(ws)
+        if rt is not None and rt.bigwigs:  # RNA-seq coverage (Genome browser of RNA-seq), group means
+            try:
+                w = SG.window(dict(rt.bigwigs), chrom, start, end, 400)
+                gr = rt.groups()
+                mean = w.T.groupby(gr.reindex(w.columns).fillna("other").to_numpy()).mean().T
+                mean.columns = [f"RNA-seq {c_}" for c_ in mean.columns]
+                for c_ in mean.columns:
+                    groups[c_] = c_.rsplit(" ", 1)[1]
+                frames.append(mean)
+            except Exception:  # noqa: BLE001 - other chromosome names or genome: leave RNA out
+                st.caption("The RNA-seq coverage does not cover this region (other genome or chromosome names?).")
         if not frames:
             st.caption("No bigWig signal to draw around this gene.")
             return
@@ -1433,10 +1454,7 @@ class Integrate(Module):
             self._save_genes(ws, f"BETA targets of {p.label}", [g.upper() for g in tg["gene"]], comb, "beta")
         g = st.session_state.get("ig_beta_gene")
         if g and c[2].button(f"Open {g} in the genome browser", key="ig_beta_gb", icon=":material/genetics:"):
-            ws.active[p.cd.assay] = p.key
-            st.session_state["_assay"] = p.cd.assay
-            CU.open_in_browser(g, g)
-            st.toast(f"Switch to {ASSAY_SHORT.get(p.cd.assay)} → Genome browser: it opens at {g}.")
+            CU.open_dataset_browser(ws, p.cd.assay, p.key, g, g)
 
     def _beta_gene(self, ws, comb: Combined, links, dist: int, fn: str) -> None:
         if links.empty:
@@ -1743,6 +1761,9 @@ class Integrate(Module):
             self._state_rna(ws, comb, states, ref, test, setup)
         if st.button("Show the states in the genome browser", key="ig_st_gb", icon=":material/genetics:"):
             self._state_tracks(ws, comb, states, [ref, test])
+            ws.ui["ig_st_gb_done"] = [ref, test]
+        if ws.ui.get("ig_st_gb_done"):
+            self._state_goto(ws, comb)
 
     def _state_rna(self, ws, comb, states, ref, test, setup) -> None:
         prom = states[states["promoter"]]
@@ -1779,6 +1800,25 @@ class Integrate(Module):
 
         ui.figure(ws, "ig_st_rna", fig, static, section=SECTION, title="State transitions and expression",
                   caption="Genes whose promoter changed state: does expression follow? (transitions with ≥ 10 genes)")
+
+    def _state_goto(self, ws, comb) -> None:
+        """After 'Show the states': where the tracks are, and a way there (at a gene, if one is picked)."""
+        conds = ws.ui.get("ig_st_gb_done", [])
+        st.success("The tracks " + ", ".join(f"**Chromatin states: {c_}**" for c_ in conds) + " were added to the "
+                   "genome browser of each chromatin dataset (colours as in the legend above).",
+                   icon=":material/check_circle:")
+        genes = sorted(set(comb.genes["gene_name"].dropna().astype(str))) if comb.genes is not None else []
+        c = st.columns([2, 2, 1], vertical_alignment="bottom")
+        opts = [p.key for p in comb.chrom]
+        lab = {p.key: p.label for p in comb.chrom}
+        pick = c[0].selectbox("Dataset", opts, format_func=lambda x: lab.get(x, x), key="ig_st_gb_ds",
+                              disabled=len(opts) < 2)
+        gene = c[1].selectbox("Open at a gene (optional)", genes, index=None, key="ig_st_gb_gene",
+                              placeholder="Type a gene name…", accept_new_options=True)
+        if c[2].button("Go to the genome browser", key="ig_st_gb_go", icon=":material/arrow_forward:",
+                       type="primary", width="stretch"):
+            p = next(p for p in comb.chrom if p.key == pick)
+            CU.open_dataset_browser(ws, p.cd.assay, p.key, str(gene or ""), str(gene or ""))
 
     def _state_tracks(self, ws, comb, states, conds) -> None:
         from labseq.paths import cache_dir

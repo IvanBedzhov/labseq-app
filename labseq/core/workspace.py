@@ -48,6 +48,7 @@ class Workspace:
     active: dict[str, str] = field(default_factory=dict)  # assay -> dataset id shown for it
     history: list[dict] = field(default_factory=list)  # every analysis run, with its settings (labseq.history)
     raw_counts: Any = None  # the counts before batch correction (CountData), to undo it
+    rna_tracks: Any = None  # RNA-seq coverage / reads / junctions for the genome browser (labseq.core.rnatracks)
 
     # ------------------------------------------------------------- chromatin
     def datasets(self, assay: str | None = None) -> list[str]:

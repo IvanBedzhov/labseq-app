@@ -48,7 +48,8 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
 GROUPS = ["Home", "Data", "Quality control", "Differential expression", "Comparisons & modules",
           "Enrichment & pathways", "Figures & report"]
 GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_qc": "Quality control",
-            "rnaseq_de": "Differential expression", "compare_de": "Comparisons & modules",
+            "rnaseq_de": "Differential expression", "rna_browser": "Differential expression",
+            "compare_de": "Comparisons & modules",
             "coexpression": "Comparisons & modules", "enrich_ora": "Enrichment & pathways",
             "enrich_gsea": "Enrichment & pathways", "tf_activity": "Enrichment & pathways",
             "signature_scores": "Enrichment & pathways", "figure_studio": "Figures & report",
@@ -287,7 +288,11 @@ def help_panel(ws) -> None:
             bad = int((res[""] == "❌").sum())
             (st.error if bad else st.success)(f"{bad} problem(s) found." if bad else "Everything this app needs is "
                                               "in place.", icon=":material/fact_check:")
-            st.dataframe(res, hide_index=True, width="stretch")
+            # a plain table: in popovers opened from a dark side panel, the data grid would be drawn dark
+            rows = ["| " + " | ".join(str(c) or " " for c in res.columns) + " |",
+                    "|" + "---|" * len(res.columns)]
+            rows += ["| " + " | ".join(str(v).replace("|", "/") for v in r) + " |" for r in res.itertuples(index=False)]
+            st.markdown("\n".join(rows))
     elif t == "Report a problem":
         st.caption("Describe what happened, download the report (versions, checks and the app's log; none of your "
                    "data) and send it with the GitHub form or by e-mail to the lab's bioinformatics contact.")
@@ -402,6 +407,9 @@ def main() -> None:
         st.Page(lambda: library_page(mods, ws), title="Module library", icon=":material/extension:",
                 url_path="modules"))
     nav = st.navigation({("" if g == "Home" else g): v for g, v in sections.items() if v})
+    pending = st.session_state.pop("_open_page", None)  # a page of another assay, asked for before the switch
+    if pending in ui.PAGES:
+        st.switch_page(ui.PAGES[pending])
 
     logo_acc = {"panelblue": "#56b4e9", "panelduo": "#f5c518"}.get(figure_style.palette(p["name"]))
     st.logo(themed_logo(logo_acc if logo_acc and not p["accent"] else primary), icon_image=str(paths_data("logo_icon.svg")), size="large")

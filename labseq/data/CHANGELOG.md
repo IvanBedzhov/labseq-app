@@ -1,5 +1,19 @@
 # What's new
 
+## 0.5.0 (December 2026)
+- **RNA-seq reads in the genome browser**: a new *Genome browser* page for bulk RNA-seq.
+  - Pick your nf-core/rnaseq results folder (or any folder). bigWigs, BAM files with their index and STAR `SJ.out.tab` splice junctions are found and matched to your samples by name. Forward and reverse strand bigWigs are added up.
+  - Coverage per sample or per group, splice junctions added up per group, reads (BAM) and sashimi plots. *Group the tracks by* any column of the sample sheet.
+  - **Show in the genome browser** buttons for genes picked on the volcano plot or in the results table.
+  - On the ChIP / CUT&RUN / ATAC genome browsers, *RNA-seq coverage* (group means or samples) can be drawn under the signal when both use the same genome.
+  - **Integrate**: the gene card's mini browser includes the RNA-seq coverage per group, with a button to open the gene's reads.
+- **Integrate → Chromatin states**: after *Show the states in the genome browser*, a note says where the tracks are, with a **Go to the genome browser** button (pick the dataset and, optionally, a gene to open at). *Open in the genome browser* on the gene card and in BETA now switches to the right assay by itself.
+- **Integrate** stays on the tab you are on when you press a button (it used to jump back to *Overlaps*, which hid the result).
+- The RNA-seq genome browser opens at the most changed gene of your comparison, where the reads are.
+- The *Everything this app needs is in place* message (Help → Check installation) is readable in the dark-panel themes.
+- Closing the IBlabSeq window now shuts the app down after about 20 seconds, so you don't have to press Quit (a page reload or Restart within that time keeps it running).
+- *View N more* in the side panel is bold and in the panel's accent colour (yellow in the default theme), so it is easier to notice.
+
 ## 0.4.0 (December 2026)
 - **WGCNA on the whole transcriptome**: pick *Whole transcriptome* to use every expressed gene. Genes are split into blocks of correlated genes (like R's blockwiseModules), and modules are merged across blocks. About 15,000 genes take under a minute and less than 2 GB of memory.
 - **TF & pathway activity**: new views. *Dots* (size = targets), *Volcano*, *Per group* (box plots of the per-sample scores), *Compare comparisons* (heatmap of every comparison with significance stars) and *Target network* (a factor with its most changed targets).

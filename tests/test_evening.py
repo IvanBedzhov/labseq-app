@@ -217,3 +217,43 @@ def test_single_instance_and_idle_stop(tmp_path, monkeypatch):
         pass
     assert exited == [0]
     assert not (tmp_path / "running.json").exists()
+
+
+def test_stops_soon_after_the_window_closes(monkeypatch, tmp_path):
+    """Once a window was open, closing it stops the app after a short grace (not 30 minutes)."""
+    from labseq import cli
+
+    monkeypatch.setattr(cli, "_running_file", lambda: tmp_path / "running.json")
+    counts = iter([1, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+
+    class Mgr:
+        @staticmethod
+        def num_active_sessions():
+            return next(counts, 0)
+
+    class FakeRuntime:
+        _session_mgr = Mgr
+
+        @classmethod
+        def exists(cls):
+            return True
+
+        @classmethod
+        def instance(cls):
+            return cls
+
+    import streamlit.runtime as rt
+
+    monkeypatch.setattr(rt, "Runtime", FakeRuntime)
+    exited = []
+
+    def fake_exit(code):
+        exited.append(code)
+        raise SystemExit
+
+    monkeypatch.setattr(cli.os, "_exit", fake_exit)
+    try:
+        cli._stop_when_idle(minutes=30, poll=0.01, grace=0.03)
+    except SystemExit:
+        pass
+    assert exited == [0]

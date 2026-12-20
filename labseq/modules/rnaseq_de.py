@@ -283,6 +283,10 @@ class RnaseqDE(Module):
         ui.selection_actions(ws, P.selected_gene_ids(event), k, names, lab_key)
         ui.gene_table(de_table(res), tk, title="Genes", column_config=NUM,
                       download_name=f"DE {res.name}")
+        if picks:
+            from labseq.modules.rna_browser import gene_buttons
+
+            gene_buttons(ws, [str(names.get(i, i)) for i in picks], f"{tk}_rb")
 
     # ------------------------------------------------------------ heatmap
     def _heatmap(self, ws: Workspace, res: DEResult, factors: list[str], key: str) -> None:
@@ -434,6 +438,10 @@ class RnaseqDE(Module):
                                                     key=f"de_saveshown_{key}", icon=":material/bookmark_add:"):
             used = ui.save_gene_list(ws, f"{res.name} filtered", list(t.index), "DE table")
             st.toast(f"Saved '{used}'")
+        if picked:
+            from labseq.modules.rna_browser import gene_buttons
+
+            gene_buttons(ws, [str(res.table["gene_name"].get(i, i)) for i in picked], f"de_tbl_{key}_rb")
         if picked and st.session_state.get(f"de_tbl_{key}_show", True):
             for gid in picked[:5]:
                 self._gene_card(ws, res, gid)

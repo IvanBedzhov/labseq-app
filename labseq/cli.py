@@ -129,8 +129,8 @@ def _finish_loading(startup, url: str, preload: threading.Thread, timeout: float
     startup.ready(url)
 
 
-IDLE_MINUTES = 30  # the desktop app stops itself after this long with no browser tab open
-
+IDLE_MINUTES = 30  # never opened in a browser: stop after this long
+CLOSE_GRACE = 20  # seconds with no window after one was open: IBlabSeq stops (time for a reload or Restart)
 
 def _running_file() -> Path:
     from labseq.paths import user_dir
@@ -160,12 +160,20 @@ def _note_running(port: int) -> None:
         pass
 
 
-def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 20) -> None:
-    """Quit once no browser tab has been connected for ``minutes`` (a double-clicked app has no window to close,
-    so without this every start would leave a server running in the background)."""
-    idle_since = time.time()
+def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 4, grace: float | None = None) -> None:
+    """Quit when its window is closed: ``grace`` seconds after the last browser tab went away (a reload or Restart
+    reconnects well within that), or ``minutes`` after the start if no tab ever connected. A double-clicked app
+    has no window of its own, so without this every start would leave a server running in the background."""
+    if grace is None:
+        grace = float(os.environ.get("LABSEQ_CLOSE_GRACE", CLOSE_GRACE))
+    idle_since = last = time.time()
+    seen = False
     while True:
         time.sleep(poll)
+        now = time.time()
+        if now - last > 3 * poll + 30:  # the computer slept: give the window time to reconnect
+            idle_since = now
+        last = now
         try:
             from streamlit.runtime import Runtime
 
@@ -173,9 +181,13 @@ def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 20) -> None:
         except Exception:  # noqa: BLE001 - never stop because the count could not be read
             n = 1
         if n:
-            idle_since = time.time()
-        elif time.time() - idle_since > minutes * 60:
-            print(f"No browser tab for {minutes:.0f} minutes: IBlabSeq stops. Double-click it to start again.")
+            seen = True
+            idle_since = now
+            continue
+        waited = now - idle_since
+        if (seen and waited > grace) or waited > minutes * 60:
+            print("The IBlabSeq window was closed: IBlabSeq stops. Start it again from the launcher." if seen else
+                  f"No browser tab for {minutes:.0f} minutes: IBlabSeq stops. Double-click it to start again.")
             try:
                 _running_file().unlink(missing_ok=True)
             except OSError:
@@ -360,7 +372,7 @@ def _main(argv: list[str] | None = None) -> None:
     url = f"http://localhost:{port}"
     app = str(package_dir() / "gui" / "streamlit_app.py")
     os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
-    print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself 30 minutes after you close its browser tab)")
+    print(f"IBlabSeq {__version__} is starting at {url}  (it stops by itself when you close its window)")
     print("The first start can take up to a minute. Your browser will open when it is ready.")
     if os.environ.get("LABSEQ_FETCH_EXAMPLES"):  # the launcher's "Include example data" switch
         threading.Thread(target=_fetch_examples, daemon=True).start()

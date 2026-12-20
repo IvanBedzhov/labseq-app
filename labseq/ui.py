@@ -60,9 +60,13 @@ TAB_ICONS = {
 }
 
 
-def tabs(names: list[str]) -> list:
-    """``st.tabs`` with an icon in front of each known section name (styled large by :func:`tab_css`)."""
-    return st.tabs([f":material/{TAB_ICONS[n]}: {n}" if n in TAB_ICONS else n for n in names])
+def tabs(names: list[str], key: str | None = None) -> list:
+    """``st.tabs`` with an icon in front of each known section name (styled large by :func:`tab_css`). With a
+    ``key`` the open tab is remembered when a button inside it reruns the page."""
+    labels = [f":material/{TAB_ICONS[n]}: {n}" if n in TAB_ICONS else n for n in names]
+    if key:
+        return st.tabs(labels, key=key)
+    return st.tabs(labels)
 
 
 def text_on(colour: str) -> str:
@@ -97,6 +101,8 @@ div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ backgro
 div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: {text}; }}
 div[data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
 div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; }}
+[data-testid="stSidebarNavViewButton"], [data-testid="stSidebarNavViewButton"] * {{ color: {primary} !important;
+  font-weight: 700; }}
 div[data-testid="stToast"] {{ background: #26262b !important; color: #ffffff !important;
   box-shadow: 0 6px 22px rgba(0,0,0,.35) !important; border: 1px solid #3a3a40 !important; }}
 div[data-testid="stToast"] *:not(button):not(svg):not(path) {{ color: #ffffff !important; }}
@@ -140,7 +146,17 @@ section[data-testid="stSidebar"] div[data-testid="stCaptionContainer"] p {{ colo
 {pop} button[data-testid="stBaseButton-secondary"] {{ color: {ink} !important; }}
 {pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: {ink} !important; }}
 {pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #4a4a4f !important; }}
+section[data-testid="stSidebar"] [data-testid="stSidebarNavViewButton"],
+section[data-testid="stSidebar"] [data-testid="stSidebarNavViewButton"] * {{ color: {pa} !important; }}
 {pop} hr {{ border-color: #e4e4e7; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {{ background: #e3f3e8 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {{ background: #fde7e7 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {{ background: #fff3d1 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) {{ background: #e5effa !important; }}
+{pop} [data-testid="stAlertContentSuccess"], {pop} [data-testid="stAlertContentSuccess"] * {{ color: #0b5d2a !important; }}
+{pop} [data-testid="stAlertContentError"], {pop} [data-testid="stAlertContentError"] * {{ color: #8a1c1c !important; }}
+{pop} [data-testid="stAlertContentWarning"], {pop} [data-testid="stAlertContentWarning"] * {{ color: #6b4a00 !important; }}
+{pop} [data-testid="stAlertContentInfo"], {pop} [data-testid="stAlertContentInfo"] * {{ color: #0b3d6b !important; }}
 {pop} div[data-testid="stExpander"] details, {pop} div[data-testid="stExpander"] summary {{ background: #ffffff;
   border-color: #d9d9dc; }}
 /* accent fills: readable text and a dark outline */
@@ -552,6 +568,10 @@ def selection_actions(ws: Workspace, ids: list[str], key: str, gene_names: pd.Se
         if label_key:
             c[2].button("Label these", key=f"{key}_sellab", icon=":material/label:", width="stretch",
                         on_click=_add_labels, args=(label_key, names))
+        if getattr(ws, "rna_tracks", None) is not None:
+            from labseq.modules.rna_browser import gene_buttons
+
+            gene_buttons(ws, names, f"{key}_sel")
 
 
 def _add_labels(label_key: str, names: list[str]) -> None:

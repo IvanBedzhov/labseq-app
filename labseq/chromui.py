@@ -166,6 +166,21 @@ def open_in_browser(locus: str, label: str = "") -> None:
     ui.open_page("chrom_browser")
 
 
+def open_dataset_browser(ws: Workspace, assay: str, dataset: str, locus: str = "", label: str = "") -> None:
+    """Open the genome browser of one chromatin dataset (switching the assay first when needed), optionally at a
+    gene or locus."""
+    ws.active[assay] = dataset
+    st.session_state["_assay"] = assay
+    if locus:
+        st.session_state["gb_goto"] = locus
+        st.session_state["gb_goto_label"] = label or locus
+    if ws.assay == assay and "chrom_browser" in ui.PAGES:
+        ui.open_page("chrom_browser")
+    else:  # the browser page of another assay: built after the switch, opened on the next run
+        st.session_state["_open_page"] = "chrom_browser"
+        st.rerun()
+
+
 def browser_buttons(cd: ChromData, ids: list[str], k: str, regions: pd.DataFrame | None = None) -> None:
     """'Open in genome browser' for peaks picked in a table or on a plot."""
     if not ids:
