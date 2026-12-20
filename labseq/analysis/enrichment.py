@@ -37,6 +37,10 @@ def _cache_file(library: str, organism: str):
     return cache_dir("genesets") / f"{safe}.json"
 
 
+def is_cached(library: str, organism: str = "Human") -> bool:
+    return _cache_file(library, organism).exists()
+
+
 def cached_libraries() -> list[str]:
     return sorted(p.stem for p in cache_dir("genesets").glob("*.json"))
 

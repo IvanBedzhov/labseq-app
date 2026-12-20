@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "labseq"
 dynamic = ["version"]
-description = "Point-and-click analysis of processed sequencing data (bulk RNA-seq first)."
+description = "IBlabSeq: point-and-click analysis of processed sequencing data (bulk RNA-seq first)."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }
@@ -14,12 +14,18 @@ dependencies = [
     "pandas>=2.2",
     "numpy>=1.26",
     "scipy>=1.12",
+    "statsmodels>=0.14",
     "scikit-learn>=1.4",
     "pydeseq2>=0.5",
     "gseapy>=1.1",
     "plotly>=5.24",
     "matplotlib>=3.8",
     "openpyxl>=3.1",
+    "requests>=2.31",
+    "PyWGCNA>=2.2",
+    "pybigtools>=0.3",
+    "psutil>=5.9",
+    "certifi>=2024.2",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +33,8 @@ dev = ["pytest>=8", "ruff>=0.6"]
 build = ["pyinstaller>=6.10"]
 
 [project.scripts]
-labseq = "labseq.cli:main"
+iblabseq = "labseq.cli:main"
+labseq = "labseq.cli:main"  # old name, kept so existing shortcuts keep working
 
 # Third-party modules register here, e.g.
 # [project.entry-points."labseq.modules"]
@@ -38,6 +45,8 @@ path = "labseq/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["labseq"]
+# example data is fetched on first use (labseq/examples.py) or by the launcher's "Include example data" switch
+exclude = ["labseq/data/example", "labseq/data/example_integration"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -303,3 +303,83 @@ def test_view_roundtrip():
     assert new_state["de_volcano_x_labels"] == "Ezh2" and n["gene_lists"] == 1
     with pytest.raises(ValueError):
         views.load(ws2, "{}", {})
+
+
+def test_palette_change_and_reset_reach_group_colours():
+    s = ST.get()
+    s.palette = "Okabe-Ito (colour-blind safe)"
+    s.reset_group_colors(["WT", "KO"])
+    assert P.group_colors(["WT", "KO"])["KO"] == ST.PALETTES["Okabe-Ito (colour-blind safe)"][1]
+    s.set_group_color("KO", "#123456")
+    s.palette = "Dark2"
+    assert P.group_colors(["WT", "KO"])["KO"] == "#123456"  # a hand-picked colour survives a palette change
+    assert P.group_colors(["WT", "KO"])["WT"] == ST.PALETTES["Dark2"][0]
+    s.reset_group_colors(["WT", "KO"])
+    assert P.group_colors(["WT", "KO"])["KO"] == ST.PALETTES["Dark2"][1]
+
+
+def test_per_plot_overrides_and_themes(de_table):
+    s = ST.get()
+    s.set_kind("volcano", "up_color", "#00ff00")
+    v = P.volcano(de_table)
+    m = P.ma_plot(de_table)
+    colours = lambda f: {str(t.marker.color) for t in f.data}  # noqa: E731
+    assert any("#00ff00" in c for c in colours(v)) and not any("#00ff00" in c for c in colours(m))
+    assert v.layout.meta["kind"] == "volcano"
+    s.reset_kind("volcano")
+    assert not any("#00ff00" in c for c in colours(P.volcano(de_table)))
+    try:
+        ST.set_theme("dark")
+        assert P.volcano(de_table).layout.paper_bgcolor not in (None, "white", "#ffffff")
+        ST.set_theme("dark_white_plots")
+        assert P.volcano(de_table).layout.paper_bgcolor in ("white", "#ffffff", "#fff")
+    finally:
+        ST.set_theme("light")
+
+
+def test_colour_scales_render_everywhere():
+    """Every listed scale (incl. matplotlib/seaborn-only ones like coolwarm, mako) works in plotly and matplotlib,
+    reversed too."""
+    import plotly.graph_objects as go
+
+    s = ST.get()
+    for name in [*ST.DIVERGING, *ST.SEQUENTIAL]:
+        for rev in (False, True):
+            scale = ST.cscale(ST.cmap_name(name, rev))
+            go.Heatmap(z=[[0, 1]], colorscale=scale)  # raised "not a valid colorscale" for 'coolwarm' before
+            assert scale[0][0] == 0 and scale[-1][0] == 1
+    s.diverging, s.reverse_diverging = "coolwarm", True
+    s.sequential, s.reverse_sequential = "mako", True
+    assert s.div_cmap.endswith("_r") and s.seq_cmap.endswith("_r")
+    m = pd.DataFrame(np.arange(12.0).reshape(3, 4) - 6, index=list("abc"), columns=list("wxyz"))
+    P.matrix_heatmap(m, "t", True, "r")
+    S.matrix_heatmap(m, "t", True, "r")
+    P.module_heatmap(m, "t", False, "x")
+
+
+def test_presets_resets_and_unused_settings():
+    s = ST.FigureStyle()
+    ST.use(s)
+    s.apply_preset("Presentation")
+    assert s.font_size == 18 and s.line_scale > 1
+    s.apply_preset("Dark slides")
+    assert s.background == "dark" and ST.dark_plots()
+    assert S.plt.rcParams is not None and s.mpl_rc()["savefig.facecolor"] != "white"
+    s.set_kind("volcano", "point_size", 2.5)
+    s.reset_defaults()
+    assert s.background == "white" and s.font_size == ST.FigureStyle().font_size and not s.kinds
+    s.point_size = 2.0
+    s.reset_kind_defaults("heatmap")
+    assert s.for_kind("heatmap").point_size == 1.0 and s.point_size == 2.0
+    assert ST.uses("volcano", "up_color") and not ST.uses("volcano", "diverging")
+    assert not ST.uses("heatmap", "point_size") and ST.uses("heatmap", "font_size") and ST.uses(None, "palette")
+
+
+def test_references_have_dois():
+    from labseq import references as R
+
+    for page, keys in R.PAGE_REFS.items():
+        assert keys and all(k in R.REFS for k in keys), page
+    md = R.markdown(R.PAGE_REFS["coexpression"])
+    assert "doi.org/10.1093/bioinformatics/btad415" in md and "WGCNA" in md
+    assert all(r.doi.startswith("10.") or r.url for r in R.REFS.values())

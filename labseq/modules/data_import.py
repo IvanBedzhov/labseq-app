@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from labseq import ui
 from labseq.core import io as lio
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
@@ -24,7 +25,7 @@ class DataImport(Module):
                 "and columns such as *condition*, *genotype*, *batch*."
             )
 
-        tab_files, tab_folder, tab_example = st.tabs(["Upload files", "Folder on this computer", "Example data"])
+        tab_files, tab_folder, tab_example = ui.tabs(["Upload files", "Folder on this computer", "Example data"])
         with tab_files:
             ups = st.file_uploader("Count table (or several Salmon quant files)", accept_multiple_files=True,
                                    type=["tsv", "txt", "csv", "xlsx", "xls", "sf", "gz"], key="imp_counts")
@@ -38,9 +39,9 @@ class DataImport(Module):
                 except lio.InputError as e:
                     st.error(str(e))
         with tab_folder:
-            path = st.text_input("Path to an nf-core results folder, a Salmon folder or a count file",
-                                 placeholder="/data/project/results  or  C:\\data\\results",
-                                 key="imp_path")
+            path = ui.path_input("Path to an nf-core results folder, a Salmon folder or a count file", "imp_path",
+                                 kind="any", drop=False, placeholder="/data/project/results  or  C:\\data\\results",
+                                 prompt="Results folder or count file")
             if path and st.button("Load from folder", type="primary", key="imp_load_path"):
                 try:
                     self._set_counts(ws, lio.read_path(path.strip().strip('"')))
@@ -129,6 +130,8 @@ class DataImport(Module):
                     for c in groups))
             else:
                 st.warning("No column has two or more groups yet. Fill in at least one, e.g. *condition*.")
+            if groups:
+                ui.sheet_check(edited, ws.counts.samples)
 
 
 MODULE = DataImport(

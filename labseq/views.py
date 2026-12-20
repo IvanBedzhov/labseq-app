@@ -19,8 +19,9 @@ from labseq.core.workspace import Workspace
 from labseq.style import FigureStyle
 
 # Widget keys that are buttons or transient: never saved or restored (Streamlit forbids setting buttons).
-_SKIP = re.compile(r"^(rep|dl|csv|xlsx|plot|FormSubmitter)[_:]|_(run|load|save|clsave|selsave|sellab|paste_save|"
-                   r"savelists|saveshown|rm|upload|apply|delete|combine|build)(_|$)|^rep_rm_|^view_")
+_SKIP = re.compile(r"^(rep|dl|csv|xlsx|plot|FormSubmitter|studio_dl|app_theme|gene_card|ui_)[_:]?|_(run|load|save|clsave|selsave|"
+                   r"sellab|paste_save|savelists|saveshown|rm|upload|apply|delete|combine|build|go|clear|reset|"
+                   r"rerun_all|run_pairs|del|csv|dl|download)(_|$)|^rep_rm_|^view_|^de_del_|_df\d+$|_tbl$")
 
 
 def _plain(v: Any) -> bool:
@@ -51,7 +52,7 @@ def load(ws: Workspace, text: str | bytes, state: Any) -> dict[str, int]:
     """Apply a saved view. Returns counts of what was restored."""
     data = json.loads(text)
     if not isinstance(data, dict) or data.get("labseq_view") != 1:
-        raise ValueError("This is not a LabSeq view file.")
+        raise ValueError("This is not an IBlabSeq view file.")
     known = {f.name for f in fields(FigureStyle)}
     st_ = {k: v for k, v in (data.get("style") or {}).items() if k in known}
     for k, v in st_.items():
@@ -62,7 +63,7 @@ def load(ws: Workspace, text: str | bytes, state: Any) -> dict[str, int]:
         n_lists += 1
     n_set = 0
     for k, v in (data.get("settings") or {}).items():
-        if _SKIP.search(k) or not _plain(v):
+        if _SKIP.search(k) or "_editor" in k or not _plain(v):
             continue
         state[k] = v
         n_set += 1
@@ -76,7 +77,9 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
         st.caption("Save the figure style, gene lists and plot settings to share with labmates. "
                    "They load the same data, then this file.")
         name = st.text_input("View name", "my view", key="view_name")
-        st.download_button("Save view", data=lambda: dump(ws, dict(st.session_state), name).encode(),
+        from labseq.ui import widget_values
+
+        st.download_button("Save view", data=lambda: dump(ws, widget_values(), name).encode(),
                            file_name=f"{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_') or 'view'}.labseq-view.json",
                            mime="application/json", icon=":material/download:", key="view_save_btn",
                            width="stretch")
