@@ -439,9 +439,10 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
 # The app's colour scheme. Exports are always drawn on white for publication.
 UI_PALETTES = {"light": "Light", "dark": "Dark", "navy": "Navy", "warm": "Warm dark",
                "darkyellow": "IBlabSeq Dark Yellow", "gruvbox": "Gruvbox", "green": "Green",
-               "panelyellow": "Light, dark panel (yellow)", "panelblue": "Light, dark panel (blue)"}
+               "panelyellow": "Light, dark panel (yellow)", "panelblue": "Light, dark panel (blue)",
+               "panelduo": "Light blue, dark panel yellow"}
 # light pages: plots are on white anyway (panelyellow / panelblue: white page with the Dark Yellow side panel)
-LIGHT_PALETTES = {"light", "green", "panelyellow", "panelblue"}
+LIGHT_PALETTES = {"light", "green", "panelyellow", "panelblue", "panelduo"}
 THEMES = {}
 for _k, _v in UI_PALETTES.items():
     THEMES[_k] = _v
