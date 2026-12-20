@@ -8,7 +8,7 @@ from typing import Any
 from labseq.paths import user_dir
 
 APP_NAME = "IBlabSeq"
-DEFAULTS: dict[str, Any] = {"theme": "light"}
+DEFAULTS: dict[str, Any] = {"theme": "panelduo"}  # = style.DEFAULT_THEME
 
 
 def _file():

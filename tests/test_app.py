@@ -499,4 +499,8 @@ def test_home_assistant_and_interface(offline_library, monkeypatch):
     at.session_state["ui_cbsafe"] = False
     at.session_state["ui_accent"] = ""
     at.run()
-    assert config.get_option("theme.textColor") is None
+    from labseq import app as app_mod
+    from labseq import style as ST
+
+    # back to the default theme's own text colour (no high-contrast black)
+    assert config.get_option("theme.textColor") == app_mod.ui_options(ST.DEFAULT_THEME).get("theme.textColor")

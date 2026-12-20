@@ -176,7 +176,7 @@ def _prefs() -> dict:
     """Interface settings: the widgets' values when present, else the saved ones."""
     saved = settings.load()
     ss = st.session_state
-    return {"name": ss.get("app_theme") or saved.get("theme", "light"),
+    return {"name": ss.get("app_theme") or saved.get("theme", figure_style.DEFAULT_THEME),
             "accent": ss.get("ui_accent", saved.get("accent", "")) or "",
             "contrast": bool(ss.get("ui_contrast", saved.get("contrast", False))),
             "cb_safe": bool(ss.get("ui_cbsafe", saved.get("cb_safe", False)))}
@@ -190,7 +190,7 @@ def _save_prefs() -> None:
 def theme_picker() -> None:
     with st.popover("Appearance", icon=":material/contrast:", width="stretch"):
         p = _prefs()
-        name = p["name"] if p["name"] in figure_style.THEMES else "light"
+        name = p["name"] if p["name"] in figure_style.THEMES else figure_style.DEFAULT_THEME
         ui._sync("app_palette", figure_style.palette(name))
         ui._sync("app_white_plots", figure_style.white_plots(name))
 

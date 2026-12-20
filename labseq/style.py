@@ -463,12 +463,13 @@ def palette(name: str | None = None) -> str:
 
 def white_plots(name: str | None = None) -> bool:
     return (name or _THEME).endswith("_white_plots")
-_THEME = "light"
+DEFAULT_THEME = "panelduo"  # Ivan, 2026-12-20: light blue page, dark panel with yellow
+_THEME = DEFAULT_THEME
 
 
 def set_theme(name: str) -> None:
     global _THEME
-    _THEME = name if name in THEMES else "light"
+    _THEME = name if name in THEMES else DEFAULT_THEME
 
 
 def theme() -> str:

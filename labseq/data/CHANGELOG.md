@@ -12,6 +12,12 @@
 - **Analysis history**: every analysis shows its settings, outcome, top results and run log. This covers GSEA, enrichment, TF activity, promoter motifs, WGCNA, gene-set scores, GREAT and motifs.
 - **Footprinting**: *Browse…* buttons for each sample's BAM file, and *Match BAM files to samples* from a folder.
 - Notifications have a dark background so they stand out; the Stop button is red.
+- **New default theme**: *Light blue, dark panel yellow*: a white page with blue accents and a dark side panel with yellow selections and logo.
+- Dark-panel themes are easier to read:
+  - the selected item in the side panel, popovers and selected boxes uses dark text with a dark outline;
+  - popover descriptions are darker;
+  - hovering over large buttons and tabs shows a dark outline instead of yellow on grey;
+  - slider numbers are dark and bold.
 
 ## 0.3.0 (December 2026)
 - **IBlabSeq Launcher**: one install line per system creates an *IBlabSeq Launcher* (Mac app, Windows shortcut, Linux menu entry) that always starts the newest version through uv, or a version you pin. It shows what is included with download sizes, an *Include example data* switch, add-ons, and links to the offline app for every system.
