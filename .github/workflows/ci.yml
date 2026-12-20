@@ -1,0 +1,54 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --extra dev
+      - name: Lint
+        run: uv run ruff check labseq tests
+      - name: Test
+        run: uv run pytest -q
+
+  compare-with-r:
+    name: Compare with R (DESeq2, limma-voom)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          channels: conda-forge,bioconda
+          activate-environment: rcmp
+      - name: Install R with DESeq2, limma and edgeR (Bioconda)
+        shell: bash -el {0}
+        run: conda install -y r-base bioconductor-deseq2 bioconductor-limma bioconductor-edger
+      - name: IBlabSeq results on the example
+        run: uv run python packaging/rcompare/compare.py prepare rcmp
+      - name: The same in R
+        shell: bash -el {0}
+        run: Rscript packaging/rcompare/run_r.R rcmp
+      - name: Agreement
+        run: uv run python packaging/rcompare/compare.py check rcmp
