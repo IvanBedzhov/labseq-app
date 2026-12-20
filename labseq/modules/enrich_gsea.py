@@ -41,7 +41,10 @@ class EnrichGSEA(Module):
         if st.button("Run GSEA", type="primary", icon=":material/play_arrow:", key="gsea_run"):
             ranking = res.ranking(by=gene_key(res, sets))
             ws.put("gsea", name, ui.long_task("Running GSEA", gsea_prerank, ranking, sets, lib, name, int(perms),
-                                              int(min_size), int(max_size), estimate=max(10, len(sets) * perms / 4e4)))
+                                              int(min_size), int(max_size), estimate=max(10, len(sets) * perms / 4e4)),
+                   settings={"comparison": res.name, "gene set library": lib, "gene sets in library": len(sets),
+                             "permutations": int(perms), "smallest set": int(min_size), "largest set": int(max_size),
+                             "ranking": "sign(log2FC) × −log10(p)", "genes ranked": int(len(ranking)), "seed": 42})
             st.rerun()
 
         r = ws.store("gsea").get(name)

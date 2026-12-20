@@ -48,7 +48,9 @@ class SignatureScores(Module):
                 ws.cache[key] = ui.long_task("Scoring gene sets", SC.score_sets, values, ws.counts.gene_names,
                                              {t: sets[t] for t in terms}, method, int(min_size),
                                              estimate=3 + len(terms) * (0.5 if method == "zscore" else 2))
-                ws.put("scores", f"{method}: {', '.join(terms)[:60]}", ws.cache[key])
+                ws.put("scores", f"{method}: {', '.join(terms)[:60]}", ws.cache[key], settings={
+                    "gene set library": lib, "gene sets": list(terms), "method": SC.METHODS.get(method, method),
+                    "expression": transform, "smallest set": int(min_size), "compare groups in": g_by})
             except ValueError as e:
                 st.error(str(e))
         scores = ws.cache.get(key)

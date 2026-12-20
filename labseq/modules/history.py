@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import streamlit as st
 
 from labseq import history as H
@@ -28,9 +29,26 @@ class History(Module):
             pick = st.selectbox("Entry", list(labels)[::-1], format_func=labels.get, key="hist_pick")
             e = items[pick - 1]
             with st.container(border=True):
-                if e.get("params"):
+                st.markdown(f"**{e['name']}**  \n:gray[{H.KINDS.get(e['kind'].split('@')[0], e['kind'])}, "
+                            f"{e['time']:%d %b %Y, %H:%M}]")
+                if e.get("summary"):
+                    st.markdown(f"**Outcome:** {e['summary']}")
+                left, right = st.columns([3, 2])
+                params = H.readable(e.get("params", {}))
+                with left:
                     st.markdown("**Settings**")
-                    st.json({k: v for k, v in e["params"].items() if v not in (None, [], "")}, expanded=False)
+                    if params:
+                        st.dataframe(pd.DataFrame({"Setting": list(params), "Value": list(params.values())}),
+                                     hide_index=True, width="stretch")
+                    else:
+                        st.caption("Not recorded for this analysis (it was run before the history kept them).")
+                with right:
+                    if e.get("top"):
+                        st.markdown("**Top results**")
+                        st.markdown("\n".join(f"{i}. {t}" for i, t in enumerate(e["top"], 1)))
+                    if e.get("log"):
+                        with st.expander("Run log", icon=":material/receipt_long:"):
+                            st.code("\n".join(e["log"]), language=None)
                 c = st.columns(3)
                 can = H.can_rerun(e)
                 if c[0].button("Re-run on the current data", type="primary", icon=":material/replay:",

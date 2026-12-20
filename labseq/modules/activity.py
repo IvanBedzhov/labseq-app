@@ -69,7 +69,10 @@ class Activity(Module):
                     return {"table": tbl, "samples": smp, "net": m, "n_edges": len(net), "kind": kind,
                             "organism": org_label, "min_targets": int(min_n)}
 
-                ws.put("activity", name, ui.long_task("Scoring activities", job, estimate=20))
+                ws.put("activity", name, ui.long_task("Scoring activities", job, estimate=20),
+                       settings={"comparison": res.name, "network": {**A.NETWORKS, "upload": "own table"}.get(kind, kind),
+                                 "organism": org_label, "min. targets": int(min_n),
+                                 "file": getattr(upload, "name", None)})
                 st.rerun()
             except (RuntimeError, ValueError) as e:
                 st.error(str(e))
@@ -172,7 +175,11 @@ def _promoters(self, ws: Workspace, res) -> None:
                              motifs, int(up), int(down), fasta.strip() or None, float(strict), int(n_bg),
                              name=name, estimate=60)
             r.table = PR.tf_expression(r.table, res.table)
-            ws.put("promoter_motifs", name, r)
+            ws.put("promoter_motifs", name, r, settings={
+                "comparison": res.name, "genes": f"{direction} ({len(target):,})", "organism": org,
+                "genome": build, "promoter": f"−{up} to +{down} bp around the TSS", "match strictness": float(strict),
+                "background genes": min(len(background), int(n_bg)), "motifs": len(motifs),
+                "genome FASTA": fasta.strip() or "downloaded promoter bases"})
         except Exception as e:  # noqa: BLE001
             ui.problem(e, what="The promoter motifs could not be found")
     if len(target) < 5:

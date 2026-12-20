@@ -134,3 +134,38 @@ ui.figure(ws, "demo", go.Figure(go.Scatter(y=list(range(int(n))))), lambda: None
     next(b for b in at.button if b.label == "Update in report").click().run()
     assert len(ws.report["demo"].figure.data[0].y) == 5
     ws.report.pop("demo", None)
+
+
+def test_history_details_for_gsea():
+    from streamlit.testing.v1 import AppTest
+
+    from labseq import history as H
+    from labseq.analysis.deseq import DESettings, run_de
+    from labseq.analysis.enrichment import gsea_prerank
+    from labseq.app import workspace
+    from labseq.core.io import example_dataset
+
+    ws = workspace()
+    cd, samples = example_dataset()
+    ws.set_data(cd, samples)
+    f = ws.factor_columns()[0]
+    lv = sorted(samples[f].astype(str).unique())
+    de = run_de(cd.counts, samples, DESettings(f, lv[0], lv[1]), cd.gene_names)
+    ranking = de.ranking(by="gene_name").dropna()
+    genes = list(ranking.index)
+    sets = {f"set{i}": genes[i * 40:(i + 1) * 40] for i in range(6)}
+    r = gsea_prerank(ranking, sets, "toy", "toy", 100, 15, 500)
+    ws.put("gsea", "toy", r, settings={"gene set library": "toy", "permutations": 100, "smallest set": 15})
+    e = H.entries(ws)[-1]
+    assert e["params"]["permutations"] == 100 and "significant" in e["summary"] and e["top"] and e["log"]
+    assert H.readable({"a_b": [1, 2], "c": None, "d": 0.5}) == {"a b": "1, 2", "d": "0.5"}
+    at = AppTest.from_string("""
+from labseq.app import workspace
+from labseq.modules.history import MODULE
+MODULE.render(workspace())
+""", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert any("Outcome" in m.value for m in at.markdown)
+    tbl = [d.value for d in at.dataframe if "Setting" in d.value.columns]
+    assert tbl and "permutations" in set(tbl[0]["Setting"])
+    ws.set_data(None, None)

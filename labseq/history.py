@@ -49,19 +49,82 @@ def _widgets() -> dict:
         return {}
 
 
-def record(ws, kind: str, name: str, obj: Any = None, summary: str = "") -> None:
-    page = ws.ui.get("page_id", "")
-    if not summary and obj is not None and hasattr(obj, "summary"):
-        try:
+def _summary(obj: Any) -> str:
+    """One line on the outcome, for any result type."""
+    try:
+        if hasattr(obj, "summary") and callable(obj.summary):
             s = obj.summary()
             if isinstance(s, dict) and {"up", "down"} <= set(s):
-                summary = f"{s['up']:,} up, {s['down']:,} down"
-        except Exception:  # noqa: BLE001
-            summary = ""
+                return f"{s['up']:,} up, {s['down']:,} down"
+        t = obj.get("table") if isinstance(obj, dict) else getattr(obj, "table", None)
+        if t is not None and hasattr(t, "columns") and len(t):
+            for col in ("padj", "fdr", "FDR", "p_adj"):
+                if col in t.columns:
+                    sig = int((t[col] < 0.05).sum())
+                    out = f"{sig:,} of {len(t):,} significant ({'FDR' if col.lower() == 'fdr' else 'adjusted p'} < 0.05)"
+                    if "NES" in t.columns and sig:
+                        s_ = t[t[col] < 0.05]
+                        out += f": {int((s_['NES'] > 0).sum()):,} up, {int((s_['NES'] < 0).sum()):,} down"
+                    return out
+            return f"{len(t):,} rows"
+        sizes = getattr(obj, "sizes", None)
+        if sizes is not None and len(sizes):
+            return f"{len(sizes)} modules"
+    except Exception:  # noqa: BLE001 - a summary is a nicety
+        return ""
+    return ""
+
+
+def _top(obj: Any, n: int = 5) -> list[str]:
+    """The first few rows' names (top terms, factors, motifs), as shown on the result's page."""
+    t = obj.get("table") if isinstance(obj, dict) else getattr(obj, "table", None)
+    try:
+        if t is not None and hasattr(t, "index") and len(t):
+            for col in ("term", "name", "Term", "source", "motif"):
+                if col in t.columns:
+                    return [str(x) for x in t[col].head(n)]
+            return [str(x) for x in t.index[:n]]
+    except Exception:  # noqa: BLE001
+        return []
+    return []
+
+
+def record(ws, kind: str, name: str, obj: Any = None, summary: str = "", settings: dict | None = None) -> None:
+    page = ws.ui.get("page_id", "")
+    params = _params(obj)
+    if settings:
+        params = {**params, **{k: v for k, v in settings.items() if v is not None}}
+    log = getattr(obj, "log", None)
     entries(ws).append({"time": datetime.now(), "kind": kind, "name": name, "page": page, "assay": ws.assay,
-                        "params": _params(obj), "widgets": _widgets(), "summary": summary,
+                        "params": params, "widgets": _widgets(), "summary": summary or _summary(obj),
+                        "top": _top(obj) if kind.split("@")[0] not in ("de", "cde") else [],
+                        "log": [str(x) for x in log][:40] if isinstance(log, (list, tuple)) else [],
                         "excluded": sorted(getattr(ws, "excluded", set()))})
     del entries(ws)[:-500]
+
+
+KINDS = {"de": "Differential expression", "cde": "Differential peaks", "gsea": "GSEA", "ora": "Over-representation",
+         "activity": "TF & pathway activity", "promoter_motifs": "Motifs in promoters", "modules": "WGCNA modules",
+         "scores": "Gene set scores", "great": "GREAT", "motifs": "Motif enrichment", "batch": "Batch correction",
+         "genelists": "Gene list"}
+
+
+def readable(params: dict) -> dict[str, str]:
+    """Settings as short text (lists joined, long values cut, empty ones left out)."""
+    out = {}
+    for k, v in params.items():
+        if v is None or v == [] or v == "" or v == {}:
+            continue
+        if isinstance(v, (list, tuple)):
+            txt = ", ".join(map(str, v[:12])) + (f" … (+{len(v) - 12})" if len(v) > 12 else "")
+        elif isinstance(v, dict):
+            txt = ", ".join(f"{a}: {b}" for a, b in list(v.items())[:8])
+        elif isinstance(v, float):
+            txt = f"{v:g}"
+        else:
+            txt = str(v)
+        out[str(k).replace("_", " ")] = txt if len(txt) <= 160 else txt[:157] + "…"
+    return out
 
 
 def can_rerun(entry: dict) -> bool:
@@ -111,8 +174,9 @@ RERUN.update({"de": _rerun_de, "cde": _rerun_cde})
 def table(ws):
     import pandas as pd
 
-    rows = [{"When": e["time"].strftime("%d %b %H:%M"), "Analysis": e["kind"].split("@")[0],
+    rows = [{"When": e["time"].strftime("%d %b %H:%M"), "Analysis": KINDS.get(e["kind"].split("@")[0], e["kind"].split("@")[0]),
              "Dataset": e["kind"].split("@")[1] if "@" in e["kind"] else e.get("assay", ""),
+             "Settings": "; ".join(f"{k} {v}" for k, v in list(readable(e.get("params", {})).items())[:4]),
              "Result": e["name"], "Outcome": e.get("summary", ""),
              "Samples left out": ", ".join(e.get("excluded", []))} for e in entries(ws)]
     return pd.DataFrame(rows)

@@ -65,7 +65,11 @@ class Coexpression(Module):
                 ui.problem(e, what="The co-expression network could not be built")
                 return
             ws.cache[key] = res
-            ws.put("modules", f"{len(res.sizes)} modules (power {res.power})", res)
+            ws.put("modules", f"{len(res.sizes)} modules (power {res.power})", res, settings={
+                "genes": f"{args[0]:,} most variable" if args[0] < len(values) else f"all {len(values):,} expressed",
+                "soft-threshold power": res.power if args[1] else f"{res.power} (automatic)",
+                "network": "signed" if args[2] else "unsigned", "smallest module": args[3], "deepSplit": args[7],
+                "merge eigengenes above": round(1 - args[5], 3), "expression": "VST", "samples": values.shape[1]})
         res = ws.cache.get(key)
         if res is None:
             return

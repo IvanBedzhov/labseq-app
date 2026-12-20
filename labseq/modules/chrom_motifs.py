@@ -93,7 +93,10 @@ class ChromMotifs(Module):
                     res = ui.long_task("Scanning motifs", MO.motif_enrichment, seqs, regions, motifs, int(width),
                                        background, 2, rel / 100, int(mx), 0, name, estimate=40)
                     res.settings["tax"] = tax
-                    CU.store(ws, "motifs")[f"{name} ({tax})"] = res
+                    ws.put(ws.chrom_kind("motifs"), f"{name} ({tax})", res, settings={
+                        "peaks": f"{name} ({len(regions):,})", "compared with": bg, "width (bp)": int(width),
+                        "match threshold (%)": int(rel), "at most peaks": int(mx), "motif collection": tax,
+                        "motifs": len(motifs)})
                     st.session_state[f"{k}_res"] = f"{name} ({tax})"
                 except ValueError as e:
                     st.info(str(e), icon=":material/info:")
