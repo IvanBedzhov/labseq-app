@@ -169,3 +169,36 @@ MODULE.render(workspace())
     tbl = [d.value for d in at.dataframe if "Setting" in d.value.columns]
     assert tbl and "permutations" in set(tbl[0]["Setting"])
     ws.set_data(None, None)
+
+
+def test_match_bams(tmp_path):
+    from labseq.modules.chrom_motifs import match_bams
+
+    for n in ["WT_1.mLb.clN.sorted.bam", "WT_10.mLb.clN.sorted.bam", "KO_1.bam", "other.bam", "WT_1.bam.bai"]:
+        (tmp_path / n).write_bytes(b"")
+    got = match_bams(str(tmp_path), ["WT_1", "WT_10", "KO_1", "KO_2"])
+    assert set(got) == {"WT_1", "WT_10", "KO_1"}
+    assert got["WT_1"].endswith("WT_1.mLb.clN.sorted.bam") and got["WT_10"].endswith("WT_10.mLb.clN.sorted.bam")
+    assert match_bams(str(tmp_path / "nope"), ["WT_1"]) == {}
+
+
+def test_footprint_tab_with_bam_paths():
+    from labseq.app import workspace
+    from tests.test_chromatin import no_errors, page
+
+    ws = workspace()
+    ws.chrom.clear()
+    ws.assay = "atac"
+    at = page("chrom_import", "atac").run()
+    next(b for b in at.button if b.label == "Load example data").click().run()
+    at = page("chrom_motifs", "atac").run()
+    at.selectbox(key="chrom_atac_mo_set").set_value("All consensus peaks").run()
+    at.number_input(key="chrom_atac_mo_max").set_value(150).run()
+    next(b for b in at.button if b.label == "Find motifs").click().run()
+    no_errors(at)
+    seg = next(w for w in at.get("button_group") if w.key and w.key.endswith("_view"))
+    seg.set_value("Footprints").run()
+    no_errors(at)
+    labels = [t.label for t in at.text_input]
+    assert "Folder with the BAM files" in labels and len(labels) >= 5  # the folder + one box per sample
+    assert sum(b.label == "Browse…" for b in at.button) >= 5
