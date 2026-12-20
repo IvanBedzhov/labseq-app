@@ -287,7 +287,11 @@ def help_panel(ws) -> None:
             bad = int((res[""] == "❌").sum())
             (st.error if bad else st.success)(f"{bad} problem(s) found." if bad else "Everything this app needs is "
                                               "in place.", icon=":material/fact_check:")
-            st.dataframe(res, hide_index=True, width="stretch")
+            # a plain table: in popovers opened from a dark side panel, the data grid would be drawn dark
+            rows = ["| " + " | ".join(str(c) or " " for c in res.columns) + " |",
+                    "|" + "---|" * len(res.columns)]
+            rows += ["| " + " | ".join(str(v).replace("|", "/") for v in r) + " |" for r in res.itertuples(index=False)]
+            st.markdown("\n".join(rows))
     elif t == "Report a problem":
         st.caption("Describe what happened, download the report (versions, checks and the app's log; none of your "
                    "data) and send it with the GitHub form or by e-mail to the lab's bioinformatics contact.")

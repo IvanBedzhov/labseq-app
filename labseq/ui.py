@@ -141,6 +141,14 @@ section[data-testid="stSidebar"] div[data-testid="stCaptionContainer"] p {{ colo
 {pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: {ink} !important; }}
 {pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #4a4a4f !important; }}
 {pop} hr {{ border-color: #e4e4e7; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {{ background: #e3f3e8 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {{ background: #fde7e7 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {{ background: #fff3d1 !important; }}
+{pop} div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) {{ background: #e5effa !important; }}
+{pop} [data-testid="stAlertContentSuccess"], {pop} [data-testid="stAlertContentSuccess"] * {{ color: #0b5d2a !important; }}
+{pop} [data-testid="stAlertContentError"], {pop} [data-testid="stAlertContentError"] * {{ color: #8a1c1c !important; }}
+{pop} [data-testid="stAlertContentWarning"], {pop} [data-testid="stAlertContentWarning"] * {{ color: #6b4a00 !important; }}
+{pop} [data-testid="stAlertContentInfo"], {pop} [data-testid="stAlertContentInfo"] * {{ color: #0b3d6b !important; }}
 {pop} div[data-testid="stExpander"] details, {pop} div[data-testid="stExpander"] summary {{ background: #ffffff;
   border-color: #d9d9dc; }}
 /* accent fills: readable text and a dark outline */

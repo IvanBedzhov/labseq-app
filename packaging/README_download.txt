@@ -26,8 +26,8 @@ macOS (Apple silicon "M1/M2/M3/M4" = macos-arm64 download; older Intel Macs = ma
      If there is no "Open" button: open System Settings > Privacy & Security, scroll down to the
      line about IBlabSeq and click "Open Anyway", then confirm.
   4. Afterwards, double-click as usual. Your web browser opens the app after up to a minute.
-     Double-clicking again while it runs just shows it again. It stops by itself 30 minutes after
-     you close its browser tab.
+     Double-clicking again while it runs just shows it again. It stops by itself shortly after
+     you close its window or browser tab (save your project first).
   If nothing happens at all (no browser after a few minutes), macOS is still holding the app as
   "not approved". Open Terminal and run, for this app only:
        xattr -dr com.apple.quarantine /Applications/IBlabSeq.app
