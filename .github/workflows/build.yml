@@ -1,8 +1,8 @@
 name: Portable app
 
-# Builds the double-click app for Windows, macOS and Linux.
-# - every push to main and manual runs: downloadable from the run's "Artifacts"
-# - tags like v0.1.0: also published on the Releases page
+# Every push to main and manual run: the wheel + downloadable launchers, and the launcher installed and started on
+# Windows, macOS and Linux. Releases (beta_release / stable_release) publish the wheel, example data and launchers.
+# The offline double-click apps (PyInstaller, with the click-through test) are built only with full_build or a v* tag.
 on:
   push:
     branches: [main]
@@ -18,6 +18,10 @@ on:
         default: false
       stable_release:
         description: "Publish this build as the stable release v<version> (run it on main)"
+        type: boolean
+        default: false
+      full_build:
+        description: "Also build the offline apps (Windows, Mac, Linux) and click through them; for releases meant for other users"
         type: boolean
         default: false
       clickthrough:
@@ -39,7 +43,11 @@ env:
 
 jobs:
   build:
-    if: inputs.add_launchers_to == ''
+    # The offline (PyInstaller) apps: only for a pushed v* tag or a manual run with full_build. While Ivan is the
+    # only tester (2026-12-20), releases are the wheel + launchers; changes are checked by the launcher job below.
+    if: >-
+      inputs.add_launchers_to == '' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_build))
     strategy:
       fail-fast: false
       matrix:
