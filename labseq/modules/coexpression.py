@@ -23,12 +23,39 @@ def _stars(p: float) -> str:
     return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else ""
 
 
+def _wgcna_seconds(n_genes: int, block: int) -> float:
+    """Rough run time (measured: 15,000 genes in 3 blocks of 5,000 took ~40 s on a laptop)."""
+    per = min(n_genes, block)
+    n_blocks = -(-n_genes // per) if per else 1
+    return 10 + n_blocks * (per / 1000) ** 2 * 0.5 + n_genes / 1000 * 0.6
+
+
 def _settings(ws: Workspace) -> tuple[str, tuple] | None:
     ui.undo_reset("cx_", st.columns([1, 2])[0],
-                  keys=("cx_n", "cx_power", "cx_min", "cx_deep", "cx_signed", "cx_merge"))
+                  keys=("cx_scope", "cx_n", "cx_block", "cx_power", "cx_min", "cx_deep", "cx_signed", "cx_merge"))
+    scope = st.segmented_control("Genes", ["Most variable genes", "Whole transcriptome"], key="cx_scope",
+                                 default="Most variable genes",
+                                 help="Whole transcriptome: every expressed gene, built in blocks of correlated genes "
+                                      "like R's blockwiseModules, so it fits in memory.") or "Most variable genes"
+    whole = scope == "Whole transcriptome"
     c = st.columns(5)
-    n_genes = c[0].number_input("Most variable genes", 500, 10000, 2000, 500, key="cx_n",
-                                help="More genes take longer (time grows with the square).")
+    if whole:
+        n_expr = len(transformed(ws, 10, "vst"))
+        block = c[0].selectbox("Block size (genes)", [3000, 4000, 5000, 6000, 8000, 10000], 2, key="cx_block",
+                               help="Genes are split into blocks of correlated genes; each block gets its own network "
+                                    "and gene tree, then modules are merged across blocks. Bigger blocks are closer "
+                                    "to one network but need more memory (memory grows with the square).")
+        n_genes = 0
+        n_blocks = max(1, -(-n_expr // int(block)))
+        secs = _wgcna_seconds(n_expr, int(block))
+        st.caption(f"All {n_expr:,} expressed genes (at least 10 reads in total) in about {n_blocks} block"
+                   f"{'s' if n_blocks > 1 else ''}: roughly {'under a minute' if secs < 60 else f'{secs / 60:.0f} min'} "
+                   f"and {RS.estimate_wgcna(min(n_expr, int(block)), ws.active_counts().shape[1]):.1f} GB of memory.")
+    else:
+        block = 10000
+        n_genes = c[0].number_input("Most variable genes", 500, 10000, 2000, 500, key="cx_n",
+                                    help="More genes take longer (time grows with the square). For every expressed "
+                                         "gene, pick Whole transcriptome.")
     power = c[1].number_input("Soft-threshold power (0 = automatic)", 0, 30, 0, key="cx_power",
                               help=ui.HELP["soft power"])
     min_size = c[2].number_input("Smallest module", 10, 500, 30, key="cx_min")
@@ -37,9 +64,10 @@ def _settings(ws: Workspace) -> tuple[str, tuple] | None:
     signed = c[4].toggle("Signed network", True, key="cx_signed",
                          help="Signed: genes in a module go up together. Unsigned also groups opposite genes.")
     merge = st.slider("Merge modules whose eigengenes correlate above", 0.6, 1.0, 0.75, 0.05, key="cx_merge")
-    key = (f"cx::{int(n_genes)}::{int(power)}::{int(min_size)}::{deep}::{signed}::{merge}::"
+    key = (f"cx::{int(n_genes)}::{int(block)}::{int(power)}::{int(min_size)}::{deep}::{signed}::{merge}::"
            f"{'_'.join(sorted(ws.excluded))}")
-    return key, (int(n_genes), int(power) or None, signed, int(min_size), 0.99, round(1 - merge, 3), None, int(deep))
+    return key, (int(n_genes), int(power) or None, signed, int(min_size), 0.99, round(1 - merge, 3), None, int(deep),
+                 int(block))
 
 
 class Coexpression(Module):
@@ -58,15 +86,19 @@ class Coexpression(Module):
         if st.button("Find modules", type="primary", icon=":material/play_arrow:", key="cx_run"):
             values = transformed(ws, 10, "vst")
             try:
+                n_use = min(args[0] or len(values), len(values))
+                per_block = min(n_use, args[8])
                 res = ui.long_task("Building the WGCNA network", CX.find_modules, values, ws.counts.gene_names,
-                                   *args[:6], deep_split=args[7], estimate=10 + (args[0] / 1000) ** 2 * 4,
-                                   memory_gb=RS.estimate_wgcna(int(args[0]), values.shape[1]))
+                                   *args[:6], deep_split=args[7], block_size=args[8],
+                                   estimate=_wgcna_seconds(n_use, args[8]),
+                                   memory_gb=RS.estimate_wgcna(per_block, values.shape[1]))
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="The co-expression network could not be built")
                 return
             ws.cache[key] = res
             ws.put("modules", f"{len(res.sizes)} modules (power {res.power})", res, settings={
-                "genes": f"{args[0]:,} most variable" if args[0] < len(values) else f"all {len(values):,} expressed",
+                "genes": f"{args[0]:,} most variable" if args[0] and args[0] < len(values)
+                else f"all {len(values):,} expressed", "blocks": len(res.blocks) or 1,
                 "soft-threshold power": res.power if args[1] else f"{res.power} (automatic)",
                 "network": "signed" if args[2] else "unsigned", "smallest module": args[3], "deepSplit": args[7],
                 "merge eigengenes above": round(1 - args[5], 3), "expression": "VST", "samples": values.shape[1]})
@@ -94,8 +126,16 @@ class Coexpression(Module):
                               "0.8) while keeping enough connections (mean connectivity).")
             bars = {"Dynamic tree cut": res.dynamic.values, "Merged modules": res.genes["module"].values} \
                 if res.dynamic is not None else {"Modules": res.genes["module"].values}
-            ui.figure(ws, "cx_dendro", P.module_dendrogram(res.linkage, bars),
-                      lambda: S.module_dendrogram(res.linkage, bars), section=SECTION,
+            z_link = res.linkage
+            blocks = getattr(res, "blocks", None) or []
+            if blocks:
+                b = st.selectbox("Gene tree of block", range(len(blocks)), key="cx_tree_block",
+                                 format_func=lambda i: f"Block {i + 1} ({len(blocks[i]['genes']):,} genes, "
+                                                       f"{blocks[i]['n_modules']} modules before merging)")
+                z_link = blocks[b]["linkage"]
+                bars = {k_: np.asarray(v_)[blocks[b]["genes"]] for k_, v_ in bars.items()}
+            ui.figure(ws, "cx_dendro", P.module_dendrogram(z_link, bars),
+                      lambda: S.module_dendrogram(z_link, bars), section=SECTION,
                       title="Gene dendrogram and module colours",
                       caption="Genes clustered on topological overlap dissimilarity (1 - TOM). The colour bars show "
                               "the modules found by the dynamic tree cut and after merging similar modules; grey "

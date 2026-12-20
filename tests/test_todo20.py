@@ -202,3 +202,82 @@ def test_footprint_tab_with_bam_paths():
     labels = [t.label for t in at.text_input]
     assert "Folder with the BAM files" in labels and len(labels) >= 5  # the folder + one box per sample
     assert sum(b.label == "Browse…" for b in at.button) >= 5
+
+
+def _modules_data(n_genes=1500, n=20, seed=3):
+    rng = np.random.default_rng(seed)
+    fs = [rng.normal(size=n) for _ in range(5)]
+    rows, k = [], 0
+    for f in fs:
+        for _ in range(150):
+            rows.append(f + rng.normal(scale=0.4, size=n))
+            k += 1
+    rows += [rng.normal(size=n) for _ in range(n_genes - k)]
+    return pd.DataFrame(rows, index=[f"g{i}" for i in range(n_genes)], columns=[f"s{i}" for i in range(n)]), fs
+
+
+def test_tom_subset_matches_pywgcna():
+    from labseq.analysis import coexpression as CX
+
+    v, _ = _modules_data()
+    v = v.iloc[list(range(100)) + list(range(1400, 1500))]
+    W = CX._pywgcna()
+    with CX._quiet():
+        adj = np.asarray(W.adjacency(v.T, power=6, adjacencyType="signed"), float)
+        tom = np.asarray(W.TOMsimilarity(adj, TOMType="signed"), float)
+    z = CX._unit_rows(v)
+    rows = np.array([0, 5, 30, 160, 199])
+    got = CX.tom_subset(z, rows, 6, True)
+    assert np.allclose(got, tom[np.ix_(rows, rows)], atol=1e-4)
+    mods = np.zeros(200, int)
+    mods[:100] = 1
+    kin, ktot = CX._connectivity(z, mods, 6, True, chunk=37)
+    np.fill_diagonal(adj, 0)
+    assert np.allclose(ktot, adj.sum(axis=1), atol=1e-3)
+    assert np.allclose(kin[:100], adj[:100, :100].sum(axis=1), atol=1e-3)
+
+
+def test_wgcna_whole_transcriptome_blockwise():
+    from labseq.analysis import coexpression as CX
+
+    v, fs = _modules_data()
+    blocks = CX.preblocks(CX._unit_rows(v), 500)
+    assert sum(len(b) for b in blocks) == len(v) and max(len(b) for b in blocks) <= 550
+    res = CX.find_modules(v, pd.Series(v.index, index=v.index), n_genes=0, power=6, min_size=20,
+                          merge=0.25, block_size=500)
+    assert len(res.genes) == len(v) and len(res.blocks) >= 3
+    mod_of = res.genes.set_index("gene_id")["module"]
+    planted = [mod_of[[f"g{i}" for i in range(j * 150, (j + 1) * 150)]].mode()[0] for j in range(5)]
+    assert all(p > 0 for p in planted) and len(set(planted)) == 5  # each planted group is its own module
+    # each planted group mostly in one module even when its genes sit in different blocks (merged across blocks)
+    for j, p in enumerate(planted):
+        assert (mod_of[[f"g{i}" for i in range(j * 150, (j + 1) * 150)]] == p).mean() > 0.8
+    assert "blockwise" in res.log[0] and res.module_tom is not None and res.hub_tom is not None
+    assert res.edges is not None and len(res.edges) and res.mds is not None
+    assert (res.genes["kWithin"] <= res.genes["kTotal"] + 1e-6).all()
+
+
+def test_wgcna_page_whole_transcriptome():
+    from labseq.app import workspace
+    from labseq.core.io import CountData, example_dataset
+    from tests.test_app import no_errors, page
+
+    ws = workspace()
+    cd, samples = example_dataset()
+    top = cd.counts.sum(axis=1).sort_values(ascending=False).index[:4000]
+    ws.set_data(CountData(cd.counts.loc[top], cd.gene_names), samples)
+    at = page("coexpression").run()
+    at.get("button_group")[0].set_value("Whole transcriptome").run()
+    no_errors(at)
+    assert any("All 4,000 expressed genes" in c.value for c in at.caption)
+    at.selectbox(key="cx_block").set_value(3000).run()
+    at.button(key="cx_run").click().run()
+    no_errors(at)
+    (mods,) = ws.store("modules").values()
+    assert len(mods.genes) == 4000 and len(mods.blocks) == 2
+    keys = {c.key for c in at.get("plotly_chart")}
+    for k in ("plot_cx_dendro", "plot_cx_tom", "plot_cx_mtom", "plot_cx_mds", "plot_cx_hubtom", "plot_cx_net_1"):
+        assert k in keys, k
+    at.selectbox(key="cx_tree_block").set_value(1).run()
+    no_errors(at)
+    ws.set_data(None, None)

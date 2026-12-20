@@ -81,6 +81,7 @@ class ModuleResult:
     hub_tom: pd.DataFrame | None = None  # TOM between the top hub genes of every module
     edges: pd.DataFrame | None = None  # a, b, tom, module: each module gene's strongest TOM partners (Cytoscape)
     module_hub_tom: dict | None = None  # module -> TOM among its 60 highest-kME genes (hub network)
+    blocks: list[dict] = field(default_factory=list)  # blockwise runs: per block its gene positions and gene tree
 
     @property
     def sizes(self) -> pd.Series:
@@ -152,7 +153,7 @@ def _kwithin(adj: np.ndarray, mods: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 
 def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 2000, power: int | None = None,
                  signed: bool = True, min_size: int = 30, cut_height: float = 0.99, merge: float = 0.25,
-                 progress=None, deep_split: int = 2) -> ModuleResult:
+                 progress=None, deep_split: int = 2, block_size: int = 5000) -> ModuleResult:
     """WGCNA co-expression modules (PyWGCNA) from log-scale expression (genes x samples).
 
     Soft threshold (pickSoftThreshold), signed/unsigned adjacency, topological overlap (TOMsimilarity), average
@@ -170,8 +171,11 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     if values.shape[1] < 6:
         raise ValueError("Co-expression modules need at least 6 samples (15 or more is better).")
     var = values.var(axis=1).sort_values(ascending=False)
-    v = values.loc[var.index[: min(n_genes, len(var))]]
+    v = values.loc[var.index[: min(n_genes, len(var)) if n_genes else len(var)]]  # n_genes 0 = all genes
     v = v[v.std(axis=1) > 0]
+    if len(v) > block_size:
+        return _blockwise(v, gene_names, power, signed, min_size, merge, step, deep_split, block_size,
+                          whole=not n_genes or n_genes >= len(var))
     X = v.T  # samples x genes, as WGCNA wants
     net = "signed" if signed else "unsigned"
     step(0.05, "loading WGCNA")
@@ -265,6 +269,221 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     step(1.0, "done")
     return ModuleResult(genes, me, pw, fit, signed, z, list(leaves_list(z)), log, dynamic, tom_sub,
                         module_tom=mtom, mds=mds, hub_tom=hub_tom, edges=edges, module_hub_tom=mh_tom)
+
+
+def _unit_rows(v: pd.DataFrame) -> np.ndarray:
+    """Genes x samples, centred and scaled to length 1: the correlation of two genes is the dot product."""
+    x = v.to_numpy(dtype=np.float64)
+    x = x - x.mean(axis=1, keepdims=True)
+    return x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-12)
+
+
+def _adj_rows(z: np.ndarray, rows: np.ndarray, power: int, signed: bool) -> np.ndarray:
+    """Adjacency of the genes ``rows`` to every gene (self-adjacency 0), as WGCNA: ((1 + r) / 2)^power signed,
+    |r|^power unsigned."""
+    c = np.clip(z[rows] @ z.T, -1, 1)
+    a = ((1 + c) / 2) ** power if signed else np.abs(c) ** power
+    a[np.arange(len(rows)), rows] = 0
+    return a.astype(np.float32)
+
+
+def tom_subset(z: np.ndarray, rows, power: int, signed: bool) -> np.ndarray:
+    """Exact topological overlap among a few genes, with shared neighbours counted over the whole network
+    (TOM_ij = (sum_u a_iu a_uj + a_ij) / (min(k_i, k_j) + 1 - a_ij)); needs only these genes' rows."""
+    rows = np.asarray(rows, dtype=int)
+    a = _adj_rows(z, rows, power, signed).astype(np.float64)
+    k = a.sum(axis=1)
+    shared = a @ a.T
+    a_ss = a[:, rows]
+    tom = (shared + a_ss) / (np.minimum.outer(k, k) + 1 - a_ss)
+    np.fill_diagonal(tom, 1.0)
+    return tom
+
+
+def _connectivity(z: np.ndarray, mods: np.ndarray, power: int, signed: bool, chunk: int = 1500):
+    """kWithin and kTotal over the whole network, a chunk of genes at a time (never the full matrix)."""
+    n = len(z)
+    kin, ktot = np.zeros(n), np.zeros(n)
+    for a0 in range(0, n, chunk):
+        rows = np.arange(a0, min(n, a0 + chunk))
+        a = _adj_rows(z, rows, power, signed)
+        ktot[rows] = a.sum(axis=1)
+        for m in np.unique(mods[rows]):
+            if m <= 0:
+                continue
+            sel = mods[rows] == m
+            kin[rows[sel]] = a[np.ix_(sel, mods == m)].sum(axis=1)
+    return kin, ktot
+
+
+def preblocks(z: np.ndarray, block_size: int, seed: int = 0) -> list[np.ndarray]:
+    """Split genes into blocks of at most ``block_size`` that keep correlated genes together (WGCNA's projective
+    k-means pre-clustering): many small k-means clusters, ordered by their centres' similarity, packed into
+    blocks in that order."""
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.cluster.vq import kmeans2
+
+    n = len(z)
+    k = int(max(2, min(n // 20, 100 * n / block_size)))
+    rng = np.random.default_rng(seed)
+    cent, lab = kmeans2(z, z[rng.choice(n, k, replace=False)], iter=20, minit="matrix", seed=seed)
+    used = [c for c in range(k) if (lab == c).any()]
+    if len(used) > 2:
+        cn = cent[used] / (np.linalg.norm(cent[used], axis=1, keepdims=True) + 1e-12)
+        order = [used[i] for i in leaves_list(linkage(cn, method="average", metric="cosine"))]
+    else:
+        order = used
+    blocks, cur = [], []
+    for c in order:
+        members = list(np.where(lab == c)[0])
+        while members:  # a cluster bigger than a block is split
+            room = block_size - len(cur)
+            cur += members[:room]
+            members = members[room:]
+            if len(cur) >= block_size:
+                blocks.append(np.array(sorted(cur)))
+                cur = []
+    if cur:
+        if blocks and len(cur) < block_size // 4:  # a small remainder joins the smallest block if it fits
+            small = int(np.argmin([len(b) for b in blocks]))
+            if len(blocks[small]) + len(cur) <= block_size * 1.1:
+                blocks[small] = np.array(sorted(list(blocks[small]) + cur))
+                cur = []
+        if cur:
+            blocks.append(np.array(sorted(cur)))
+    return blocks
+
+
+def _merge_close(v: pd.DataFrame, mods: pd.Series, merge: float, rounds: int = 500) -> pd.Series:
+    """Merge the two modules whose eigengenes correlate best until none correlate above 1 - ``merge``."""
+    mods = mods.copy()
+    if not merge or not (mods > 0).sum():
+        return mods
+    for _ in range(rounds):
+        me = eigengenes(v, mods)
+        if len(me) < 2:
+            break
+        c = np.corrcoef(me.values)
+        np.fill_diagonal(c, -1)
+        i, j = np.unravel_index(np.argmax(c), c.shape)
+        if 1 - c[i, j] >= merge:
+            break
+        mods[mods == me.index[j]] = me.index[i]
+    return mods
+
+
+def _blockwise(v: pd.DataFrame, gene_names: pd.Series, power, signed: bool, min_size: int, merge: float, step,
+               deep_split: int, block_size: int, whole: bool) -> ModuleResult:
+    """WGCNA blockwiseModules: one soft-threshold power for all genes, a network, gene tree and tree cut in each
+    block of correlated genes, then modules merged across blocks and kME / connectivity over all genes."""
+    from scipy.cluster.hierarchy import linkage
+    from scipy.spatial.distance import squareform
+
+    net = "signed" if signed else "unsigned"
+    z = _unit_rows(v)
+    step(0.03, "loading WGCNA")
+    W = _pywgcna()
+    step(0.06, "choosing the soft-threshold power (on the most variable genes)")
+    powers = list(range(1, 11)) + list(range(12, 31, 2))
+    with _quiet():
+        auto, sft = W.pickSoftThreshold(v.iloc[:block_size].T, RsquaredCut=0.8, MeanCut=100, powerVector=powers,
+                                        networkType=net)
+    fit = pd.DataFrame({"power": sft["Power"].astype(int), "r2": sft["SFT.R.sq"].astype(float),
+                        "slope": sft["slope"].astype(float), "mean_k": sft["mean(k)"].astype(float),
+                        "median_k": sft["median(k)"].astype(float), "max_k": sft["max(k)"].astype(float)})
+    if power:
+        pw = int(power)
+    elif auto is not None and not (isinstance(auto, float) and np.isnan(auto)):
+        pw = int(auto)
+    else:
+        pw = 12 if signed else 6
+    step(0.1, "splitting the genes into blocks of correlated genes")
+    blocks = preblocks(z, block_size)
+    labels = np.zeros(len(v), dtype=int)
+    info, nxt = [], 1
+    for b, idx in enumerate(blocks):
+        f0 = 0.12 + 0.6 * b / len(blocks)
+        step(f0, f"block {b + 1} of {len(blocks)} ({len(idx):,} genes): adjacency and topological overlap")
+        X = v.iloc[idx].T
+        with _quiet():
+            adj = np.asarray(W.adjacency(X, power=pw, adjacencyType=net), dtype=float)
+            tom = np.asarray(W.TOMsimilarity(adj, TOMType=net), dtype=float)
+        del adj
+        diss = np.clip(1 - tom, 0, 1)
+        del tom
+        np.fill_diagonal(diss, 0)
+        diss = (diss + diss.T) / 2
+        step(f0 + 0.4 / len(blocks), f"block {b + 1} of {len(blocks)}: gene tree and dynamic tree cut")
+        zl = linkage(squareform(np.round(diss, 10), checks=False), method="average")
+        with _quiet():
+            cut = W.cutreeHybrid(dendro=zl, distM=pd.DataFrame(diss), minClusterSize=int(min_size),
+                                 deepSplit=int(deep_split), pamRespectsDendro=False)
+        del diss
+        if isinstance(cut, pd.DataFrame):
+            cut = cut["Name"] if "Name" in cut.columns else cut.iloc[:, 0]
+        lab = np.asarray(cut).astype(int).ravel()
+        for m in sorted(set(lab.tolist()) - {0}):
+            labels[idx[lab == m]] = nxt
+            nxt += 1
+        info.append({"genes": idx, "linkage": zl, "n_modules": int(len(set(lab.tolist()) - {0}))})
+    dynamic = pd.Series(labels, index=v.index)
+    step(0.75, "merging close modules across blocks")
+    mods = _merge_close(v, dynamic, merge)
+    sizes = mods[mods > 0].value_counts()
+    remap = {m: i + 1 for i, m in enumerate(sizes.index)}
+    mods = mods.map(lambda m: remap.get(m, 0)).astype(int)
+    dsz = dynamic[dynamic > 0].value_counts()
+    dynamic = dynamic.map({**{m: i + 1 for i, m in enumerate(dsz.index)}, 0: 0}).astype(int)
+    me = eigengenes(v, mods)
+    step(0.82, "module membership and connectivity over all genes")
+    mv = mods.values
+    kme = np.full(len(v), np.nan)
+    zv = v.sub(v.mean(axis=1), axis=0)
+    for m in me.index:
+        idx = np.where(mv == m)[0]
+        e = me.loc[m].values - me.loc[m].values.mean()
+        x = zv.values[idx]
+        kme[idx] = (x @ e) / (np.sqrt((x ** 2).sum(axis=1)) * np.sqrt((e ** 2).sum()) + 1e-12)
+    kin, ktot = _connectivity(z, mv, pw, signed)
+    genes = pd.DataFrame({"gene_id": v.index, "gene_name": [str(gene_names.get(g, g)) for g in v.index],
+                          "module": mv.astype(int), "color": [color_name(m) for m in mv],
+                          "kME": kme, "kWithin": kin, "kTotal": ktot})
+    step(0.9, "topological overlap summaries (exact, on samples of genes)")
+    rng = np.random.default_rng(0)
+    ids = v.index
+    in_mod = np.where(mv > 0)[0]
+    pick = np.sort(rng.choice(in_mod, size=min(800, len(in_mod)), replace=False)) if len(in_mod) else in_mod
+    tom_sub = pd.DataFrame(tom_subset(z, pick, pw, signed).astype(np.float32), index=ids[pick], columns=ids[pick])
+    per = np.concatenate([rng.choice(np.where(mv == m)[0], min(60, int((mv == m).sum())), replace=False)
+                          for m in sorted(set(mv.tolist()) - {0})]) if len(in_mod) else np.array([], int)
+    mtom = module_tom(tom_subset(z, per, pw, signed), mv[per]) if len(per) else None
+    sm = np.sort(rng.choice(len(v), size=min(1000, len(v)), replace=False))
+    mds = tom_mds(1 - tom_subset(z, sm, pw, signed), ids[sm], mv[sm], n=len(sm), rng=rng)
+    hubs = genes[genes["module"] > 0].sort_values("kME", ascending=False).groupby("module").head(10)
+    hidx = np.array([ids.get_loc(g) for g in hubs["gene_id"]], dtype=int)
+    hub_tom = pd.DataFrame(tom_subset(z, hidx, pw, signed).astype(np.float32), index=hubs["gene_id"].values,
+                           columns=hubs["gene_id"].values) if len(hidx) else None
+    mh_tom, edge_parts = {}, []
+    for m, gm in genes[genes["module"] > 0].sort_values("kME", ascending=False).groupby("module"):
+        top = np.array([ids.get_loc(g) for g in gm["gene_id"].head(300)], dtype=int)
+        t = tom_subset(z, top, pw, signed)
+        mh_tom[int(m)] = pd.DataFrame(t[:60, :60].astype(np.float32), index=ids[top[:60]], columns=ids[top[:60]])
+        edge_parts.append(top_tom_edges(t, ids[top], np.full(len(top), int(m))))
+    edges = pd.concat(edge_parts, ignore_index=True) if edge_parts else None
+    r2 = fit.set_index("power")["r2"].get(pw, np.nan)
+    log = [f"{'All' if whole else 'The'} {len(v):,} {'expressed' if whole else 'most variable'} genes in "
+           f"{len(blocks)} blocks of at most {block_size:,} correlated genes (blockwise WGCNA); {net} network, "
+           f"soft-threshold power {pw} (scale-free fit R² {r2:.2f} on the {min(block_size, len(v)):,} most variable "
+           f"genes{'' if power else ', picked automatically'}); dynamic hybrid tree cut in each block (deepSplit "
+           f"{deep_split}, modules of at least {min_size} genes) found {int(dsz.size)} modules, merged across blocks "
+           f"to {int(sizes.size)} when eigengenes correlate above {1 - merge:.2f}; {int((mv == 0).sum()):,} genes in "
+           "no module (grey). kME and connectivity use all genes; topological overlap plots use exact values for "
+           "samples of genes."]
+    step(1.0, "done")
+    return ModuleResult(genes, me, pw, fit, signed, info[0]["linkage"], [], log, dynamic, tom_sub,
+                        module_tom=mtom, mds=mds, hub_tom=hub_tom, edges=edges, module_hub_tom=mh_tom,
+                        blocks=[{"genes": b["genes"], "linkage": b["linkage"], "n_modules": b["n_modules"]}
+                                for b in info])
 
 
 def module_tom(tom: np.ndarray, mods: np.ndarray) -> pd.DataFrame:

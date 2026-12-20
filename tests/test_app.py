@@ -397,6 +397,14 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     (act,) = ws.store("activity").values()
     assert set(act["table"]["source"]) == {"TF_UP", "TF_DOWN", "TF_MIX"}
     assert act["samples"].shape[1] == 24
+    # every activity view draws (with several comparisons for "Compare comparisons")
+    seg = next(w for w in at.get("button_group") if (w.key or "").startswith("act_view_"))
+    for view in ["Dots", "Volcano", "Per sample (heatmap)", "Per group", "Compare comparisons", "Target network",
+                 "Bar"]:
+        seg = next(w for w in at.get("button_group") if (w.key or "").startswith("act_view_"))
+        seg.set_value(view).run()
+        no_errors(at)
+        assert any(c.key.startswith(("plot_act_",)) for c in at.get("plotly_chart")), view
 
     # Gene-set scores (z-score, quick) compared between genotypes
     at = page("signature_scores").run()
