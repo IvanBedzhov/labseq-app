@@ -16,6 +16,10 @@ on:
         description: "Also publish this build as a beta (pre-release) on the Releases page"
         type: boolean
         default: false
+      stable_release:
+        description: "Publish this build as the stable release v<version> (run it on main)"
+        type: boolean
+        default: false
       clickthrough:
         description: "Click through every page of the built app (full = every assay, quick = RNA only)"
         type: choice
@@ -28,6 +32,10 @@ on:
 
 permissions:
   contents: write
+
+env:
+  # a stable release: a pushed v* tag, or a manual run with stable_release (tags v<version> itself)
+  STABLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.stable_release) }}
 
 jobs:
   build:
@@ -57,7 +65,7 @@ jobs:
         run: uv sync --extra build
       - name: Stamp version, build number, date and commit
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=beta; fi
+          if [[ "$STABLE" == true ]]; then CHANNEL=stable; else CHANNEL=beta; fi
           uv run python packaging/stamp_build.py "${{ github.run_number }}" "${{ github.sha }}" "$CHANNEL"
       - name: Build
         working-directory: packaging
@@ -168,9 +176,14 @@ jobs:
           files: ${{ env.OUT }}.*
           body_path: labseq/data/CHANGELOG.md
       - name: Publish release (stable)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.STABLE == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          name: IBlabSeq ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
           files: ${{ env.OUT }}.*
           body_path: labseq/data/CHANGELOG.md
 
@@ -185,16 +198,16 @@ jobs:
           python-version: "3.13"
       - name: Build wheel and examples archive
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=beta; fi
+          if [[ "$STABLE" == true ]]; then CHANNEL=stable; else CHANNEL=beta; fi
           uv run --no-project python packaging/stamp_build.py "${{ github.run_number }}" "${{ github.sha }}" "$CHANNEL"
           uv build --wheel -o dist
           VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' labseq/__init__.py)
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAGV="$VERSION"; else TAGV="$VERSION-beta.${{ github.run_number }}"; fi
+          if [[ "$STABLE" == true ]]; then TAGV="$VERSION"; else TAGV="$VERSION-beta.${{ github.run_number }}"; fi
           tar -C labseq/data -czf "dist/iblabseq-examples-$TAGV.tar.gz" example example_integration
           rm -f dist/.gitignore
           unzip -l dist/*.whl | grep -c "data/example" | grep -q "^0$" && echo "wheel has no example data"
           # downloadable launchers; they install from this release's tag (or this commit when not released)
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then LREF="$GITHUB_REF_NAME";
+          if [[ "$STABLE" == true ]]; then LREF="v$VERSION";
           elif [[ "${{ github.event_name }}" == workflow_dispatch && "${{ inputs.beta_release }}" == true ]]; then LREF="v$TAGV";
           else LREF="$GITHUB_SHA"; fi
           sh packaging/launcher/make_downloads.sh "$LREF" dist
@@ -215,9 +228,14 @@ jobs:
           prerelease: true
           files: dist/*
       - name: Publish release (stable)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.STABLE == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          name: IBlabSeq ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
           files: dist/*
 
   launcher:
