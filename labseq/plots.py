@@ -1226,6 +1226,115 @@ def target_scatter(tt: pd.DataFrame, source: str) -> go.Figure:
     return _layout(fig, f"Targets of {source}", height=440)
 
 
+def _act_top(table: pd.DataFrame, top: int) -> pd.DataFrame:
+    d = table.dropna(subset=["score"])
+    return pd.concat([d[d["score"] > 0].sort_values("pvalue").head(top),
+                      d[d["score"] < 0].sort_values("pvalue").head(top)]).sort_values("score")
+
+
+@ST.styled("activity", after=_tag)
+def activity_volcano(table: pd.DataFrame, labels: int = 12, title: str = "") -> go.Figure:
+    """Every TF / pathway: activity score against significance; the strongest are named."""
+    d = table.dropna(subset=["score"]).copy()
+    d["nl"] = -np.log10(d["padj"].clip(lower=1e-300))
+    col = np.where(d["padj"] >= 0.05, ns(), np.where(d["score"] > 0, up(), down()))
+    lab = set(_act_top(d, labels // 2 or 1)["source"])
+    fig = go.Figure(go.Scatter(
+        x=d["score"], y=d["nl"], mode="markers+text", text=[x if x in lab else "" for x in d["source"]],
+        textposition="top center", textfont=dict(size=ST.get().font_size * 0.7),
+        marker=dict(size=_ps(4 + 6 * np.sqrt(d["n_targets"] / max(1, d["n_targets"].max()))), color=col,
+                    opacity=_op(0.85), line=dict(width=0.4, color=ST.ink())),
+        customdata=np.stack([d["source"], d["padj"], d["n_targets"]], axis=-1),
+        hovertemplate="%{customdata[0]}<br>score %{x:.2f}<br>padj %{customdata[1]:.2e}<br>%{customdata[2]} targets"
+                      "<extra></extra>"))
+    fig.add_hline(y=-np.log10(0.05), line=dict(color=ST.faint(), dash="dot", width=1))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
+    fig.update_xaxes(title="Activity score (t-value)")
+    fig.update_yaxes(title="−log10 adjusted p")
+    return _layout(fig, title or "Activity volcano", height=480)
+
+
+@ST.styled("activity", after=_tag)
+def activity_dots(table: pd.DataFrame, top: int = 15, title: str = "") -> go.Figure:
+    """Lollipop of the top sources: position = score, dot size = number of targets, colour = significance."""
+    d = _act_top(table, top)
+    nl = -np.log10(d["padj"].clip(lower=1e-300))
+    fig = go.Figure()
+    for _, r in d.iterrows():
+        fig.add_shape(type="line", x0=0, x1=r["score"], y0=r["source"], y1=r["source"],
+                      line=dict(color=ST.faint(), width=1.2))
+    fig.add_trace(go.Scatter(
+        x=d["score"], y=d["source"], mode="markers",
+        marker=dict(size=_ps(6 + 14 * np.sqrt(d["n_targets"] / max(1, d["n_targets"].max()))), color=nl,
+                    colorscale=ST.get().seq_scale, colorbar=dict(title="−log10 padj"), line=dict(width=0.5,
+                                                                                               color=ST.ink())),
+        customdata=np.stack([d["padj"], d["n_targets"]], axis=-1),
+        hovertemplate="%{y}<br>score %{x:.2f}<br>padj %{customdata[0]:.2e}<br>%{customdata[1]} targets"
+                      "<extra></extra>"))
+    fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
+    fig.update_xaxes(title="Activity score (t-value); dot size = targets in the data")
+    fig.update_yaxes(categoryorder="array", categoryarray=list(d["source"]))
+    return _layout(fig, title or "Activity", height=max(340, 20 * len(d) + 120), showlegend=False)
+
+
+@ST.styled("activity", after=_tag)
+def activity_groups(smp: pd.DataFrame, sources: list[str], groups: pd.Series, title: str = "") -> go.Figure:
+    """Per-sample activity of a few TFs / pathways, one panel each, samples grouped as in the design."""
+    sources = [x for x in sources if x in smp.index][:8]
+    n = max(1, len(sources))
+    cols = min(4, n)
+    fig = make_subplots(rows=-(-n // cols), cols=cols, subplot_titles=sources, horizontal_spacing=0.06,
+                        vertical_spacing=0.14)
+    g = groups.reindex(smp.columns).astype(str)
+    levels = list(dict.fromkeys(g))
+    gc = group_colors(levels)
+    for i, src in enumerate(sources):
+        r_, c_ = i // cols + 1, i % cols + 1
+        for lv in levels:
+            y = smp.loc[src, g.index[g == lv]]
+            fig.add_trace(go.Box(y=y, x=[lv] * len(y), name=lv, boxpoints="all", jitter=0.4, pointpos=0,
+                                 marker=dict(color=gc.get(lv), size=_ps(6)), line=dict(color=gc.get(lv)),
+                                 fillcolor="rgba(0,0,0,0)", text=list(y.index), showlegend=i == 0, legendgroup=lv,
+                                 hovertemplate="%{text}<br>%{y:.2f}<extra>" + lv + "</extra>"), row=r_, col=c_)
+        fig.add_hline(y=0, line=dict(color=ST.faint(), width=1), row=r_, col=c_)
+    fig.update_yaxes(title_text="Activity (per sample)", col=1)
+    return _layout(fig, title or "Activity per group", height=300 * (-(-n // cols)) + 80)
+
+
+@ST.styled("activity", after=_tag)
+def target_network(tt: pd.DataFrame, source: str, top: int = 40) -> go.Figure:
+    """A TF / pathway and its most changed targets: targets around it, coloured by fold change; solid lines =
+    activates, dashed = represses."""
+    d = tt.dropna(subset=["log2FoldChange"]).sort_values("padj").head(top).reset_index(drop=True)
+    n = len(d)
+    ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    rad = 1 + 0.25 * (np.arange(n) % 2)
+    x, y = rad * np.cos(ang), rad * np.sin(ang)
+    fig = go.Figure()
+    for i in range(n):
+        w = d["weight"].iloc[i]
+        fig.add_trace(go.Scatter(x=[0, x[i]], y=[0, y[i]], mode="lines", hoverinfo="skip", showlegend=False,
+                                 line=dict(color=up() if d["agrees"].iloc[i] else ST.faint(),
+                                           width=0.6 + 1.6 * min(1.0, abs(w)), dash="solid" if w > 0 else "dash")))
+    lim = float(np.nanmax(np.abs(d["log2FoldChange"]))) if n else 1.0
+    nl = -np.log10(d["padj"].fillna(1).clip(lower=1e-300))
+    fig.add_trace(go.Scatter(
+        x=x, y=y, mode="markers+text", text=d["gene_name"], textposition="top center",
+        textfont=dict(size=ST.get().font_size * 0.65), showlegend=False,
+        marker=dict(size=_ps(8 + 10 * np.sqrt(nl / max(1.0, float(nl.max())))), color=d["log2FoldChange"],
+                    colorscale=ST.get().div_scale, cmin=-lim, cmax=lim, colorbar=dict(title="log2FC"),
+                    line=dict(width=0.5, color=ST.ink())),
+        customdata=np.stack([d["weight"], d["padj"]], axis=-1),
+        hovertemplate="%{text}<br>log2FC %{marker.color:.2f}<br>padj %{customdata[1]:.2e}<br>weight "
+                      "%{customdata[0]:.2f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers+text", text=[f"<b>{source}</b>"], textposition="middle center",
+                             marker=dict(size=_ps(46), color=ST.get().colors[0], opacity=0.25), showlegend=False,
+                             hoverinfo="skip"))
+    fig.update_xaxes(visible=False, range=[-1.6, 1.6])
+    fig.update_yaxes(visible=False, range=[-1.6, 1.6], scaleanchor="x")
+    return _layout(fig, f"{source} and its {n} most changed targets", height=560)
+
+
 @ST.styled("modules", after=_tag)
 def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
     fig = make_subplots(rows=1, cols=2, subplot_titles=["Scale-free fit (R²)", "Mean connectivity"])

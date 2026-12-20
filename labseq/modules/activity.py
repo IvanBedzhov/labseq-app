@@ -69,7 +69,10 @@ class Activity(Module):
                     return {"table": tbl, "samples": smp, "net": m, "n_edges": len(net), "kind": kind,
                             "organism": org_label, "min_targets": int(min_n)}
 
-                ws.put("activity", name, ui.long_task("Scoring activities", job, estimate=20))
+                ws.put("activity", name, ui.long_task("Scoring activities", job, estimate=20),
+                       settings={"comparison": res.name, "network": {**A.NETWORKS, "upload": "own table"}.get(kind, kind),
+                                 "organism": org_label, "min. targets": int(min_n),
+                                 "file": getattr(upload, "name", None)})
                 st.rerun()
             except (RuntimeError, ValueError) as e:
                 st.error(str(e))
@@ -85,29 +88,84 @@ class Activity(Module):
         k = ui.slug(name)
         tk = f"act_tbl_{k}"
         picks = ui.table_picks(tk)
-        top = st.slider("Show per direction", 3, 40, 15, key=f"act_top_{k}")
-        ui.figure(ws, f"act_bar_{k}", P.activity_bar(tbl, int(top), f"{res.name}"),
-                  lambda: S.activity_bar(tbl, int(top), f"{res.name}"), section=SECTION,
-                  title=f"Activity: {res.name} ({A.NETWORKS.get(kind, 'own network')})",
-                  caption="Red: more active in the test group; blue: less active. Faded: adjusted p ≥ 0.05.")
+        views = ["Bar", "Dots", "Volcano", "Per sample (heatmap)", "Per group", "Compare comparisons",
+                 "Target network"]
+        view = st.segmented_control("Plot", views, default=views[0], key=f"act_view_{k}") or views[0]
         smp = r["samples"]
-        if not smp.empty:
-            srcs = list(dict.fromkeys([*picks, *tbl.head(int(top) * 2)["source"]]))
-            srcs = [x for x in srcs if x in smp.index][:60]
-            m = smp.loc[srcs]
-            ann = [res.settings.factor]
-            cc = st.columns(2)
-            cr = cc[0].toggle("Cluster rows (TFs / pathways)", True, key=f"act_heat_cr_{k}",
-                              help="Hierarchical clustering (average linkage, correlation) puts similar rows together.")
-            cs = cc[1].toggle("Cluster samples", False, key=f"act_heat_cc_{k}",
-                              help="Off: samples stay in sample-sheet order, grouped as in your design.")
-            ui.figure(ws, f"act_heat_{k}", P.matrix_heatmap(m, f"Activity per sample: {res.name}", True, "score",
-                                                            samples=res.samples, annotate=ann, cluster_rows=cr,
-                                                            cluster_cols=cs),
-                      lambda: S.matrix_heatmap(m, f"Activity per sample: {res.name}", True, "score",
-                                               samples=res.samples, annotate=ann, cluster_rows=cr, cluster_cols=cs),
-                      section=SECTION, title=f"Activity per sample: {res.name}",
-                      caption="Per-sample scores from each gene's z-score across samples.")
+        net_name = A.NETWORKS.get(kind, "own network")
+        with ui.guarded(view):
+            if view in ("Bar", "Dots", "Per sample (heatmap)"):
+                top = st.slider("Show per direction", 3, 40, 15, key=f"act_top_{k}")
+            if view == "Bar":
+                ui.figure(ws, f"act_bar_{k}", P.activity_bar(tbl, int(top), f"{res.name}"),
+                          lambda: S.activity_bar(tbl, int(top), f"{res.name}"), section=SECTION,
+                          title=f"Activity: {res.name} ({net_name})",
+                          caption="Red: more active in the test group; blue: less active. Faded: adjusted p ≥ 0.05.")
+            elif view == "Dots":
+                ui.figure(ws, f"act_dots_{k}", P.activity_dots(tbl, int(top), f"{res.name}"),
+                          lambda: S.activity_dots(tbl, int(top), f"{res.name}"), section=SECTION,
+                          title=f"Activity dots: {res.name} ({net_name})",
+                          caption="Position: activity score; dot size: targets measured in your data; colour: "
+                                  "significance. Many targets and a strong score is the most trustworthy.")
+            elif view == "Volcano":
+                nlab = st.slider("Name the strongest", 0, 40, 12, key=f"act_vlab_{k}")
+                ui.figure(ws, f"act_volc_{k}", P.activity_volcano(tbl, int(nlab), f"{res.name}"),
+                          lambda: S.activity_volcano(tbl, int(nlab), f"{res.name}"), section=SECTION,
+                          title=f"Activity volcano: {res.name} ({net_name})",
+                          caption="Every TF / pathway: score against adjusted p (dotted line: 0.05). Dot size: "
+                                  "number of targets.")
+            elif view == "Per sample (heatmap)":
+                if smp.empty:
+                    st.info("No per-sample scores for this network.", icon=":material/info:")
+                else:
+                    srcs = list(dict.fromkeys([*picks, *tbl.head(int(top) * 2)["source"]]))
+                    srcs = [x for x in srcs if x in smp.index][:60]
+                    m = smp.loc[srcs]
+                    ann = [res.settings.factor]
+                    cc = st.columns(2)
+                    cr = cc[0].toggle("Cluster rows (TFs / pathways)", True, key=f"act_heat_cr_{k}",
+                                      help="Hierarchical clustering (average linkage, correlation) puts similar rows "
+                                           "together.")
+                    cs = cc[1].toggle("Cluster samples", False, key=f"act_heat_cc_{k}",
+                                      help="Off: samples stay in sample-sheet order, grouped as in your design.")
+                    ui.figure(ws, f"act_heat_{k}", P.matrix_heatmap(m, f"Activity per sample: {res.name}", True,
+                                                                    "score", samples=res.samples, annotate=ann,
+                                                                    cluster_rows=cr, cluster_cols=cs),
+                              lambda: S.matrix_heatmap(m, f"Activity per sample: {res.name}", True, "score",
+                                                       samples=res.samples, annotate=ann, cluster_rows=cr,
+                                                       cluster_cols=cs),
+                              section=SECTION, title=f"Activity per sample: {res.name}",
+                              caption="Per-sample scores from each gene's z-score across samples.")
+            elif view == "Per group":
+                if smp.empty:
+                    st.info("No per-sample scores for this network.", icon=":material/info:")
+                else:
+                    opts = [x for x in tbl["source"] if x in smp.index]
+                    default = [x for x in [*picks, *opts] if x in opts]
+                    chosen = st.multiselect("TFs / pathways (up to 8)", opts, default=list(dict.fromkeys(default))[:4],
+                                            key=f"act_grp_{k}", max_selections=8)
+                    groups = res.samples[res.settings.factor] if res.settings.factor in res.samples.columns \
+                        else pd.Series("all", index=smp.columns)
+                    if chosen:
+                        ui.figure(ws, f"act_grp_fig_{k}", P.activity_groups(smp, chosen, groups, res.name),
+                                  lambda: S.activity_groups(smp, chosen, groups, res.name), section=SECTION,
+                                  title=f"Activity per group: {res.name}",
+                                  caption=f"Each dot is a sample, grouped by {res.settings.factor}. The score is "
+                                          "relative to the mean of all samples.")
+            elif view == "Compare comparisons":
+                self._compare(ws, res, r, kind, org_label, int(min_n), k)
+            elif view == "Target network":
+                opts = list(tbl["source"])
+                src = st.selectbox("TF / pathway", opts, index=opts.index(picks[0]) if picks and picks[0] in opts
+                                   else 0, key=f"act_netsrc_{k}")
+                ntop = st.slider("Targets to show", 10, 80, 40, key=f"act_netn_{k}")
+                tt = A.target_table(res.table, r["net"], src)
+                ui.figure(ws, f"act_net_{k}", P.target_network(tt, src, int(ntop)),
+                          lambda: S.target_network(tt, src, int(ntop)), section=SECTION,
+                          title=f"Target network: {src}",
+                          caption="Targets with the smallest adjusted p around the factor, coloured by fold change "
+                                  "(size: significance). Solid line: activated target, dashed: repressed; red line: "
+                                  "the target moved the way the network expects.")
         for src in picks[:3]:
             tt = A.target_table(res.table, r["net"], src)
             ui.figure(ws, f"act_tg_{k}_{ui.slug(src)}", P.target_scatter(tt, src), lambda tt=tt, src=src:
@@ -124,6 +182,46 @@ class Activity(Module):
                       column_config={"score": st.column_config.NumberColumn(format="%.2f"),
                                      "pvalue": st.column_config.NumberColumn(format="%.2e"),
                                      "padj": st.column_config.NumberColumn(format="%.2e")})
+
+
+def _compare(self, ws: Workspace, res, r: dict, kind: str, org_label: str, min_n: int, k: str) -> None:
+    """The same network scored on every comparison: which TFs / pathways change where."""
+    des = ws.store("de")
+    if len(des) < 2:
+        st.info("Only one comparison so far. Run more comparisons on the Differential expression page to compare "
+                "activities across them.", icon=":material/info:")
+        return
+    names = st.multiselect("Comparisons", list(des), default=list(des)[:8], key=f"act_cmp_{k}")
+    if len(names) < 2:
+        st.info("Pick at least two comparisons.", icon=":material/info:")
+        return
+    cache = ws.cache.setdefault("activity_compare", {})
+    cols = {}
+    for n in names:
+        ck = (n, kind, org_label, min_n, id(des[n]))
+        if ck not in cache:
+            cache[ck] = A.contrast_activity(des[n].table, r["net"], min_n).set_index("source")
+        cols[n] = cache[ck]
+    score = pd.DataFrame({n: t["score"] for n, t in cols.items()})
+    padj = pd.DataFrame({n: t["padj"] for n, t in cols.items()})
+    c = st.columns(2)
+    top = c[0].slider("TFs / pathways", 5, 60, 25, key=f"act_cmp_n_{k}",
+                      help="The ones with the smallest adjusted p in any comparison.")
+    only = c[1].toggle("Only significant somewhere (padj < 0.05)", True, key=f"act_cmp_sig_{k}")
+    best = padj.min(axis=1).sort_values()
+    if only:
+        best = best[best < 0.05]
+    rows = list(best.index[:int(top)])
+    if not rows:
+        st.info("Nothing is significant in these comparisons.", icon=":material/info:")
+        return
+    m = score.loc[rows]
+    stars = padj.loc[rows].map(lambda p: "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "")
+    ui.figure(ws, f"act_cmp_fig_{k}", P.matrix_heatmap(m, "Activity across comparisons", True, "score", text=stars),
+              lambda: S.matrix_heatmap(m, "Activity across comparisons", True, "score", text=stars),
+              section=SECTION, title="Activity across comparisons",
+              caption="Activity score of each TF / pathway in each comparison (red: more active in the test group). "
+                      "Stars: adjusted p < 0.05 / 0.01 / 0.001.")
 
 
 def _promoters(self, ws: Workspace, res) -> None:
@@ -172,7 +270,11 @@ def _promoters(self, ws: Workspace, res) -> None:
                              motifs, int(up), int(down), fasta.strip() or None, float(strict), int(n_bg),
                              name=name, estimate=60)
             r.table = PR.tf_expression(r.table, res.table)
-            ws.put("promoter_motifs", name, r)
+            ws.put("promoter_motifs", name, r, settings={
+                "comparison": res.name, "genes": f"{direction} ({len(target):,})", "organism": org,
+                "genome": build, "promoter": f"−{up} to +{down} bp around the TSS", "match strictness": float(strict),
+                "background genes": min(len(background), int(n_bg)), "motifs": len(motifs),
+                "genome FASTA": fasta.strip() or "downloaded promoter bases"})
         except Exception as e:  # noqa: BLE001
             ui.problem(e, what="The promoter motifs could not be found")
     if len(target) < 5:
@@ -215,6 +317,7 @@ def _promoters(self, ws: Workspace, res) -> None:
 
 
 Activity._promoters = _promoters
+Activity._compare = _compare
 
 
 MODULE = Activity(

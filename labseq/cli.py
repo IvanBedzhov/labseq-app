@@ -383,8 +383,9 @@ def _main(argv: list[str] | None = None) -> None:
         threading.Thread(target=_finish_loading, args=(startup, url, pre), daemon=True).start()
 
     from labseq.settings import load as load_settings
+    from labseq.style import DEFAULT_THEME
 
-    theme = load_settings().get("theme", "light")
+    theme = load_settings().get("theme", DEFAULT_THEME)
 
     sys.argv = [
         "streamlit", "run", app,

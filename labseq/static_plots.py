@@ -1096,6 +1096,102 @@ def target_scatter(tt, source):
     return fig
 
 
+@ST.styled("activity", after=_finish)
+def activity_volcano(table, labels=12, title=""):
+    d = table.dropna(subset=["score"]).copy()
+    nl = -np.log10(d["padj"].clip(lower=1e-300))
+    col = np.where(d["padj"] >= 0.05, P.ns(), np.where(d["score"] > 0, P.up(), P.down()))
+    fig, ax = _subplots((3.8, 3.4))
+    ax.scatter(d["score"], nl, s=_ps(6 + 30 * np.sqrt(d["n_targets"] / max(1, d["n_targets"].max()))), c=col,
+               alpha=_op(0.85), linewidth=0.3, edgecolor="#333")
+    lab = P._act_top(d, labels // 2 or 1)
+    for _, r in lab.iterrows():
+        ax.annotate(r["source"], (r["score"], -np.log10(max(r["padj"], 1e-300))), fontsize=_label_fs() * 0.8,
+                    xytext=(2, 2), textcoords="offset points")
+    ax.axhline(-np.log10(0.05), color="#999", ls=":", lw=0.6)
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel("Activity score (t)")
+    ax.set_ylabel("−log10 adjusted p")
+    _title(ax, title or "Activity volcano")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def activity_dots(table, top=15, title=""):
+    d = P._act_top(table, top)
+    nl = -np.log10(d["padj"].clip(lower=1e-300))
+    fig, ax = _subplots((4.2, 0.18 * len(d) + 1.2))
+    yy = np.arange(len(d))
+    ax.hlines(yy, 0, d["score"], color="#bbb", lw=0.8)
+    sc = ax.scatter(d["score"], yy, s=_ps(10 + 60 * np.sqrt(d["n_targets"] / max(1, d["n_targets"].max()))), c=nl,
+                    cmap=ST.get().seq_cmap, linewidth=0.3, edgecolor="#333", zorder=3)
+    fig.colorbar(sc, ax=ax, label="−log10 padj", shrink=0.6)
+    ax.set_yticks(yy, d["source"])
+    ax.axvline(0, color="#999", lw=0.6)
+    ax.set_xlabel("Activity score (t); size = targets")
+    _title(ax, title or "Activity")
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def activity_groups(smp, sources, groups, title=""):
+    sources = [x for x in sources if x in smp.index][:8]
+    n = max(1, len(sources))
+    cols = min(4, n)
+    rows = -(-n // cols)
+    fig, axes = _subplots((2.1 * cols + 0.4, 2.0 * rows + 0.4), rows, cols, squeeze=False)
+    g = groups.reindex(smp.columns).astype(str)
+    levels = list(dict.fromkeys(g))
+    gc = P.group_colors(levels)
+    rng = np.random.default_rng(0)
+    for i, ax in enumerate(axes.ravel()):
+        if i >= n:
+            ax.axis("off")
+            continue
+        src = sources[i]
+        data = [smp.loc[src, g.index[g == lv]].to_numpy(dtype=float) for lv in levels]
+        ax.boxplot(data, widths=0.5, showfliers=False, medianprops=dict(color="#333"))
+        for j, (lv, y) in enumerate(zip(levels, data, strict=True)):
+            ax.scatter(j + 1 + rng.uniform(-0.12, 0.12, len(y)), y, s=_ps(12), color=gc.get(lv), zorder=3,
+                       linewidth=0)
+        ax.set_xticks(range(1, len(levels) + 1), levels, rotation=30, ha="right", fontsize="small")
+        ax.axhline(0, color="#ccc", lw=0.5)
+        ax.set_title(src, fontsize="small")
+    axes[0][0].set_ylabel("Activity (per sample)")
+    fig.suptitle(title or "Activity per group", x=0.02, ha="left",
+                 fontsize=ST.get().export_font_size * ST.get().title_scale)
+    return fig
+
+
+@ST.styled("activity", after=_finish)
+def target_network(tt, source, top=40):
+    d = tt.dropna(subset=["log2FoldChange"]).sort_values("padj").head(top).reset_index(drop=True)
+    n = len(d)
+    ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    rad = 1 + 0.25 * (np.arange(n) % 2)
+    x, y = rad * np.cos(ang), rad * np.sin(ang)
+    fig, ax = _subplots((4.6, 4.4))
+    for i in range(n):
+        w = d["weight"].iloc[i]
+        ax.plot([0, x[i]], [0, y[i]], color=P.up() if d["agrees"].iloc[i] else "#bbbbbb",
+                lw=0.4 + 1.2 * min(1.0, abs(w)), ls="-" if w > 0 else "--", zorder=1)
+    lim = float(np.nanmax(np.abs(d["log2FoldChange"]))) if n else 1.0
+    sc = ax.scatter(x, y, c=d["log2FoldChange"], cmap=ST.get().div_cmap, vmin=-lim, vmax=lim, s=_ps(40),
+                    linewidth=0.3, edgecolor="#333", zorder=2)
+    for i in range(n):
+        ax.annotate(d["gene_name"].iloc[i], (x[i], y[i]), fontsize=_label_fs() * 0.7, xytext=(0, 5),
+                    textcoords="offset points", ha="center", style="italic")
+    ax.scatter([0], [0], s=_ps(500), color=ST.get().colors[0], alpha=0.25, zorder=2)
+    ax.text(0, 0, source, ha="center", va="center", fontweight="bold", fontsize=_label_fs())
+    fig.colorbar(sc, ax=ax, label="log2FC", shrink=0.6)
+    ax.set_xlim(-1.6, 1.6)
+    ax.set_ylim(-1.6, 1.6)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    _title(ax, f"{source}: {n} most changed targets")
+    return fig
+
+
 @ST.styled("modules", after=_finish)
 def soft_threshold(fit, power):
     fig, axes = _subplots((6, 2.6), 1, 2)

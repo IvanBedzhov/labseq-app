@@ -70,7 +70,12 @@ class ChromGreat(Module):
                                 icon=":material/info:")
                     else:
                         rn = f"{name}: {lib}"
-                        CU.store(ws, "great")[rn] = res
+                        ws.put(ws.chrom_kind("great"), rn, res, settings={
+                            "regions": f"{name} ({len(regions):,})", "compared with": bgmode,
+                            "link peaks to genes": RULES.get(rule, rule),
+                            "extend up to (kb)": None if rule == "one_nearest" else int(ext),
+                            "gene set library": lib, "gene sets in library": len(sets),
+                            "genome": cd.genome_build})
                         st.session_state[f"{k}_res"] = rn
         store = CU.store(ws, "great")
         if not store:

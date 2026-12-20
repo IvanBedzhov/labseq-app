@@ -142,7 +142,14 @@ class EnrichORA(Module):
                 return out
 
             for name, r_ in ui.long_task("Testing gene sets", job, estimate=3 * len(lists)).items():
-                ws.put("ora", name, r_)
+                genes = lists.get(name.split(" · ")[1], []) if name.count(" · ") >= 2 else []
+                ws.put("ora", name, r_, settings={
+                    "comparison": res.name, "genes tested": source, "gene set library": lib,
+                    "gene sets in library": len(sets), "smallest set": int(min_size), "largest set": int(max_size),
+                    "genes in list": len(genes) or getattr(r_, "n_genes", None),
+                    "background genes": getattr(r_, "n_background", None),
+                    "cut-offs": (f"padj < {res.settings.alpha:g}, |log2FC| ≥ {res.settings.lfc_threshold:g}"
+                                 if source.startswith("Up") else "saved list"), "test": "hypergeometric"})
             st.rerun()
 
         store = ws.store("ora")

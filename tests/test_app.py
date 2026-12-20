@@ -397,6 +397,14 @@ def test_de_options_and_new_pages(offline_library, monkeypatch):
     (act,) = ws.store("activity").values()
     assert set(act["table"]["source"]) == {"TF_UP", "TF_DOWN", "TF_MIX"}
     assert act["samples"].shape[1] == 24
+    # every activity view draws (with several comparisons for "Compare comparisons")
+    seg = next(w for w in at.get("button_group") if (w.key or "").startswith("act_view_"))
+    for view in ["Dots", "Volcano", "Per sample (heatmap)", "Per group", "Compare comparisons", "Target network",
+                 "Bar"]:
+        seg = next(w for w in at.get("button_group") if (w.key or "").startswith("act_view_"))
+        seg.set_value(view).run()
+        no_errors(at)
+        assert any(c.key.startswith(("plot_act_",)) for c in at.get("plotly_chart")), view
 
     # Gene-set scores (z-score, quick) compared between genotypes
     at = page("signature_scores").run()
@@ -491,4 +499,8 @@ def test_home_assistant_and_interface(offline_library, monkeypatch):
     at.session_state["ui_cbsafe"] = False
     at.session_state["ui_accent"] = ""
     at.run()
-    assert config.get_option("theme.textColor") is None
+    from labseq import app as app_mod
+    from labseq import style as ST
+
+    # back to the default theme's own text colour (no high-contrast black)
+    assert config.get_option("theme.textColor") == app_mod.ui_options(ST.DEFAULT_THEME).get("theme.textColor")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -33,6 +35,25 @@ def default_tax(cd) -> str:
 @st.cache_resource(show_spinner="Reading the genome sequence…")
 def _sequences(path: str):
     return MO.Sequences(path)
+
+
+def match_bams(folder: str, samples: list[str]) -> dict[str, str]:
+    """BAM files in ``folder`` (and its subfolders) whose file name contains a sample's name; the longest sample
+    name wins, so 'WT_1' and 'WT_10' are told apart."""
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        return {}
+    files = sorted(root.rglob("*.bam"))[:2000]
+    out: dict[str, str] = {}
+    for f in files:
+        stem = f.name[:-4]
+        hits = [s for s in samples if s == stem or stem.startswith(s + ".") or stem.startswith(s + "_")
+                or stem.startswith(s + "-") or s in stem]
+        if hits:
+            best = max(hits, key=lambda s: (s == stem, len(s)))
+            if best not in out or len(f.name) < len(Path(out[best]).name):
+                out[best] = str(f)
+    return out
 
 
 class ChromMotifs(Module):
@@ -93,7 +114,10 @@ class ChromMotifs(Module):
                     res = ui.long_task("Scanning motifs", MO.motif_enrichment, seqs, regions, motifs, int(width),
                                        background, 2, rel / 100, int(mx), 0, name, estimate=40)
                     res.settings["tax"] = tax
-                    CU.store(ws, "motifs")[f"{name} ({tax})"] = res
+                    ws.put(ws.chrom_kind("motifs"), f"{name} ({tax})", res, settings={
+                        "peaks": f"{name} ({len(regions):,})", "compared with": bg, "width (bp)": int(width),
+                        "match threshold (%)": int(rel), "at most peaks": int(mx), "motif collection": tax,
+                        "motifs": len(motifs)})
                     st.session_state[f"{k}_res"] = f"{name} ({tax})"
                 except ValueError as e:
                     st.info(str(e), icon=":material/info:")
@@ -267,14 +291,35 @@ class ChromMotifs(Module):
                    "motif and rise just around it. Needs the reads themselves (indexed BAM files); best for "
                    "ATAC-seq with deep sequencing.")
         bams = {s_: p for s_, p in cd.bams.items() if s_ in cd.samples.index}
-        with st.expander(f"BAM files ({len(bams)} of {len(cd.samples)} samples)", expanded=not bams):
-            ed = pd.DataFrame({"sample": list(cd.samples.index),
-                               "bam": [cd.bams.get(s_, "") for s_ in cd.samples.index]})
-            out = st.data_editor(ed, hide_index=True, disabled=["sample"], key=f"{k}_bams", width="stretch",
-                                 column_config={"bam": st.column_config.TextColumn("BAM file (full path)")})
-            if st.button("Save BAM paths", key=f"{k}_bams_save"):
-                cd.bams = {r.sample: r.bam.strip() for r in out.itertuples() if str(r.bam or "").strip()}
-                st.rerun()
+        with st.expander(f"BAM files ({len(bams)} of {len(cd.samples)} samples)", expanded=not bams,
+                         icon=":material/folder_open:"):
+            st.caption("Sorted, indexed BAM files (the .bai next to each). Pick a folder to match them to your "
+                       "samples by name, or set each one.")
+            folder = ui.path_input("Folder with the BAM files", f"{k}_bam_dir", kind="folder", drop=False,
+                                   placeholder="/data/atac/bwa/merged_library", prompt="Folder with the BAM files")
+            if st.button("Match BAM files to samples", key=f"{k}_bam_match", icon=":material/join_inner:",
+                         disabled=not folder):
+                found = match_bams(folder, list(cd.samples.index))
+                if not found:
+                    st.warning(f"No BAM file in {folder} matches a sample name.", icon=":material/info:")
+                else:
+                    cd.bams = {**cd.bams, **found}
+                    for s_, p_ in found.items():
+                        st.session_state[f"{k}_bam_{ui.slug(s_)}"] = p_
+                    st.toast(f"Matched {len(found)} of {len(cd.samples)} samples.", icon=":material/check:")
+                    st.rerun()
+            for s_ in cd.samples.index:
+                p_ = ui.path_input(f"{s_}", f"{k}_bam_{ui.slug(s_)}", kind="file", drop=False,
+                                   value=cd.bams.get(s_, ""), placeholder="/path/to/sample.bam",
+                                   prompt=f"BAM file for {s_}")
+                if p_ != cd.bams.get(s_, ""):
+                    if p_:
+                        cd.bams[s_] = p_
+                    else:
+                        cd.bams.pop(s_, None)
+                if p_ and not Path(p_).expanduser().is_file():
+                    st.caption(f":orange[File not found: {p_}]")
+            bams = {s_: p for s_, p in cd.bams.items() if s_ in cd.samples.index}
         if not bams:
             st.info("No BAM files are attached to this dataset, so footprints can't be computed. Add the "
                        "sorted, indexed BAM files (with .bai) above, or import an nf-core folder that has them.", icon=":material/info:")

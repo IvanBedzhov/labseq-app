@@ -130,12 +130,14 @@ class Workspace:
     def store(self, kind: str) -> dict[str, Any]:
         return self.results.setdefault(kind, {})
 
-    def put(self, kind: str, name: str, obj: Any) -> None:
+    def put(self, kind: str, name: str, obj: Any, settings: dict | None = None) -> None:
+        """Store a result and log it in the history (``settings``: what was chosen on the page, for results that
+        do not carry their own)."""
         from labseq import history
 
         self.store(kind)[name] = obj
         self.note(f"{kind}: {name}")
-        history.record(self, kind, name, obj)
+        history.record(self, kind, name, obj, settings=settings)
 
     def note(self, msg: str) -> None:
         self.log.append(f"{datetime.now():%Y-%m-%d %H:%M} {msg}")

@@ -97,41 +97,80 @@ div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ backgro
 div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {{ color: {text}; }}
 div[data-testid="stTabs"] .react-aria-SelectionIndicator {{ display: none; }}
 div[data-testid="stTextArea"] textarea {{ resize: vertical; min-height: 4.5rem; }}
+div[data-testid="stToast"] {{ background: #26262b !important; color: #ffffff !important;
+  box-shadow: 0 6px 22px rgba(0,0,0,.35) !important; border: 1px solid #3a3a40 !important; }}
+div[data-testid="stToast"] *:not(button):not(svg):not(path) {{ color: #ffffff !important; }}
+div[data-testid="stToast"] button svg, div[data-testid="stToast"] button {{ color: #d0d0d4 !important;
+  fill: #d0d0d4 !important; }}
+div[class*="st-key-{STOP_KEY}"] button {{ background: #d64545 !important; border-color: #b83232 !important; }}
+div[class*="st-key-{STOP_KEY}"] button:hover {{ background: #b83232 !important; }}
+div[class*="st-key-{STOP_KEY}"] button * {{ color: #ffffff !important; }}
 </style>""")
 
 
-def panel_css(primary: str) -> None:
-    """Themes with a dark side panel on a white page: the selected page in the accent, popovers opened from the
-    panel (Project, Views, Appearance...) white like the page, primary buttons with readable text."""
+def panel_css(primary: str, panel_accent: str | None = None) -> None:
+    """Themes with a dark side panel on a white page: the selected page in the panel's accent, popovers opened from
+    the panel (Project, Views, Appearance...) white like the page, accent fills with readable (black or white) text
+    and a dark outline, dark hover on large buttons."""
     on = text_on(primary)
+    pa = panel_accent or primary
+    pa_on = text_on(pa)
+    ink = "#1c1c1e"
     pop = 'div[data-testid="stPopoverBody"]'
+    seg = 'button[data-variant="segmented_control"]'
     st.html(f"""<style>
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] {{ background: {primary}; }}
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] span {{ color: {on} !important; }}
-{pop} {{ background: #ffffff !important; color: #1c1c1e !important; border: 1px solid #d9d9dc !important; }}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] {{ background: {pa}; }}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"][aria-current="page"] span {{ color: {pa_on} !important; }}
+{pop} {{ background: #ffffff !important; color: {ink} !important; border: 1px solid #d9d9dc !important; }}
 {pop} p, {pop} label, {pop} span, {pop} small, {pop} li, {pop} h1, {pop} h2, {pop} h3, {pop} h4,
-{pop} div[data-testid="stCaptionContainer"], {pop} div[data-testid="stMarkdownContainer"] {{ color: #1c1c1e; }}
-{pop} div[data-testid="stCaptionContainer"] p {{ color: #6b6b70; }}
+{pop} div[data-testid="stCaptionContainer"], {pop} div[data-testid="stMarkdownContainer"] {{ color: {ink}; }}
+div[data-testid="stCaptionContainer"] p {{ color: #4a4a4f; }}
+section[data-testid="stSidebar"] div[data-testid="stCaptionContainer"] p {{ color: #c4c4c8; }}
+{pop} div[data-testid="stCaptionContainer"], {pop} div[data-testid="stCaptionContainer"] p {{ color: #3a3a3e !important;
+  opacity: 1 !important; }}
+{pop} button[data-testid="stBaseButton-primary"] {{ background: {primary} !important; }}
 {pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} div[data-baseweb="select"] > div,
 {pop} input, {pop} textarea, {pop} div[data-baseweb="textarea"] {{ background: #ffffff !important;
-  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
+  color: {ink} !important; border-color: #d9d9dc !important; }}
 {pop} div[data-baseweb="input"], {pop} div[data-baseweb="base-input"], {pop} [data-testid="stTextInputRootElement"],
 {pop} [data-testid="stNumberInputContainer"] {{ border-width: 1px !important; border-color: #d9d9dc !important; }}
-{pop} button:not([data-testid="stBaseButton-primary"]), {pop} [data-testid="stFileUploaderDropzone"] {{
-  border-color: #d9d9dc !important; }}
-{pop} button:not([data-testid="stBaseButton-primary"]) {{ background: #ffffff !important; }}
-{pop} button[kind^="secondary"], {pop} button[data-testid="stBaseButton-secondary"] {{ background: #ffffff !important;
-  color: #1c1c1e !important; border-color: #d9d9dc !important; }}
-{pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: #1c1c1e !important; }}
-{pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #6b6b70 !important; }}
-button[data-variant="segmented_control"][data-selected="true"] {{ background: {primary} !important;
-  border-color: {primary} !important; }}
-button[data-variant="segmented_control"][data-selected="true"] * {{ color: {on} !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]):not([data-selected="true"]),
+{pop} [data-testid="stFileUploaderDropzone"] {{ border-color: #d9d9dc !important; }}
+{pop} button:not([data-testid="stBaseButton-primary"]):not([data-selected="true"]) {{ background: #ffffff !important; }}
+{pop} button[data-testid="stBaseButton-secondary"] {{ color: {ink} !important; }}
+{pop} [data-testid="stFileUploaderDropzone"] {{ background: #f2f2f3 !important; color: {ink} !important; }}
+{pop} [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: #4a4a4f !important; }}
 {pop} hr {{ border-color: #e4e4e7; }}
 {pop} div[data-testid="stExpander"] details, {pop} div[data-testid="stExpander"] summary {{ background: #ffffff;
   border-color: #d9d9dc; }}
+/* accent fills: readable text and a dark outline */
+{seg}[data-selected="true"], div[data-testid="stPills"] button[data-selected="true"],
+button[kind="pillsActive"], button[data-testid="stBaseButton-pillsActive"] {{ background: {primary} !important;
+  border: 1.5px solid {ink} !important; }}
+{seg}[data-selected="true"] *, button[kind="pillsActive"] *, button[data-testid="stBaseButton-pillsActive"] *
+  {{ color: {on} !important; }}
+span[data-baseweb="tag"] {{ background: {primary} !important; border: 1px solid {ink} !important; }}
+span[data-baseweb="tag"] * {{ color: {on} !important; }}
+button[data-testid="stBaseButton-primary"] {{ border: 1px solid {ink} !important; }}
 button[data-testid="stBaseButton-primary"], button[data-testid="stBaseButton-primary"] p,
 button[data-testid="stBaseButton-primary"] span {{ color: {on} !important; }}
+/* large tab buttons: dark hover, selected one outlined */
+div[data-testid="stTabs"] [data-testid="stTab"]:hover {{ border-color: {ink} !important; }}
+div[data-testid="stTabs"] [data-testid="stTab"]:hover p, div[data-testid="stTabs"] [data-testid="stTab"]:hover span
+  {{ color: {ink} !important; }}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {{ border: 1.5px solid {ink} !important; }}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] span {{ color: {on} !important; }}
+/* slider value labels: dark text instead of the accent */
+div[data-testid="stSliderThumbValue"], div[data-testid="stSliderTickBarMin"],
+div[data-testid="stSliderTickBarMax"] {{ color: {ink} !important; font-weight: 600; }}
+/* hover on the page's large buttons and links: dark, not a pale accent */
+section.main button:not([data-testid="stBaseButton-primary"]):hover,
+div[data-testid="stMain"] button:not([data-testid="stBaseButton-primary"]):not([data-selected="true"]):hover,
+div[data-testid="stMain"] a[data-testid="stPageLink-NavLink"]:hover {{ border-color: {ink} !important;
+  background: #f2f2f3 !important; }}
+div[data-testid="stMain"] button:not([data-testid="stBaseButton-primary"]):not([data-selected="true"]):hover *,
+div[data-testid="stMain"] a[data-testid="stPageLink-NavLink"]:hover * {{ color: {ink} !important; }}
 </style>""")
 
 
@@ -195,10 +234,12 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
                                 mime=mime, key=f"dl_{fmt}_{key}", icon=":material/download:", width="stretch",
                                 help="Publication export using the settings in the Figure studio"
                                 if fmt == "svg" else None)
-    in_report = key in ws.report
-    if cols[4].button("In report" if in_report else "Add to report", key=f"rep_{key}", disabled=in_report,
-                      icon=":material/check:" if in_report else ":material/add:", width="stretch",
-                      help="Also makes the figure available in the Figure studio."):
+    old = ws.report.get(key)
+    if cols[4].button("Update in report" if old else "Add to report", key=f"rep_{key}",
+                      icon=":material/sync:" if old else ":material/add:", width="stretch",
+                      help=(f"In the report since {old.added:%H:%M}, as it looked then. Press to replace it with the "
+                            "figure as it is now (data and options)." if old else
+                            "Also makes the figure available in the Figure studio.")):
         ws.add_to_report(key, ReportItem(section=section, title=title or key, figure=fig, static=static,
                                          text=caption, kind=kind or ""))
         st.rerun()

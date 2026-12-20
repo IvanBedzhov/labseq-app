@@ -20,6 +20,17 @@ TSS = "Transcription start sites (all genes)"
 BODIES = "Gene bodies (scaled)"
 
 
+def _signal_type(meta: dict, name: str) -> str:
+    """The track's signal type as one of the listed ones (a type set elsewhere, e.g. ENCODE's own wording, is
+    matched by its words)."""
+    from labseq.analysis import external as EX
+
+    v = meta.get("signal_type")
+    if v in EX.SIGNAL_TYPES:
+        return v
+    return EX.guess_type(f"{v or ''} {name}")
+
+
 def external_picker(ws, cd, k: str) -> list[dict]:
     """External bigWigs (ENCODE, a file, a web address) to draw over the user's regions: annotation only."""
     from labseq.analysis import external as EX
@@ -56,7 +67,8 @@ def external_picker(ws, cd, k: str) -> list[dict]:
         if not tracks:
             return []
         names = [t["name"] for t in tracks]
-        chosen = st.multiselect("Show over my regions", names, key=f"{k}_ext_pick")
+        chosen = st.multiselect("External tracks to draw over your regions", names, key=f"{k}_ext_pick",
+                                help="Each one is added as a purple panel under the profile and beside the heatmap.")
         out = []
         sizes = chrom_sizes(cd)
         for t in tracks:
@@ -66,8 +78,7 @@ def external_picker(ws, cd, k: str) -> list[dict]:
             c = st.columns([3, 2, 2])
             c[0].markdown(f"**{t['name']}**  \n:gray[{EX.source(t)[:70]}]")
             meta["signal_type"] = c[1].selectbox("Signal type", EX.SIGNAL_TYPES,
-                                                 index=EX.SIGNAL_TYPES.index(meta.get("signal_type")
-                                                                             or EX.guess_type(t["name"])),
+                                                 index=EX.SIGNAL_TYPES.index(_signal_type(meta, t["name"])),
                                                  key=f"{k}_ext_t_{ui.slug(t['name'])}")
             meta["cell"] = c[2].text_input("Cell type / tissue", meta.get("cell", ""),
                                            key=f"{k}_ext_c_{ui.slug(t['name'])}")
@@ -143,7 +154,16 @@ class ChromSignal(Module):
                                      help="Group regions with similar signal (deepTools --kmeans). 0 = none.")
             maxr = c[2].number_input("At most regions", 200, 30000, 5000, 500, key=f"{k}_max",
                                      help="A random subset above this, to keep it quick.")
-            by_group = st.toggle("Profile: mean per group", False, key=f"{k}_bygroup")
+            c = ui.opt_cols(3, side)
+            by_group = c[0].toggle("Mean per group", False, key=f"{k}_bygroup",
+                                   help="Profile and heatmap show one line / panel per group (the mean of its "
+                                        "samples) instead of one per sample.")
+            sort_opts = ["mean", "none"] + list(samples)
+            sort_by = c[1].selectbox("Heatmap: sort regions by", sort_opts, key=f"{k}_sort",
+                                     format_func=lambda v: {"mean": "Mean signal (all samples)",
+                                                            "none": "Keep the regions' order"}.get(v, f"Signal in {v}"))
+            pct = c[2].select_slider("Heatmap: colour max (percentile)", [90, 95, 98, 99, 99.5, 100], 98,
+                                     key=f"{k}_pct", help="Signal above this percentile shows in the darkest colour.")
         externals = external_picker(ws, cd, k)
         if not samples:
             plot_area.info("Pick at least one sample with a bigWig.", icon=":material/info:")
@@ -194,6 +214,9 @@ class ChromSignal(Module):
             sm, ext_labels = with_externals(ws, cd, sm, externals, ck)
         groups = cd.groups().to_dict()
         title = f"{where}" + (f" ({len(sm.regions):,} of {len(regions):,})" if len(sm.regions) < len(regions) else "")
+        hsm, hpanels = CP.group_matrix(sm, samples, groups) if by_group else (sm, list(samples))
+        if by_group and sort_by not in ("mean", "none"):
+            sort_by = str(groups.get(sort_by, sort_by))  # a sample's group panel
         with plot_area:
             t1, t2 = st.tabs(["Profile", "Heatmap"])
             with t1:
@@ -203,12 +226,18 @@ class ChromSignal(Module):
                                                     external=ext_labels), section=SECTION,
                           title=f"Profile: {title}")
             with t2:
-                ui.figure(ws, f"{k}_heat", CP.signal_heatmap(sm, samples, clusters, None, title, external=ext_labels),
-                          lambda: CP.s_signal_heatmap(sm, samples, clusters, None, title, external=ext_labels),
+                ui.figure(ws, f"{k}_heat", CP.signal_heatmap(hsm, hpanels, clusters, None, title, external=ext_labels,
+                                                             sort_by=sort_by, pct=pct),
+                          lambda: CP.s_signal_heatmap(hsm, hpanels, clusters, None, title, external=ext_labels,
+                                                      sort_by=sort_by, pct=pct),
                           section=SECTION,
                           title=f"Heatmap: {title}",
-                          caption="Regions sorted by mean signal (within clusters). Signal = coverage per million "
-                                  "fragments as in the bigWigs.")
+                          caption=("One panel per group (mean of its samples). " if by_group else "")
+                          + ("Regions in their original order" if sort_by == "none" else
+                             "Regions sorted by " + ("mean signal" if sort_by == "mean" else f"signal in {sort_by}"))
+                          + (" within clusters" if clusters is not None else "")
+                          + f"; colours up to the {pct:g}th percentile. Signal = coverage per million fragments as in "
+                            "the bigWigs.")
         if clusters is not None:
             counts = pd.Series(clusters).value_counts().sort_index()
             st.write("**Clusters**: " + ", ".join(f"{i + 1}: {n:,} regions" for i, n in counts.items()))
