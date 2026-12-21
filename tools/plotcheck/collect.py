@@ -58,6 +58,10 @@ def rec(ws, key, fig, static=None, section="", title="", caption="", select=Fals
     return ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)
 ui.figure = rec
 ws = workspace(); ws.assay = "{assay}"
+from labseq import style as figure_style
+figure_style.use(ws.style)
+if ws.samples is not None:
+    ws.style.assign_levels(ws.factor_levels())  # as the app does: one colour per group in every plot
 ui.safe_render(MODULE, ws)
 '''
 LIB = "Enrichr library (GO, KEGG, Reactome, Hallmark, WikiPathways…)"

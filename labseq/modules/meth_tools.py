@@ -137,8 +137,10 @@ class MethTools(Module):
             if lev.notna().any().any():
                 levels[choices[k].split(" (")[0]] = lev
         if levels:
-            ui.figure(ws, f"mtool_ent_box_{mark}", MP.region_boxes(levels, groups, "Heterogeneity by region type"),
-                      lambda: MP.s_region_boxes(levels, groups, "Heterogeneity by region type"), section=SECTION,
+            yl = "Heterogeneity (mean CpG entropy × 100)"
+            ui.figure(ws, f"mtool_ent_box_{mark}", MP.region_boxes(levels, groups, "Heterogeneity by region type",
+                                                                   yl),
+                      lambda: MP.s_region_boxes(levels, groups, "Heterogeneity by region type", yl), section=SECTION,
                       title="Heterogeneity by region type",
                       caption="Mean CpG entropy per region × 100 (y axis reads 0-100).")
 

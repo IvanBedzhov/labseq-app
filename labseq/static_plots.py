@@ -492,7 +492,7 @@ def venn(counts, names, title=""):
 
 
 @ST.styled("compare", after=_finish)
-def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", ylab=""):
+def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", ylab="", diagonal=None):
     s = ST.get()
     colors = {"Neither": P.ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
               "Both": s.colors[3 % len(s.colors)]}
@@ -503,8 +503,9 @@ def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", y
         ax.scatter(sub["lfc_a"], sub["lfc_b"], s=_ps(3 if cat == "Neither" else 7), c=colors[cat],
                    alpha=_op(0.5 if cat == "Neither" else 0.85), **_edge(), label=f"{names[cat]} ({len(sub)})",
                    rasterized=True)
-    lim = float(np.nanmax(np.abs(m[["lfc_a", "lfc_b"]].values))) if len(m) else 1
-    ax.plot([-lim, lim], [-lim, lim], color="#aaa", ls=":", lw=0.8)
+    if (not (xlab or ylab) if diagonal is None else diagonal) and len(m):
+        lim = float(min(np.nanmax(np.abs(m["lfc_a"])), np.nanmax(np.abs(m["lfc_b"]))))
+        ax.plot([-lim, lim], [-lim, lim], color="#aaa", ls=":", lw=0.8)
     ax.axhline(0, color="#ccc", lw=0.6)
     ax.axvline(0, color="#ccc", lw=0.6)
     sig = m[m["category"] != "Neither"]

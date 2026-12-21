@@ -143,13 +143,14 @@ class EnrichGSEA(Module):
             lab = sim.rename(index=lambda x: P._short(x, 50), columns=lambda x: P._short(x, 50))
             shared = pd.DataFrame([[len(genes[a] & genes[b]) for b in sim.columns] for a in sim.index],
                                   index=lab.index, columns=lab.columns).astype(str)
-            ui.figure(ws, f"gsea_leov_{k}", P.module_heatmap(lab, "Leading-edge overlap (Jaccard)", False, "Jaccard",
+            ui.figure(ws, f"gsea_leov_{k}", P.module_heatmap(lab, "Leading-edge overlap", False, "Jaccard<br>(colour)",
                                                               text=shared, cluster_rows=True, cluster_cols=True),
-                      lambda: S.module_heatmap(lab, "Leading-edge overlap (Jaccard)", False, "Jaccard", text=shared,
+                      lambda: S.module_heatmap(lab, "Leading-edge overlap", False, "Jaccard", text=shared,
                                                cluster_rows=True, cluster_cols=True),
                       section=SECTION, title=f"Leading-edge overlap: {name}",
-                      caption="How much the leading edges (core genes) of the top gene sets overlap; numbers are "
-                              "shared genes. Sets driven by the same genes form blocks.")
+                      caption="How much the leading edges (core genes) of the top gene sets overlap. Colour: "
+                              "Jaccard index (0-1); numbers in the cells: shared genes. Sets driven by the same "
+                              "genes form blocks.")
         elif plot.startswith("Compare"):
             lib = name.split(" · ", 1)[1] if " · " in name else ""
             others = {n.split(" · ")[0]: x.table for n, x in ws.store("gsea").items()
@@ -173,6 +174,14 @@ class EnrichGSEA(Module):
                 return
             sim = T.similarity(T.term_genes(sig))
             pos = T.spring_layout(sim, threshold=thr)
+            import numpy as _np
+
+            off = sim.to_numpy().copy()
+            _np.fill_diagonal(off, 0)
+            if not (off >= thr).any():
+                st.info(f"No two of these gene sets share enough leading-edge genes (Jaccard ≥ {thr:g}) to be "
+                        f"linked; the largest overlap is {off.max():.2f}. Lower the slider to see links.",
+                        icon=":material/link_off:")
             ui.figure(ws, f"gsea_emap_{k}", P.term_network(sig, sim, pos, thr, "NES", name),
                       lambda: S.term_network(sig, sim, pos, thr, "NES", name), section=SECTION,
                       title=f"GSEA enrichment map: {name}",
@@ -204,6 +213,9 @@ class EnrichGSEA(Module):
         else:
             lfc = fold_changes(res, gene_key(res, sets))
             m = T.gene_term_matrix(t.sort_values("fdr"), lfc, top)
+            sym = res.table["gene_name"].dropna().astype(str) if "gene_name" in res.table else pd.Series(dtype=str)
+            case = {g.upper(): g for g in sym}  # gene sets are upper case: show the dataset's own spelling (Chac2)
+            m = m.rename(columns=lambda g: case.get(str(g).upper(), g))
             ui.figure(ws, f"gsea_heat_{k}", P.gene_concept_heatmap(m, name), lambda: S.gene_concept_heatmap(m, name),
                       section=SECTION, title=f"GSEA genes in terms: {name}",
                       caption="Leading-edge genes of the top gene sets, coloured by log2 fold change.")

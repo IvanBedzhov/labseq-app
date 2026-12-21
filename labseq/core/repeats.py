@@ -34,6 +34,12 @@ TE_CLASSES = ("LINE", "SINE", "LTR", "DNA", "Retroposon")
 URLS = {b: f"https://s3.amazonaws.com/igv.org.genomes/{b}/rmsk.txt.gz" for b in ("mm10", "mm39", "hg38")}
 COLS = ["chrom", "start", "end", "strand", "name", "family", "cls", "div", "cons_frac"]
 LEVELS = {"name": "Subfamily", "family": "Family", "cls": "Class"}
+PLURALS = {"name": "subfamilies", "family": "families", "cls": "classes"}
+
+
+def plural(level: str) -> str:
+    """'families', not 'familys'."""
+    return PLURALS.get(level, LEVELS.get(level, level).lower() + "s")
 # Groups people ask for by name (mouse first): shown first in pickers and used for the "young vs old" views.
 FEATURED = ("L1Md_T", "L1Md_A", "L1Md_Gf", "L1Md_F", "IAPEz-int", "IAPLTR1_Mm", "MMERVK10C-int", "ETnERV-int",
             "MusD-int", "MERVL-int", "MT2_Mm", "RLTR10", "B1_Mm", "B2_Mm1a", "L1HS", "L1PA2", "AluY", "SVA_F",

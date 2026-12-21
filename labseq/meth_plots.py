@@ -123,13 +123,16 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
     s = ST.get()
     cols = {"Hyper": s.up, "Hypo": s.down, "n.s.": P.ns()}
     fig = go.Figure()
+    psize = 5 * s.point_size * (1.8 if len(d) < 300 else 1.2 if len(d) < 3000 else 1)  # few points: bigger dots
     for cls in ("n.s.", "Hypo", "Hyper"):
         g = d[d["cls"] == cls]
         n = len(g)
+        cd = np.c_[g.get("meth_ref", pd.Series(np.nan, index=g.index)), g.get("meth_test", pd.Series(
+            np.nan, index=g.index)), g["padj"]]
         fig.add_trace(go.Scattergl(
             x=g["delta"], y=g["nlp"], mode="markers", name=f"{cls} ({n:,})", text=g["gene_name"].astype(str),
-            ids=list(g.index.astype(str)), customdata=np.c_[g["meth_ref"], g["meth_test"], g["padj"]],
-            marker=dict(color=P.ns() if dim_others and highlight else cols[cls], size=s.point_size,
+            ids=list(g.index.astype(str)), customdata=cd,
+            marker=dict(color=P.ns() if dim_others and highlight else cols[cls], size=psize,
                         opacity=s.opacity * (0.4 if dim_others and highlight else 1)),
             hovertemplate="<b>%{text}</b><br>%{customdata[0]:.0f} → %{customdata[1]:.0f} % (Δ %{x:+.1f})"
                           "<br>padj %{customdata[2]:.2e}<extra></extra>"))
@@ -139,23 +142,36 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
         if len(g):
             fig.add_trace(go.Scattergl(x=g["delta"], y=g["nlp"], mode="markers", name=f"{hn} ({len(g):,})",
                                        text=g["gene_name"].astype(str), ids=list(g.index.astype(str)),
-                                       marker=dict(color=s.colors[(i + 2) % len(s.colors)], size=s.point_size * 1.6,
+                                       marker=dict(color=s.colors[(i + 2) % len(s.colors)], size=8 * s.point_size,
                                                    line=dict(color="#222222", width=0.6)),
                                        hovertemplate="<b>%{text}</b><br>Δ %{x:+.1f}<extra></extra>"))
     top = d[d["cls"] != "n.s."].nsmallest(n_labels, "pvalue")
     if labels:
         top = pd.concat([top, d[sym.isin({x.upper() for x in labels})].nsmallest(50, "pvalue")])
         top = top[~top.index.duplicated()]
-    for _, r in top.iterrows():
-        fig.add_annotation(x=r["delta"], y=r["nlp"], text=str(r["gene_name"])[:24], showarrow=True, arrowhead=0,
-                           arrowwidth=0.7, arrowcolor=ST.faint(), font=dict(size=s.font_size * s.label_size),
-                           bgcolor=ST.label_bg())
+    lim = float(min(105, max(d["delta"].abs().max() * 1.15, 2.5 * delta, 10))) if len(d) else 105.0
+    lo_y, hi_y = (float(d["nlp"].min()), float(d["nlp"].max())) if len(d) else (0.0, 1.0)
+    if len(top):  # labels kept apart from each other and from the dots (room above the top dots)
+        texts = [str(x)[:24] for x in top["gene_name"]]
+        pos = P.scatter_labels(top["delta"], top["nlp"], texts, pd.concat([d["delta"], pd.Series([-lim, lim])]),
+                               d["nlp"], headroom=0.22)
+        for (_, r), tx, (ax, ay) in zip(top.iterrows(), texts, pos, strict=True):
+            fig.add_annotation(x=r["delta"], y=r["nlp"], ax=ax, ay=ay, axref="x", ayref="y", text=tx,
+                               showarrow=True, arrowhead=0, arrowwidth=0.7, arrowcolor=ST.faint(),
+                               font=dict(size=s.font_size * s.label_size), bgcolor=ST.label_bg())
+        hi_y = max(hi_y, max(p[1] for p in pos))
     if delta > 0:
         for x in (delta, -delta):
             fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1))
-    fig.update_xaxes(title="Δ methylation (percentage points)", range=[-105, 105])
-    fig.update_yaxes(title="-log10 p-value")
-    return P._layout(fig, title or "Differential methylation", height=520, dragmode="lasso")
+    n0 = int((d["pvalue"] <= 0).sum())
+    if n0:
+        fig.add_annotation(xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom", yshift=2,
+                           text=f"{n0:,} with p < 1e-300 drawn on the top line", showarrow=False,
+                           font=dict(size=10, color=ST.faint()))
+    fig.update_xaxes(title="Δ methylation (percentage points)", range=[-lim, lim])
+    fig.update_yaxes(title="-log10 p-value", range=[lo_y - 0.03 * (hi_y - lo_y), hi_y + 0.06 * (hi_y - lo_y)])
+    return P._layout(fig, P.titled("Volcano", title) if title else "Differential methylation", height=520,
+                     dragmode="lasso")
 
 
 @ST.styled("volcano", after=S._finish)
@@ -168,13 +184,13 @@ def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=Non
     fig, ax = S._subplots((4.2, 4))
     for cls in ("n.s.", "Hypo", "Hyper"):
         g = d[d["cls"] == cls]
-        ax.scatter(g["delta"], g["nlp"], s=max(2, s.point_size), c=P.ns() if dim_others and highlight else cols[cls],
+        ax.scatter(g["delta"], g["nlp"], s=max(2, 4 * s.point_size), c=P.ns() if dim_others and highlight else cols[cls],
                    alpha=s.opacity, lw=0, label=f"{cls} ({len(g):,})", rasterized=len(g) > 5000)
     sym = d["gene_name"].astype(str).str.upper()
     for i, (hn, genes) in enumerate((highlight or {}).items()):
         g = d[sym.isin({str(x).upper() for x in genes})]
         if len(g):
-            ax.scatter(g["delta"], g["nlp"], s=max(4, s.point_size * 2), c=s.colors[(i + 2) % len(s.colors)],
+            ax.scatter(g["delta"], g["nlp"], s=max(4, 8 * s.point_size), c=s.colors[(i + 2) % len(s.colors)],
                        edgecolors="#222222", linewidths=0.4, label=f"{hn} ({len(g):,})")
     top = d[d["cls"] != "n.s."].nsmallest(n_labels, "pvalue")
     if labels:
@@ -322,8 +338,9 @@ def s_meth_heatmap(beta, groups, title="", scale="pct", cluster_rows=True, clust
 # --------------------------------------------------------------------------- regions
 
 @ST.styled("qc", after=P._tag)
-def region_boxes(levels: dict[str, pd.DataFrame], groups: pd.Series, title: str = "") -> go.Figure:
-    """Box plots of % methylation per region set (x) and group (colour)."""
+def region_boxes(levels: dict[str, pd.DataFrame], groups: pd.Series, title: str = "",
+                 ylab: str = "% methylation (mean of replicates)", pct: bool = True) -> go.Figure:
+    """Box plots of % methylation (or another value, ``pct=False``) per region set (x) and group (colour)."""
     fig = go.Figure()
     gs = list(dict.fromkeys(groups.astype(str)))
     gc = _gc(gs)
@@ -336,12 +353,12 @@ def region_boxes(levels: dict[str, pd.DataFrame], groups: pd.Series, title: str 
             ys += list(v)
         fig.add_trace(go.Box(x=xs, y=ys, name=g, marker_color=gc[g], boxpoints=False))
     fig.update_layout(boxmode="group")
-    fig.update_yaxes(title="% methylation (mean of replicates)", range=[0, 100])
+    fig.update_yaxes(title=ylab, range=[0, 100] if pct else None)
     return P._layout(fig, title or "Methylation by region type", height=420)
 
 
 @ST.styled("qc", after=S._finish)
-def s_region_boxes(levels, groups, title=""):
+def s_region_boxes(levels, groups, title="", ylab="% methylation (mean of replicates)", pct=True):
     gs = list(dict.fromkeys(groups.astype(str)))
     gc = _gc(gs)
     names = list(levels)
@@ -359,8 +376,9 @@ def s_region_boxes(levels, groups, title=""):
             b_.set_facecolor(gc[g])
         ax.plot([], [], color=gc[g], lw=6, label=g)
     ax.set_xticks(range(len(names)), names, rotation=30, ha="right")
-    ax.set_ylim(0, 100)
-    ax.set_ylabel("% methylation")
+    if pct:
+        ax.set_ylim(0, 100)
+    ax.set_ylabel(ylab)
     ax.legend(frameon=False, fontsize="x-small")
     S._title(ax, title or "Methylation by region type")
     return fig
@@ -368,16 +386,20 @@ def s_region_boxes(levels, groups, title=""):
 
 @ST.styled("chromatin", after=P._tag)
 def metaplot(mp: pd.DataFrame, scaled: bool, title: str = "", ylab: str = "% methylation",
-             start: str = "start", end: str = "end") -> go.Figure:
+             start: str = "start", end: str = "end", flank: str = "flank", smooth: int = 1) -> go.Figure:
+    """Mean methylation along scaled regions (``scaled``: flank | start..end | flank) or around centres. Bins
+    without CpGs are bridged (no gaps); ``smooth``: running mean over that many bins."""
     fig = go.Figure()
     key = "group" if "series" not in mp else "series"
     gc = _gc(mp[key].astype(str).unique())
     for g, d in mp.groupby(key, sort=False):
-        fig.add_trace(go.Scatter(x=d["position"], y=d["pct"], mode="lines", name=str(g),
+        d = d.sort_values("position")
+        y = d["pct"].rolling(smooth, center=True, min_periods=1).mean() if smooth > 1 else d["pct"]
+        fig.add_trace(go.Scatter(x=d["position"], y=y, mode="lines", name=str(g), connectgaps=True,
                                  line=dict(color=gc.get(str(g)), width=2, dash=d["dash"].iloc[0] if "dash" in d
                                            else None)))
     if scaled:
-        fig.update_xaxes(tickvals=[-1, 0, 1, 2], ticktext=["−flank", start, end, "+flank"])
+        fig.update_xaxes(tickvals=[-1, 0, 1, 2], ticktext=[f"−{flank}", start, end, f"+{flank}"], range=[-1, 2])
         for x in (0, 1):
             fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1))
     else:
@@ -484,7 +506,7 @@ def joint_scatter(d: pd.DataFrame, cut: float, title: str = "", xlab: str = "Δ 
         fig.add_trace(go.Scattergl(x=g[xcol], y=g[ycol], mode="markers", name=f"{name} ({len(g):,})",
                                    text=g.get("label", pd.Series(g.index, index=g.index)).astype(str),
                                    ids=list(g.index.astype(str)),
-                                   marker=dict(size=ST.get().point_size, opacity=ST.get().opacity,
+                                   marker=dict(size=P.dot_size(len(d)), opacity=ST.get().opacity,
                                                color=P.ns() if grey else pal[i % len(pal)]),
                                    hovertemplate="<b>%{text}</b><br>%{x:+.1f}, %{y:+.1f}<extra></extra>"))
     for v in (cut, -cut):
@@ -504,7 +526,7 @@ def s_joint_scatter(d, cut, title="", xlab="Δ 5mC (percentage points)", ylab="�
     for i, name in enumerate(q.value_counts().index):
         g = d[q == name]
         grey = "=" in name and name.count("=") == 2 or name in ("neither", "")
-        ax.scatter(g[xcol], g[ycol], s=max(2, ST.get().point_size), lw=0, alpha=ST.get().opacity,
+        ax.scatter(g[xcol], g[ycol], s=max(2, 4 * ST.get().point_size), lw=0, alpha=ST.get().opacity,
                    c=P.ns() if grey else pal[i % len(pal)], label=f"{name} ({len(g):,})", rasterized=len(g) > 5000)
     for v in (cut, -cut):
         ax.axvline(v, color="#999999", ls=":", lw=0.8)
@@ -591,7 +613,7 @@ def delta_ma(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title: s
         m = cls == k
         fig.add_trace(go.Scattergl(x=x[m], y=d.loc[m, "delta"], mode="markers", name=f"{nm} ({int(m.sum()):,})",
                                    text=d.loc[m, "gene_name"].astype(str), ids=list(d.index[m].astype(str)),
-                                   marker=dict(size=ST.get().point_size, color=col, opacity=ST.get().opacity),
+                                   marker=dict(size=P.dot_size(len(d)), color=col, opacity=ST.get().opacity),
                                    hovertemplate="<b>%{text}</b><br>mean %{x:.0f} %, Δ %{y:+.1f}<extra></extra>"))
     for v in (delta, -delta):
         fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1))
@@ -608,7 +630,7 @@ def s_delta_ma(t, alpha=0.05, delta=10.0, title=""):
     fig, ax = S._subplots((4.2, 3.4))
     for k, col, nm in (("ns", P.ns(), "not changed"), ("hyper", UP, "hyper"), ("hypo", DOWN, "hypo")):
         m = cls == k
-        ax.scatter(x[m], d.loc[m, "delta"], s=max(2, ST.get().point_size), c=col, lw=0, alpha=ST.get().opacity,
+        ax.scatter(x[m], d.loc[m, "delta"], s=max(2, 4 * ST.get().point_size), c=col, lw=0, alpha=ST.get().opacity,
                    label=f"{nm} ({int(m.sum()):,})", rasterized=int(m.sum()) > 5000)
     for v in (delta, -delta):
         ax.axhline(v, color="#999999", ls=":", lw=0.8)
@@ -628,13 +650,39 @@ def size_hist(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, col: st
     d["length"] = d["end"] - d["start"]
     cls = _sig_class(d, alpha, delta)
     fig = go.Figure()
+    sig = d.loc[cls.isin(["hyper", "hypo"]), col].astype(float)
+    sig = sig[sig > 0]
+    if sig.empty:
+        return P.placeholder(ValueError("No changed regions at these cut-offs."))
+    if col == "length":  # bins on a log scale (plotly's own bins on a log axis come out empty)
+        lv = np.log10(sig)
+        edges = np.linspace(lv.min(), lv.max() + 1e-9, 31)
+    else:  # CpGs: up to the 99th percentile, so a few huge regions don't leave a long empty tail
+        hi = max(float(np.quantile(sig, 0.99)), float(sig.min()) + 1)
+        edges = np.linspace(float(sig.min()) - 0.5, hi + 0.5, min(40, int(hi - sig.min()) + 2))
     for k, c, nm in (("hyper", UP, "hypermethylated"), ("hypo", DOWN, "hypomethylated")):
-        v = d.loc[cls == k, col]
-        if len(v):
-            fig.add_trace(go.Histogram(x=v, name=f"{nm} ({len(v):,})", marker_color=c, opacity=0.7, nbinsx=40))
-    fig.update_layout(barmode="overlay")
-    fig.update_xaxes(title="Length (bp)" if col == "length" else "CpGs per region", type="log" if col == "length"
-                     else None)
+        v = d.loc[cls == k, col].astype(float)
+        v = v[v > 0]
+        if not len(v):
+            continue
+        x = np.log10(v) if col == "length" else v.clip(upper=edges[-1] - 1e-9)
+        n, _ = np.histogram(x, edges)
+        mid = (edges[:-1] + edges[1:]) / 2
+        fig.add_trace(go.Bar(x=mid, y=n, width=np.diff(edges), name=f"{nm} ({len(v):,})", marker_color=c,
+                             opacity=0.7, marker_line_width=0,
+                             hovertemplate=("%{customdata}" if col == "length" else "%{x:.0f} CpGs") +
+                             ": %{y} regions<extra></extra>",
+                             customdata=[f"{10 ** a:,.0f}-{10 ** b:,.0f} bp" for a, b in zip(edges[:-1], edges[1:],
+                                                                                         strict=True)]))
+    fig.update_layout(barmode="overlay", bargap=0)
+    if col == "length":
+        ticks = [v for v in (10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6)
+                 if edges[0] - 0.05 <= np.log10(v) <= edges[-1] + 0.05]
+        fig.update_xaxes(title="Length (bp, log scale)", tickvals=np.log10(ticks),
+                         ticktext=[f"{v / 1e3:g} kb" if v >= 1e3 else f"{v:g}" for v in ticks])
+    else:
+        fig.update_xaxes(title="CpGs per region" + (" (last bar: that many or more)" if sig.max() > edges[-1]
+                                                     else ""))
     fig.update_yaxes(title="regions")
     return P._layout(fig, title or ("Size of the changed regions" if col == "length" else "CpGs per changed region"),
                      height=360)
@@ -678,7 +726,8 @@ def manhattan(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
     d = t.dropna(subset=["pvalue"])
     chroms, off = _genome_x(d, sizes)
     d = d[d["chrom"].astype(str).isin(chroms)]
-    x = d["chrom"].astype(str).map(off) + (d["start"] + d["end"]) / 2
+    one = len(chroms) == 1  # one chromosome (e.g. the example): positions in Mb along it
+    x = (d["start"] + d["end"]) / 2e6 if one else d["chrom"].astype(str).map(off) + (d["start"] + d["end"]) / 2
     y = -np.log10(d["pvalue"].clip(lower=1e-300))
     cls = _sig_class(d, alpha, delta)
     alt = d["chrom"].astype(str).map({c: i % 2 for i, c in enumerate(chroms)})
@@ -692,10 +741,17 @@ def manhattan(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
         fig.add_trace(go.Scattergl(x=x[m], y=y[m], mode="markers", name=f"{nm} ({int(m.sum()):,})",
                                    text=d.loc[m, "gene_name"].astype(str),
                                    marker=dict(size=5, color=col), hovertemplate="<b>%{text}</b><extra></extra>"))
-    mids = [off[c] + sizes[c] / 2 for c in chroms]
-    fig.update_xaxes(tickvals=mids, ticktext=[c.replace("chr", "") for c in chroms], title="Chromosome")
+    if one:
+        span = float(x.max() - x.min()) if len(x) else 1.0
+        fig.update_xaxes(title=f"{chroms[0]} position (Mb)", range=[float(x.min()) - 0.02 * span,
+                                                                    float(x.max()) + 0.02 * span] if len(x) else None)
+    else:
+        mids = [off[c] + sizes[c] / 2 for c in chroms]
+        fig.update_xaxes(tickvals=mids, ticktext=[c.replace("chr", "") for c in chroms], title="Chromosome",
+                         range=[0, off[chroms[-1]] + sizes[chroms[-1]]] if chroms else None)
     fig.update_yaxes(title="-log10 p-value")
-    return P._layout(fig, title or "Changed regions along the genome", height=380)
+    return P._layout(fig, P.titled("Manhattan plot", title) if title else "Changed regions along the genome",
+                     height=380)
 
 
 @ST.styled("de", after=S._finish)
@@ -757,8 +813,16 @@ def karyogram(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
                                            hovertemplate="<b>%{text}</b> %{x:.2f} Mb<extra></extra>"))
     fig.update_yaxes(tickvals=[-i for i in range(len(chroms))], ticktext=chroms, showgrid=False)
     fig.update_xaxes(title="Position (Mb)")
-    return P._layout(fig, title or "Changed regions on the chromosomes", height=max(300, 60 + 34 * len(chroms)),
-                     barmode="overlay")
+    tested = t.dropna(subset=["delta"])
+    if len(chroms) == 1 and len(tested):  # one chromosome with data on part of it: show that part
+        lo, hi = float(tested["start"].min()) / 1e6, float(tested["end"].max()) / 1e6
+        if hi - lo < 0.6 * sizes[chroms[0]] / 1e6:
+            pad = 0.03 * (hi - lo)
+            fig.update_xaxes(range=[lo - pad, hi + pad], title=f"Position (Mb; only {lo:.0f}-{hi:.0f} Mb has data)")
+    fig.add_trace(go.Bar(x=[None], y=[None], name="changed regions per Mb (grey shade)",
+                         marker=dict(color="#9aa3ad", opacity=0.5)))
+    return P._layout(fig, P.titled("Karyogram", title) if title else "Changed regions on the chromosomes",
+                     height=max(300, 60 + 34 * len(chroms)), barmode="overlay")
 
 
 @ST.styled("de", after=S._finish)
@@ -879,15 +943,35 @@ def enrich_bars(df: pd.DataFrame, label: str, value: str = "log2 obs/exp", padj:
         cols = [pal[keys.index(str(v)) % len(pal)] for v in d[color_by].astype(str)]
     else:
         cols = [UP if v > 0 else DOWN for v in d[value]]
+
+    def kcol(k: str) -> str:  # hyper / gained = the app's "up" colour, hypo / lost = "down", else the palette
+        low = k.lower()
+        if low.startswith(("hyper", "up", "gain")):
+            return UP
+        if low.startswith(("hypo", "down", "lost", "loss")):
+            return DOWN
+        return pal[keys.index(k) % len(pal)]
+
     star = ["*" if p < 0.05 else "" for p in d[padj]]
-    fig = go.Figure(go.Bar(x=d[value], y=[f"{a}{s}" for a, s in zip(d[label].astype(str), star, strict=True)],
-                           orientation="h", marker_color=cols,
-                           customdata=np.c_[d[padj], d.get("peaks", d.get("n", pd.Series(0, index=d.index)))],
-                           hovertemplate="%{y}<br>log2 obs/exp %{x:+.2f}<br>padj %{customdata[0]:.2g}<br>"
-                                         "%{customdata[1]} regions<extra></extra>"))
+    ylab = [f"{a}{s}" for a, s in zip(d[label].astype(str), star, strict=True)]
+    cd = np.c_[d[padj], d.get("peaks", d.get("n", pd.Series(0, index=d.index)))]
+    hover = "%{y}<br>log2 obs/exp %{x:+.2f}<br>padj %{customdata[0]:.2g}<br>%{customdata[1]} regions<extra></extra>"
+    fig = go.Figure()
+    if color_by and color_by in d:  # one trace per class: the colours get a legend
+        cls = d[color_by].astype(str).to_numpy()
+        for k in keys:
+            m = cls == k
+            fig.add_trace(go.Bar(x=d[value][m], y=np.array(ylab)[m], orientation="h", name=k,
+                                 marker_color=kcol(k), customdata=cd[m],
+                                 hovertemplate=hover))
+        fig.update_yaxes(categoryorder="array", categoryarray=ylab)
+    else:
+        fig.add_trace(go.Bar(x=d[value], y=ylab, orientation="h", marker_color=cols, customdata=cd,
+                             hovertemplate=hover, showlegend=False))
     fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
-    fig.update_xaxes(title="log2 observed / expected")
-    return P._layout(fig, title or "Enrichment", height=max(300, 22 * len(d) + 120), showlegend=False)
+    fig.update_xaxes(title="log2 observed / expected" + (" · * adjusted p < 0.05" if any(star) else ""))
+    return P._layout(fig, title or "Enrichment", height=max(300, 22 * len(d) + 120),
+                     showlegend=bool(color_by and color_by in d), barmode="overlay")
 
 
 @ST.styled("enrich", after=S._finish)
@@ -1012,7 +1096,7 @@ def xy_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, title:
         fig.add_trace(go.Scattergl(x=g[x], y=g[y], mode="markers", name=f"{c} ({len(g):,})" if color else "",
                                    ids=list(g.index.astype(str)),
                                    text=(g[label].astype(str) if label else g.index.astype(str)),
-                                   marker=dict(size=ST.get().point_size, opacity=ST.get().opacity,
+                                   marker=dict(size=P.dot_size(len(d)), opacity=ST.get().opacity,
                                                color=P.ns() if grey else pal[i % len(pal)]),
                                    hovertemplate="<b>%{text}</b><br>%{x:.3g}, %{y:.3g}<extra></extra>"))
     for v in hlines:
@@ -1032,7 +1116,7 @@ def s_xy_scatter(d, x, y, color=None, title="", xlab="", ylab="", label=None, hl
     for i, c in enumerate(cats):
         g = d[d[color].astype(str) == c] if color else d
         grey = c in ("neither", "not changed", "ns", "unchanged")
-        ax.scatter(g[x], g[y], s=max(2, ST.get().point_size), lw=0, alpha=ST.get().opacity,
+        ax.scatter(g[x], g[y], s=max(2, 4 * ST.get().point_size), lw=0, alpha=ST.get().opacity,
                    c=P.ns() if grey else pal[i % len(pal)], label=f"{c} ({len(g):,})" if color else None,
                    rasterized=len(g) > 5000)
     for v in hlines:
@@ -1051,17 +1135,27 @@ def s_xy_scatter(d, x, y, color=None, title="", xlab="", ylab="", label=None, hl
 
 @ST.styled("qc", after=P._tag)
 def grouped_bars(d: pd.DataFrame, x: str, y: str, color: str, title: str = "", ylab: str = "",
-                 band: tuple[float, float] | None = None, error: str | None = None) -> go.Figure:
-    """Bars of ``y`` per ``x`` and ``color`` (e.g. TE family x condition); optional shaded band (expected range)."""
+                 band: tuple[float, float] | None = None, error: str | None = None, xlab: str = "") -> go.Figure:
+    """Bars of ``y`` per ``x`` and ``color`` (e.g. TE family x condition); optional shaded band (expected range).
+    A numeric ``x`` (e.g. divergence %) keeps a numeric axis (a histogram), not one label per bar."""
     gc = _gc(d[color].astype(str).unique())
+    numeric = pd.api.types.is_numeric_dtype(d[x])
     fig = go.Figure()
     for g, sub in d.groupby(color, sort=False):
-        fig.add_trace(go.Bar(x=sub[x].astype(str), y=sub[y], name=str(g), marker_color=gc[str(g)],
+        fig.add_trace(go.Bar(x=sub[x] if numeric else sub[x].astype(str), y=sub[y], name=str(g),
+                             marker_color=gc[str(g)],
                              error_y=dict(type="data", array=sub[error]) if error and error in sub else None))
     if band:
         fig.add_hrect(y0=band[0], y1=band[1], fillcolor="#95a5a6", opacity=0.15, line_width=0)
-    fig.update_layout(barmode="group")
+    fig.update_layout(barmode="group", bargap=0.05 if numeric else None,
+                      showlegend=d[color].nunique() > 1 or None)
     fig.update_yaxes(title=ylab or y)
+    if xlab or numeric:
+        fig.update_xaxes(title=xlab or x)
+    if not numeric:
+        n = d[x].nunique()
+        longest = max((len(str(v)) for v in d[x]), default=0)
+        fig.update_xaxes(tickangle=-45 if n * max(longest, 3) > 90 else 0)
     return P._layout(fig, title, height=420)
 
 

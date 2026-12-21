@@ -620,7 +620,9 @@ class Integrate(Module):
         ev = ui.figure(ws, "ig_fc", P.fc_scatter(m, a.label, b.label, n_lab, **ax),
                        lambda: S.fc_scatter(m, a.label, b.label, n_lab, **ax), section=SECTION,
                        title=f"{a.label} vs {b.label}", select=True,
-                       caption="Lasso or click points to save them; or save a whole quadrant below.")
+                       caption=" ".join(x for x in ("Lasso or click points to save them; or save a whole quadrant "
+                                                    "below.", P.extreme_fc_note(m["lfc_b"], what), P.extreme_fc_note(
+                                                        m["lfc_a"], what)) if x))
         picked = P.selected_gene_ids(ev)
         quads = [q for q in m["quadrant"].value_counts().index if q != "neither"]
         c = st.columns([3, 1])
@@ -673,10 +675,11 @@ class Integrate(Module):
                                                   "center", max_regions=2000)
                 sm = cache[ck]
                 groups = dict(p.cd.groups())
+                yl = "% methylation (mean)" if getattr(p.cd, "assay", "") == "meth" else "Mean signal (CPM)"
                 ui.figure(ws, f"ig_prof_{p.key}", CP.profile_plot(sm, list(sm.values), None, groups, True,
-                                                                  f"{p.label} at {name}"),
-                          lambda sm=sm, groups=groups, p=p: CP.s_profile_plot(sm, list(sm.values), None, groups, True,
-                                                                               f"{p.label} at {name}"),
+                                                                  f"{p.label} at {name}", ylab=yl),
+                          lambda sm=sm, groups=groups, p=p, yl=yl: CP.s_profile_plot(
+                              sm, list(sm.values), None, groups, True, f"{p.label} at {name}", ylab=yl),
                           section=SECTION, title=f"{p.label} at {name}")
         st.caption(f"{len(regions):,} regions (at most 2,000 drawn). Each panel: that dataset's signal, mean per group, "
                    "on the same regions.")
@@ -1825,12 +1828,17 @@ class Integrate(Module):
         import plotly.graph_objects as go
 
         fig = go.Figure()
-        for tr in top:
+        for tr in top[::-1]:  # horizontal boxes: the long transition names read left of the boxes
             v = d.loc[d["transition"] == tr, "RNA log2FC"]
-            fig.add_trace(go.Box(y=v, name=f"{tr} ({len(v)})", boxpoints="outliers", showlegend=False))
-        fig.add_hline(y=0, line=dict(dash="dot"))
-        fig.update_yaxes(title="RNA log2FC of the gene")
-        fig = P._layout(fig, "Expression change by promoter state transition", height=460)
+            a_, b_ = tr.split(" → ", 1)
+            col = "#b0b0b0" if a_ == b_ else "#e6782a"
+            fig.add_trace(go.Box(x=v, name=f"{tr} ({len(v)})", boxpoints="outliers", showlegend=False,
+                                 orientation="h", marker_color=col, line_color=col))
+        fig.add_vline(x=0, line=dict(dash="dot", color="#999999"))
+        fig.update_xaxes(title="RNA log2FC of the gene")
+        fig = P._layout(fig, "Expression change by promoter state transition", height=max(360, 42 * len(top) + 140))
+        fig.add_annotation(xref="paper", yref="paper", x=1, y=1, xanchor="right", yanchor="bottom", showarrow=False,
+                           text="orange: promoter changed state · grey: same state", font=dict(size=11))
 
         def static():
             fig_, ax = S._subplots((max(4, 0.7 * len(top) + 1.5), 3.2))
@@ -1841,6 +1849,7 @@ class Integrate(Module):
             return fig_
 
         ui.figure(ws, "ig_st_rna", fig, static, section=SECTION, title="State transitions and expression",
+                  kind="compare",
                   caption="Genes whose promoter changed state: does expression follow? (transitions with ≥ 10 genes)")
 
     def _state_goto(self, ws, comb) -> None:

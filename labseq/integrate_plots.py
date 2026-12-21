@@ -163,9 +163,23 @@ def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Fig
     dst = [len(left) + right.index(t) for t in trans["to"]]
     link_col = [("rgba(150,150,150,0.25)" if f == t else "rgba(230,120,40,0.45)") for f, t in
                 zip(trans["from"], trans["to"], strict=True)]
-    fig = go.Figure(go.Sankey(node=dict(label=labels, color=colors, pad=12, thickness=14),
+    tot = float(trans["n"].sum()) or 1.0
+    n_left = trans.groupby("from")["n"].sum()
+    n_right = trans.groupby("to")["n"].sum()
+    share = [n_left.get(x, 0) / tot for x in left] + [n_right.get(x, 0) / tot for x in right]
+    # small states get no label on the plot (their labels would sit on top of each other); hover still names them
+    shown = [lab if sh >= 0.025 else "" for lab, sh in zip(labels, share, strict=True)]
+    fig = go.Figure(go.Sankey(node=dict(label=shown, color=colors, pad=16, thickness=14, customdata=labels,
+                                        hovertemplate="%{customdata}<br>%{value:,} regions<extra></extra>"),
                               link=dict(source=src, target=dst, value=trans["n"].tolist(), color=link_col)))
-    return P._layout(fig, title or f"Chromatin states: {a} → {b}", height=max(420, 26 * max(len(left), len(right))))
+    hidden = sum(1 for x in shown if not x)
+    fig = P._layout(fig, title or f"Chromatin states: {a} → {b}", height=max(460, 30 * max(len(left), len(right))))
+    fig.add_annotation(xref="paper", yref="paper", x=0, y=-0.02, xanchor="left", yanchor="top", showarrow=False,
+                       font=dict(size=11, color=ST.faint()),
+                       text="Orange: regions that change state; grey: same state." + (
+                           f" {hidden} small state(s) are unlabelled: hover to see them." if hidden else ""))
+    fig.update_layout(margin=dict(b=50))
+    return fig
 
 
 @ST.styled("compare", after=S._finish)
@@ -230,8 +244,14 @@ def transition_grid(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.
     fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-30)
     fig.update_yaxes(title=f"State in {a}", categoryorder="array", categoryarray=order[::-1])
     fig.update_layout(clickmode="event+select", dragmode="select")
-    return P._layout(fig, title or f"State transitions {a} → {b}",
-                     height=max(380, 44 * len(order) + 160))
+    for nm, col in (("changed state", "#e6782a"), ("same state", "#b0b0b0")):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=nm, legendgroup="kind",
+                                 legendgrouptitle_text="Colour", marker=dict(size=12, color=col)))
+    fig = P._layout(fig, title or f"State transitions {a} → {b}", height=max(420, 44 * len(order) + 200),
+                    showlegend=True)
+    P.size_legend(fig, d["n"], lambda v: 8 + 34 * np.sqrt(np.asarray(v, dtype=float) / max(int(d["n"].max()), 1)),
+                  "Regions")
+    return P.heat_side(fig)
 
 
 @ST.styled("compare", after=S._finish)
@@ -901,7 +921,7 @@ def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both
         for xs, ys in zip(ic, dc, strict=True):
             fig.add_trace(go.Scatter(x=[-v for v in ys], y=(np.array(xs) - 5) / 10, mode="lines",
                                      line=dict(color=ink, width=1), hoverinfo="skip", showlegend=False), row=2, col=1)
-    fig.update_xaxes(tickvals=list(range(nc)), ticktext=[P._short(str(c), 30) for c in m.columns], tickangle=-45,
+    fig.update_xaxes(tickvals=list(range(nc)), ticktext=[P._short(str(c), 40) for c in m.columns], tickangle=-35,
                      row=2, col=2)
     fig.update_yaxes(tickvals=list(range(nr)), ticktext=[P._short(str(r), 30) for r in m.index], side="right",
                      autorange="reversed", row=2, col=2)
@@ -909,9 +929,12 @@ def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both
     for r, c in ((1, 1), (1, 2), (2, 1)):
         fig.update_xaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
         fig.update_yaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
-    fig.update_xaxes(showgrid=False, zeroline=False, row=2, col=2)
-    fig.update_yaxes(showgrid=False, zeroline=False, row=2, col=2)
-    return P._layout(fig, title or "Changes across datasets", height=max(360, 20 * nr + 220))
+    fig.update_xaxes(showgrid=False, zeroline=False, visible=True, showticklabels=True, row=2, col=2)
+    fig.update_yaxes(showgrid=False, zeroline=False, visible=True, showticklabels=True, ticks="", row=2, col=2,
+                     tickfont=dict(size=max(7, min(11, 700 / max(nr, 1)))))
+    fig = P._layout(fig, title or "Changes across datasets", height=max(360, 20 * nr + 260))
+    names = [P._short(str(r), 30) for r in m.index]
+    return P.heat_side(fig, P._names_px(names, max(7, min(11, 700 / max(nr, 1)))))
 
 
 @ST.styled("compare", after=S._finish)

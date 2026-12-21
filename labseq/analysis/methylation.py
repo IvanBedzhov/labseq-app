@@ -623,7 +623,7 @@ def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float
     d = res.settings.lfc_threshold if delta is None else delta
     feat = annotate_regions(md, t)
     sig = (t["padj"] < a) & (t["delta"].abs() >= d)
-    direction = np.where(sig & (t["delta"] > 0), "hypermethylated", np.where(sig, "hypomethylated", "tested"))
+    direction = np.where(sig & (t["delta"] > 0), "hypermethylated", np.where(sig, "hypomethylated", "not changed"))
     counts = pd.crosstab(pd.Series(direction, index=t.index), feat).reindex(columns=[f for f in FEATURES
                                                                                      if f in set(feat)])
     tested = feat.value_counts()

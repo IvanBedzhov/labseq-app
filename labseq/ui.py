@@ -265,6 +265,9 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         return None
     name = slug(title or key)
     kind = kind or figure_kind(fig)
+    from labseq import plots as _P
+
+    _P.tidy_axes(fig)
     config = {"displaylogo": False, "toImageButtonOptions": {"format": "svg", "filename": name}}
     # theme=None: the figure's own colours (set from the app theme in labseq.plots), not Streamlit's
     if select:

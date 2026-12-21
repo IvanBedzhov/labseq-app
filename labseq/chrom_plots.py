@@ -448,13 +448,21 @@ def motif_dots(table: pd.DataFrame, top: int = 20, title: str = "") -> go.Figure
     fig = go.Figure(go.Scatter(
         x=d["log2_fold"], y=list(d.index), mode="markers",
         marker=dict(size=np.clip(d["pct_target"], 2, None) ** 0.5 * 4 * ST.get().point_size,
-                    color=-np.log10(d["padj"].clip(lower=1e-300)), colorscale=ST.get().seq_scale,
+                    color=-np.log10(d["padj"].clip(lower=1e-300)), colorscale=ST.get().seq_scale, cmin=0,
+                    cmax=max(2.0, float(-np.log10(d["padj"].clip(lower=1e-300)).max()) if len(d) else 2.0),
                     colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["pct_target"], d["pct_background"], d["padj"], d["consensus"]], axis=-1),
         hovertemplate="%{y}<br>%{customdata[0]:.1f}% of targets vs %{customdata[1]:.1f}% of background"
                       "<br>padj %{customdata[2]:.2e}<br>%{customdata[3]}<extra></extra>"))
     fig.update_xaxes(title="log2 enrichment over background")
-    return P._layout(fig, title or "Enriched motifs", height=max(360, 24 * len(d) + 120))
+    none = len(d) and bool((d["padj"] >= 0.05).all())
+    ttl = title or "Enriched motifs"
+    if none:
+        ttl += "<br><sup>Nothing significant: every motif has adjusted p ≥ 0.05</sup>"
+    fig = P._layout(fig, ttl, height=max(360, 24 * len(d) + 120))
+    P.size_legend(fig, d["pct_target"], lambda v: np.clip(np.asarray(v, dtype=float), 2, None) ** 0.5 * 4
+                  * ST.get().point_size, "% of target regions")
+    return P.heat_side(fig)
 
 
 @ST.styled("chromatin", after=S._finish)
@@ -540,14 +548,15 @@ def tracks(window: pd.DataFrame, chrom: str, start: int, end: int, peaks: Mappin
     cols = _colors(list(window.columns), groups)
     ymax = float(np.nanmax(window.to_numpy())) * 1.05 if shared_scale and window.size else None
     fs = ST.get().font_size
+    names: list[tuple[int, str, float, str]] = []  # (row, label, font size, colour): drawn left of each track
     for i, s in enumerate(window.columns):
         y = window[s].to_numpy()
         top = ymax or float(np.nanmax(y)) * 1.05 or 1
         fig.add_trace(go.Scatter(x=window.index, y=y, mode="lines", fill="tozeroy", line=dict(
             color=cols[s], width=0.6, shape="hv"), name=s, showlegend=False,
             hovertemplate=f"{s}<br>%{{x:,}}: %{{y:.2f}}<extra></extra>"), row=i + 1, col=1)
-        fig.update_yaxes(title=dict(text=s, font=dict(size=fs * 0.8)), row=i + 1, col=1, range=[0, top],
-                         nticks=3, showticklabels=not scale_bar)
+        fig.update_yaxes(row=i + 1, col=1, range=[0, top], nticks=3, showticklabels=not scale_bar)
+        names.append((i + 1, s, fs * 0.8, cols[s]))
         if scale_bar:
             fig.add_annotation(x=start, y=top, xanchor="left", yanchor="top", text=f"[0-{top:.3g}]",
                                showarrow=False, font=dict(size=fs * 0.7, color=ST.ink()), row=i + 1, col=1)
@@ -563,8 +572,8 @@ def tracks(window: pd.DataFrame, chrom: str, start: int, end: int, peaks: Mappin
                           fillcolor=ST.ink(), line=dict(width=0), row=r, col=1)
         fig.add_trace(go.Scatter(x=[start], y=[0.5], mode="markers", marker=dict(opacity=0), showlegend=False,
                                  hoverinfo="skip"), row=r, col=1)
-        fig.update_yaxes(range=[0, 1], showticklabels=False, title=dict(text=name, font=dict(size=fs * 0.7)),
-                         row=r, col=1)
+        fig.update_yaxes(range=[0, 1], showticklabels=False, row=r, col=1)
+        names.append((r, name, fs * 0.7, ST.ink()))
     if gsub is not None:
         r += 1
         ex = genes.exons
@@ -581,11 +590,28 @@ def tracks(window: pd.DataFrame, chrom: str, start: int, end: int, peaks: Mappin
                                showarrow=False, font=dict(size=fs * 0.8, color=ST.ink()), row=r, col=1)
         fig.add_trace(go.Scatter(x=[start], y=[0.5], mode="markers", marker=dict(opacity=0), showlegend=False,
                                  hoverinfo="skip"), row=r, col=1)
-        fig.update_yaxes(range=[0, n_gene_rows + 0.1], showticklabels=False, title=dict(text="genes", font=dict(
-            size=fs * 0.7)), row=r, col=1)
+        fig.update_yaxes(range=[0, n_gene_rows + 0.1], showticklabels=False, row=r, col=1)
+        names.append((r, "genes", fs * 0.7, ST.ink()))
     fig.update_xaxes(range=[start, end], row=n_rows, col=1, title=f"{chrom} (bp)")
-    return P._layout(fig, title or f"{chrom}:{start:,}-{end:,}",
-                     height=95 * n_sig + 40 * len(psub) + 60 * n_gene_rows + 140)
+    fig = P._layout(fig, title or f"{chrom}:{start:,}-{end:,}",
+                    height=95 * n_sig + 40 * len(psub) + 60 * n_gene_rows + 140)
+    return track_names(fig, names)
+
+
+def track_names(fig: go.Figure, names: list[tuple[int, str, float, str]], max_chars: int = 28) -> go.Figure:
+    """Track names written level, left of each track (rotated axis titles of short tracks run into each other)."""
+    if not names:
+        return fig
+    width = 0
+    for row, text, size, color in names:
+        ax = fig.get_subplot(row, 1).yaxis.plotly_name.replace("axis", "")
+        t = text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+        fig.add_annotation(xref="paper", x=0, xanchor="right", xshift=-6, yref=f"{ax} domain", y=0.5,
+                           yanchor="middle", text=t, showarrow=False, hovertext=text,
+                           font=dict(size=size, color=color))
+        width = max(width, int(len(t) * size * 0.56))
+    fig.update_layout(margin=dict(l=max(60, width + 16)))
+    return fig
 
 
 def _scalebar(ax, start: int, end: int) -> None:

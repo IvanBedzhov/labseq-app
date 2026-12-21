@@ -86,6 +86,19 @@ def _te_code(res, te: pd.DataFrame, genes: pd.DataFrame | None, name: str):
     return codegen.deseq(res, cnt, "TE groups", sf, title=f"TE expression: {name}")
 
 
+def _col_name(ws, dsid: str, comparison: str) -> str:
+    """Short column name: the assay (and the dataset's own name when the assay has several) and the comparison,
+    which says the direction (test vs reference), e.g. 'ATAC-seq: liver vs forebrain'."""
+    from labseq.core.chromatin import ASSAY_SHORT
+
+    cd = ws.chrom.get(dsid)
+    a = getattr(cd, "assay", dsid.split("-")[0])
+    name = ASSAY_SHORT.get(a, a)
+    if len(ws.datasets(a)) > 1:
+        name += f" ({ws.describe(cd).removesuffix(' · example')[:24]})"
+    return f"{name}: {comparison}"
+
+
 class Transposons(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Transposable elements")
@@ -149,19 +162,21 @@ class Transposons(Module):
         cls = st.multiselect("Classes", list(RP.TE_CLASSES), default=["LINE", "LTR", "SINE"], key="te_an_cls")
         sub = t[t["cls"].astype(str).isin(cls)] if cls else t
         top = (sub["end"] - sub["start"]).groupby(sub[level].astype(str)).sum().sort_values(ascending=False) / 1e6
+        top = top[top >= max(0.05, 0.005 * float(top.max() if len(top) else 0))]  # no row of empty bars
         d = pd.DataFrame({"group": top.index[:30], "Mb": top.to_numpy()[:30]})
         first_cls = sub.groupby(sub[level].astype(str))["cls"].first().astype(str)
         d["class"] = d["group"].map(first_cls)
-        title = f"Largest TE {RP.LEVELS[level].lower()}s (Mb of genome)"
+        title = f"Largest TE {RP.plural(level)} (Mb of genome)"
         ui.figure(ws, "te_an_bars", MP.grouped_bars(d, "group", "Mb", "class", title, "Mb"),
                   lambda: MP.s_grouped_bars(d, "group", "Mb", "class", title, "Mb"), section=SECTION, title=title)
         if sub["div"].notna().any():
             fam = st.selectbox("Age profile of", rep.groups(level).index[:200].tolist(), key="te_an_age")
             x = sub[sub[level].astype(str) == fam]
-            h = pd.DataFrame({"divergence": np.round(x["div"].clip(upper=40)), "n": 1}).groupby(
+            h = pd.DataFrame({"divergence": np.round(x["div"].clip(upper=40)).astype(int), "n": 1}).groupby(
                 "divergence", as_index=False)["n"].sum().assign(group=fam)
             t2 = f"{fam}: divergence from the consensus (younger to the left)"
-            ui.figure(ws, "te_an_div", MP.grouped_bars(h, "divergence", "n", "group", t2, "elements"),
+            ui.figure(ws, "te_an_div", MP.grouped_bars(h, "divergence", "n", "group", t2, "elements",
+                                                         xlab="Divergence from the consensus (%)"),
                       lambda: MP.s_grouped_bars(h, "divergence", "n", "group", t2, "elements"), section=SECTION,
                       title=t2, caption="Divergence (% mismatches to the consensus) is a proxy for age: young, "
                                         "potentially active copies have low divergence.")
@@ -320,6 +335,10 @@ class Transposons(Module):
             ui.problem("Load a ChIP-seq, CUT&RUN or ATAC-seq dataset with peaks.", what="No peaks")
             return
         c = st.columns([2, 2, 2])
+        cur = ws.dataset_id() if ws.dataset_id() in dsets else dsets[0]  # the assay this page is opened from
+        if st.session_state.get("te_pk_ds") not in dsets or st.session_state.get("_te_pk_assay") != ws.assay:
+            st.session_state["te_pk_ds"] = cur
+            st.session_state["_te_pk_assay"] = ws.assay
         dsid = c[0].selectbox("Peaks of", dsets, format_func=ws.dataset_label, key="te_pk_ds")
         cd = ws.chrom[dsid]
         cde = ws.results.get(f"cde@{dsid}", {})
@@ -347,7 +366,7 @@ class Transposons(Module):
         if e.empty:
             ui.problem("Too few peaks fall in any TE group to test.", what="Nothing to test")
             return
-        title = f"{ws.dataset_label(dsid)}: {what.lower()} over TE {RP.LEVELS[level].lower()}s"
+        title = f"{_col_name(ws, dsid, what.lower())} over TE {RP.plural(level)}"
         ui.figure(ws, "te_pk_enr", MP.enrich_bars(e, "group", title=title, color_by="class"),
                   lambda: MP.s_enrich_bars(e, "group", title=title, color_by="class"), section=SECTION, title=title,
                   caption="log2 observed / expected; * adjusted p < 0.05. Colour = TE class.")
@@ -397,7 +416,7 @@ class Transposons(Module):
         g = g[g["group"].isin(top)]
         g["group"] = pd.Categorical(g["group"], top, ordered=True)
         g = g.sort_values("group")
-        title = f"{ME.MARK_SHORT[mark]} of TE {RP.LEVELS[level].lower()}s"
+        title = f"{ME.MARK_SHORT[mark]} of TE {RP.plural(level)}"
         ui.figure(ws, f"te_me_bars_{mark}", MP.grouped_bars(g, "group", "pct", "condition", title, "% methylation"),
                   lambda: MP.s_grouped_bars(g, "group", "pct", "condition", title, "% methylation"),
                   section=SECTION, title=title)
@@ -429,14 +448,18 @@ class Transposons(Module):
             if a.empty:
                 st.caption("These subfamilies have too few covered elements.")
             else:
-                a["series"] = a["group"] + " · " + a["condition"]
                 t3 = f"{ME.MARK_SHORT[mark]} by element age"
+                conds = list(dict.fromkeys(a["condition"].astype(str)))
                 ui.figure(ws, f"te_me_age_{mark}",
-                          MP.line_groups(a, "div_mid", "pct", "series", t3, "Divergence (%; younger to the left)",
-                                         "% methylation"),
-                          lambda: MP.s_line_groups(a, "div_mid", "pct", "series", t3,
-                                                   "Divergence (%; younger to the left)", "% methylation"),
-                          section=SECTION, title=t3)
+                          MP.line_groups(a, "div_mid", "pct", "group", t3, "Divergence (%; younger to the left)",
+                                         "% methylation", dash="condition"),
+                          lambda: MP.s_line_groups(a, "div_mid", "pct", "group", t3,
+                                                   "Divergence (%; younger to the left)", "% methylation",
+                                                   dash="condition"),
+                          section=SECTION, title=t3,
+                          caption="One colour per subfamily; " + " and ".join(
+                              f"{c} {['solid', 'dashed', 'dotted', 'dash-dot'][i % 4]}" for i, c in enumerate(conds))
+                          + ".")
             full = TE.element_regions(rep, pick, "name", full_length=True)
             full = full[full["chrom"].isin(set(md.cpg["chrom"].astype(str)))]
             if len(full) >= 5:
@@ -444,7 +467,7 @@ class Transposons(Module):
 
                 mp = MA.metaplot(md, full.head(5000), mark, True, 2000, 40, 3, strand=full.head(5000)["strand"])
                 t4 = f"{ME.MARK_SHORT[mark]} over full-length elements ({len(full):,})"
-                ui.figure(ws, f"te_me_meta_{mark}", MP.metaplot(mp, True, t4, start="5′", end="3′"),
+                ui.figure(ws, f"te_me_meta_{mark}", MP.metaplot(mp, True, t4, start="5′", end="3′", flank="2 kb", smooth=3),
                           lambda: MP.s_metaplot(mp, True, t4, start="5′", end="3′"), section=SECTION, title=t4,
                           caption="Elements covering ≥ 80% of their consensus, scaled 5′ → 3′ with 2 kb flanks. The "
                                   "5′ end of L1 (its promoter) is where methylation matters for silencing.")
@@ -475,7 +498,7 @@ class Transposons(Module):
                     continue
                 fc = TE.peak_te_fc(rep, tab, "family")
                 if len(fc):
-                    cols[f"{ws.dataset_label(d)} {rn}"] = fc["mean change"]
+                    cols[_col_name(ws, d, rn)] = fc["mean change"]
             if getattr(cd, "assay", "") == "meth":
                 groups = list(dict.fromkeys(cd.samples["group"].astype(str)))
                 for rn, r in ws.results.get(f"cde@{d}", {}).items():
@@ -485,7 +508,7 @@ class Transposons(Module):
                         if ck not in ws.cache:
                             ws.cache[ck] = TE.meth_diff_by_group(cd, rep, cd.marks()[0], s.reference, s.target,
                                                                  "family")
-                        cols[f"{ws.dataset_label(d)} {rn} (Δ%/10)"] = ws.cache[ck]["delta"] / 10
+                        cols[_col_name(ws, d, rn) + " (Δ%/10)"] = ws.cache[ck]["delta"] / 10
         if len(cols) < 1:
             ui.problem("Run a TE expression test (Expression tab), a peak comparison or a methylation comparison "
                        "first.", what="Nothing to combine yet")
