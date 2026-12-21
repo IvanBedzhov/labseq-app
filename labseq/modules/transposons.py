@@ -103,10 +103,10 @@ class Transposons(Module):
                 try:
                     ws.te["rep"] = ui.long_task("RepeatMasker", RP.builtin, build, estimate=60)
                     st.rerun()
-                except (RP.RepeatError, OSError) as e:
-                    ui.problem(f"The RepeatMasker table could not be downloaded ({e}). Without internet, load "
-                               "the file itself (rmsk.txt.gz from UCSC, or RepeatMasker's .out).",
-                               what="Download failed")
+                except Exception as e:  # noqa: BLE001 - network, proxy or file problems: explain, don't crash
+                    ui.problem(f"The built-in RepeatMasker table could not be set up: {e} You can also load the "
+                               "file itself (rmsk.txt.gz from UCSC, or RepeatMasker's .out) in the box on the "
+                               "right.", what="RepeatMasker not available")
             if c[1].button("Example (mouse chr11)", key="te_example", icon=":material/science:", width="stretch"):
                 load_example(ws)
                 st.rerun()

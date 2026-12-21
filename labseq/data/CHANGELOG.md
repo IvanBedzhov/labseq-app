@@ -1,5 +1,8 @@
 # What's new
 
+## 0.7.1 (December 2026)
+- **Transposable elements**: the built-in RepeatMasker table (mm10, mm39, hg38) failed to load after downloading ("Error tokenizing data"). It now loads; if a download is blocked or broken, the page says so and offers loading the file instead.
+
 ## 0.7.0 (December 2026)
 - **DNA methylation: many more views.**
   - *Quality control*: violin / density plots of methylation levels, MDS next to PCA, and a clustered heatmap of the most variable 1 kb windows.

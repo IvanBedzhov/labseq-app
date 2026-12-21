@@ -310,3 +310,32 @@ def test_static_twins():
         buf = io.BytesIO()
         fig.savefig(buf, format="png")
         assert buf.tell() > 1000
+
+
+def test_builtin_repeatmasker_download(monkeypatch, tmp_path):
+    """The download is read as gzip from its content (it was parsed as plain text in 0.7.0), and a proxy / error
+    page gives a plain RepeatError instead of a parser crash."""
+    from labseq import net
+
+    rows = [[585, 100, 1, 1, 1, "chr1", 3000000, 3000500, -1, "+", "L1Md_T", "LINE", "L1", 1, 500, -100, 1],
+            [585, 100, 1, 1, 1, "chr1", 3001000, 3001200, -1, "-", "B1_Mm", "SINE", "Alu", -5, 140, 1, 2]]
+    good = gzip.compress("\n".join("\t".join(map(str, r)) for r in rows).encode() + b"\n")
+
+    class Resp(io.BytesIO):
+        headers: dict = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(net, "urlopen", lambda url, timeout=30: Resp(good))
+    rep = RP.builtin("mm10")
+    assert len(rep) == 2 and set(rep.table["family"].astype(str)) == {"L1", "Alu"}
+    assert RP.have("mm10") and len(RP.builtin("mm10")) == 2  # from the cache
+    RP.cached("mm10").unlink()
+    monkeypatch.setattr(net, "urlopen", lambda url, timeout=30: Resp(b"<html>blocked</html>\n" * 50))
+    with pytest.raises(RP.RepeatError):
+        RP.builtin("mm10")
+    assert not RP.have("mm10")
