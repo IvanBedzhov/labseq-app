@@ -211,13 +211,20 @@ def _on_assay() -> None:
         st.session_state["_assay"] = v
 
 
+ASSAY_ICONS = {"rna": "genetics", "chip": "label_important", "cutrun": "content_cut", "atac": "lock_open",
+               "meth": "grain"}
+BULK_ASSAYS = ["rna", *ASSAYS, "meth"]  # every bulk assay has a tab (test_todo21c checks against ALL_ASSAYS)
+SC_ASSAYS = ["scRNA-seq", "scATAC-seq", "Multiome"]  # the Single cell side, once that module exists
+IMPORT_PAGE = {"rna": "import", "meth": "meth_import"}
+
+
 def assay_switch(ws: Workspace) -> bool:
-    """Segmented control at the top of the sidebar. Returns True when the assay changed (page must reload)."""
-    opts = ["rna", *ASSAYS, "meth"]
+    """The assay tabs: full width, one per bulk assay. Returns True when the assay changed (page must reload)."""
     cur = st.session_state.get("_assay", ws.assay)
     if st.session_state.get("assay_pick") != cur:
         st.session_state["assay_pick"] = cur
-    st.segmented_control("Assay", opts, key="assay_pick", format_func=lambda a: ASSAY_SHORT[a],
+    st.segmented_control("Assay", BULK_ASSAYS, key="assay_pick", width="stretch",
+                         format_func=lambda a: f":material/{ASSAY_ICONS[a]}: {ASSAY_SHORT[a]}",
                          on_change=_on_assay, label_visibility="collapsed",
                          help="Each assay has its own data and pages; switch at any time, nothing is lost.")
     if cur != ws.assay:
@@ -226,35 +233,95 @@ def assay_switch(ws: Workspace) -> bool:
     return False
 
 
-def _on_dataset() -> None:
-    v = st.session_state.get("dataset_pick")
-    ws = st.session_state.get("_ws_for_switch")
-    if v and ws is not None:
-        ws.active[ws.assay] = v
+def top_bar(ws: Workspace, appearance) -> bool:
+    """Row 0: Bulk / Single cell + the Appearance button; row 1: the assay tabs; row 2: the dataset chip.
+    Returns True when the assay changed."""
+    st.html("""<style>
+div.st-key-ib_kind button, div.st-key-assay_pick button { min-height: 2.5rem; }
+div.st-key-assay_pick button p { font-size: 1.02rem; font-weight: 600; white-space: nowrap; }
+div.st-key-assay_pick [data-testid="stButtonGroup"] { flex-wrap: wrap; }
+div.st-key-assay_pick [data-testid="stButtonGroup"] > div { width: 100%; }
+div.st-key-assay_pick button { flex: 1 1 8.5rem; }
+.ib-chip { display: inline-flex; align-items: center; gap: .45rem; padding: .28rem .75rem; border-radius: 999px;
+  border: 1px solid rgba(128,128,128,.45); font-size: .92rem; line-height: 1.3; max-width: 100%; }
+.ib-chip .dot { width: .55rem; height: .55rem; border-radius: 50%; flex: none; }
+.ib-chip .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-chip .lab { opacity: .7; }
+.ib-chip .badge { font-size: .72rem; font-weight: 700; padding: .05rem .45rem; border-radius: .35rem;
+  background: rgba(245,197,24,.25); border: 1px solid rgba(245,197,24,.8); }
+</style>""")
+    r0 = st.columns([6, 1.3], vertical_alignment="center")
+    if st.session_state.get("ib_kind") is None:
+        st.session_state["ib_kind"] = "bulk"
+    r0[0].segmented_control("Kind of data", ["bulk", "sc"], key="ib_kind", label_visibility="collapsed",
+                            format_func=lambda k: ":material/science: Bulk" if k == "bulk" else
+                            ":material/scatter_plot: Single cell",
+                            help="Bulk: RNA-seq, ChIP-seq, CUT&RUN, ATAC-seq, DNA methylation. Single cell "
+                                 "(scRNA-seq, scATAC-seq, multiome) is coming.")
+    with r0[1]:
+        appearance()
+    if st.session_state.get("ib_kind") == "sc":
+        st.info("**Single cell is coming soon:** scRNA-seq, scATAC-seq and multiome (10x, BD Rhapsody), starting "
+                "from your facility's .h5ad. Until then the bulk pages stay open below.", icon=":material/schedule:")
+    changed = assay_switch(ws)
+    dataset_chip(ws)
+    return changed
 
 
-def dataset_switch(ws: Workspace) -> None:
-    """Which dataset of the assay the pages show (when there are several), with rename / remove."""
+def _chip(name: str, assay: str, example: bool, colour: str = "#2f6fb2") -> str:
+    import html as H
+
+    badge = '<span class="badge">example</span>' if example else ""
+    return (f'<span class="ib-chip"><span class="dot" style="background:{colour}"></span><span class="lab">Dataset'
+            f'</span><span class="name">{H.escape(name)}</span>{badge}</span>')
+
+
+def dataset_chip(ws: Workspace) -> None:
+    """The dataset the pages show, as a chip with a menu: switch, rename, remove, load another."""
     dup = st.session_state.pop("_dup_note", None)
     if dup:
         st.toast(f"This data was already loaded ({dup}): the copy was replaced, not added a second time.",
                  icon=":material/content_copy:")
+    c = st.columns([6, 1.3], vertical_alignment="center")
+    imp = IMPORT_PAGE.get(ws.assay, "chrom_import")
+    if ws.assay == "rna":
+        cnt = ws.counts
+        if cnt is None:
+            c[0].html(_chip("none loaded yet", "rna", False, "#9a9a9a"))
+        else:
+            smp = ws.samples
+            groups = list(dict.fromkeys(smp["group"].astype(str))) if smp is not None and "group" in smp else []
+            name = ws.project_name if ws.project_name not in ("", "My analysis", "Untitled project") else \
+                " vs ".join(groups[:3]) or "RNA-seq counts"
+            src = str(getattr(cnt, "source", "") or ws.ui.get("rna_source", ""))
+            c[0].html(_chip(f"{name} · {cnt.counts.shape[1]} samples", "rna", "xample" in src or
+                            bool(ws.ui.get("rna_example"))))
+        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+                          help="Load other data for this assay"):
+            st.button("Load another dataset", key="ds_load_rna", icon=":material/upload_file:", width="stretch",
+                      on_click=_open_page, args=(imp,))
+        return
     ids = ws.datasets()
     if not ids:
+        c[0].html(_chip("none loaded yet", ws.assay, False, "#9a9a9a"))
+        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch"):
+            st.button("Load a dataset", key=f"ds_load_{ws.assay}", icon=":material/upload_file:", width="stretch",
+                      on_click=_open_page, args=(imp,))
         return
     cur = ws.dataset_id()
-    c = st.columns([5, 1])
-    if len(ids) >= 2:
-        st.session_state["_ws_for_switch"] = ws
-        if st.session_state.get("dataset_pick") != cur:
-            st.session_state["dataset_pick"] = cur
-        c[0].selectbox("Dataset", ids, key="dataset_pick", format_func=ws.dataset_label, on_change=_on_dataset,
-                       label_visibility="collapsed", help="This assay has several datasets loaded; pick the one to "
-                       "show. Add more on the Import page.")
-    else:
-        c[0].caption(ws.dataset_label(cur))
-    with c[1].popover("", icon=":material/edit:", help="Rename or remove this dataset"):
-        cd = ws.chrom[cur]
+    cd = ws.chrom[cur]
+    text = ws.describe(cd)
+    example = text.endswith(" · example")
+    c[0].html(_chip(text.removesuffix(" · example") + (f"  ({ids.index(cur) + 1} of {len(ids)})" if len(ids) > 1
+                                                       else ""), ws.assay, example))
+    with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+                      help="Switch, rename or remove the dataset, or load another"):
+        if len(ids) >= 2:
+            st.session_state["_ws_for_switch"] = ws
+            if st.session_state.get("dataset_pick") != cur:
+                st.session_state["dataset_pick"] = cur
+            st.selectbox("Show", ids, key="dataset_pick", format_func=ws.dataset_label, on_change=_on_dataset,
+                         help="This assay has several datasets loaded; pick the one to show.")
         st.caption(f"**{ws.dataset_label(cur)}**  \n{getattr(cd, 'source', '')}")
         name = st.text_input("Name", value=getattr(cd, "label", "") or "", key=f"ds_name_{cur}",
                              placeholder="e.g. H3K27ac KO vs WT")
@@ -267,6 +334,24 @@ def dataset_switch(ws: Workspace) -> None:
             ws.drop_chrom(cur)
             ws.active.pop(getattr(cd, "assay", ""), None)
             st.rerun()
+        st.button("Load another dataset", key=f"ds_load_{ws.assay}", icon=":material/upload_file:",
+                  width="stretch", on_click=_open_page, args=(imp,))
+
+
+def _open_page(page: str) -> None:
+    st.session_state["_open_page"] = page
+
+
+def _on_dataset() -> None:
+    v = st.session_state.get("dataset_pick")
+    ws = st.session_state.get("_ws_for_switch")
+    if v and ws is not None:
+        ws.active[ws.assay] = v
+
+
+def dataset_switch(ws: Workspace) -> None:
+    """Kept for older callers: the dataset chip."""
+    dataset_chip(ws)
 
 
 def summary_line(cd: ChromData) -> str:

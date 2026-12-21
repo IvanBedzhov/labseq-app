@@ -106,15 +106,19 @@ def test_figure_buttons_and_code_dialog():
     assert not any(k.startswith("dl_tiff_") for k in keys)  # TIFF only in the Figure studio
     assert any(k.startswith("dl_svg_") for k in keys) and any(k.startswith("dl_pdf_") for k in keys)
     code = [b.key for b in at.button if b.key and b.key.startswith("code_")]
-    assert any(k.startswith("code_1_mdiff_") for k in code), code  # analysis header
-    assert any(k.startswith("code_0_fig_") for k in code)  # under the plots
+    assert any(k.startswith("code_mdiff_") for k in code), code  # analysis header
+    assert any(k.startswith("code_fig_") for k in code)  # under the plots
+    assert not any(k.startswith(("code_0_", "code_1_")) for k in code)  # one Code button, no "Code + comments"
     # the GO tab is another analysis: no methylation code under its plots
-    assert not any("_great" in k or "_go" in k for k in code if k.startswith("code_0_fig_"))
-    at.button(key=next(k for k in code if k.startswith("code_1_mdiff_"))).click().run()
+    assert not any("_great" in k or "_go" in k for k in code if k.startswith("code_fig_"))
+    k = next(k for k in code if k.startswith("code_mdiff_"))
+    at.button(key=k).click().run()
     assert not at.exception, at.exception
-    src = "\n".join(c.value for c in at.code)
+    src = code_src(at)
     assert "def diff_test" in src and "library(methylKit)" in src
-    assert "References" in src  # comments mode
+    assert "References" not in src
+    at.toggle(key=f"cd_com_{k[5:]}").set_value(True).run()  # comments switched on in the window
+    assert "References" in code_src(at)
 
 
 def test_meth_heatmap_options():
@@ -202,7 +206,16 @@ def _open_code(at, prefix: str) -> str:
     k = next(b.key for b in at.button if b.key and b.key.startswith(prefix))
     at.button(key=k).click().run()
     assert not at.exception, at.exception
-    return "\n".join(c.value for c in at.code)
+    return code_src(at)
+
+
+def code_src(at) -> str:
+    """The code shown in the code window (coloured HTML) as plain text."""
+    import html
+    import re
+
+    bodies = [e.proto.body for e in at.get("html") if "-src" in e.proto.body]
+    return "\n".join(html.unescape(m) for b in bodies for m in re.findall(r'-src"[^>]*>(.*?)</textarea>', b, re.S))
 
 
 def test_code_on_rna_peaks_and_te_pages():
@@ -213,16 +226,16 @@ def test_code_on_rna_peaks_and_te_pages():
     INT.load_example(ws)
     at = _page("rnaseq_de", "rna").run()
     assert not at.exception, at.exception
-    src = _open_code(at, "code_0_de_")
+    src = _open_code(at, "code_de_")
     assert "DeseqDataSet" in src and "DESeqDataSetFromMatrix" in src and "References" not in src
     ws.assay = "chip"
     at = _page("chrom_diff", "chip").run()
     assert not at.exception, at.exception
-    assert "DeseqStats" in _open_code(at, "code_1_")
+    assert "DeseqStats" in _open_code(at, "code_chrom_")
     TP.load_example(ws)
     ws.assay = "rna"
     at = _page("transposons", "rna").run()
     at.button(key="te_de_go").click().run()
     assert not at.exception, at.exception
-    src = _open_code(at, "code_1_te_")
+    src = _open_code(at, "code_te_")
     assert "size_factors.tsv" in src and "TE group" in src

@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from labseq import settings
 from labseq.core.registry import DATA_KINDS, Module
 from labseq.core.workspace import ReportItem, Workspace
 
@@ -45,9 +46,38 @@ def open_page(module_id: str, **state: Any) -> None:
 
 FIGURE_FORMATS = (("svg", "image/svg+xml"), ("pdf", "application/pdf"), ("png", "image/png"),
                   ("tiff", "image/tiff"))  # all formats (Figure studio); TIFF only there, for journals that ask
-PLOT_FORMATS = (("png", "image/png", ":material/image:", "PNG picture (slides, documents)"),
-                ("svg", "image/svg+xml", ":material/polyline:", "SVG: editable vector (Illustrator, Inkscape)"),
-                ("pdf", "application/pdf", ":material/picture_as_pdf:", "PDF: vector, text stays editable"))
+PLOT_FORMATS = (("png", "image/png", "PNG picture (slides, documents)"),
+                ("svg", "image/svg+xml", "SVG: editable vector (Illustrator, Inkscape)"),
+                ("pdf", "application/pdf", "PDF: vector, text stays editable"))
+
+# One matching set of file icons for the export buttons (Material has none): a page with a folded corner and a
+# picture (PNG), a pen (SVG, editable vector) or the letters PDF. Drawn as CSS masks so they take the text colour.
+_FILE = ("<path d='M6 2.5h8l5.5 5.5v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5z' "
+         "fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/>"
+         "<path d='M14 2.5V8h5.5' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/>")
+FILE_ICONS = {
+    "png": _FILE + "<circle cx='9.3' cy='11.2' r='1.4'/><path d='M7 18.5l3.2-3.8 1.9 2.1 2.4-3.3 3 5z'/>",
+    "svg": _FILE + "<path d='M8.2 18.6l.7-2.9 5.6-5.6 2.2 2.2-5.6 5.6z'/><path d='M15.2 9.4l1.1-1.1 2.2 2.2-1.1 1.1z'/>",
+    "pdf": _FILE + "<text x='12' y='18.2' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' "
+                   "font-weight='700' font-size='6.4'>PDF</text>",
+}
+
+
+def _icon_url(body: str) -> str:
+    from urllib.parse import quote
+
+    return "url(\"data:image/svg+xml," + quote(f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>{body}</svg>") + "\")"
+
+
+def file_icon_css() -> str:
+    """CSS that puts the file icons on every export button (keys dl_png_*, dl_svg_*, dl_pdf_*, fs_png_*...)."""
+    rules = []
+    for fmt, body in FILE_ICONS.items():
+        rules.append(f'div[class*="st-key-dl_{fmt}_"] button::before, div[class*="st-key-fsdl_{fmt}"] button::before '
+                     f'{{ content: ""; display: inline-block; width: 1.25rem; height: 1.25rem; margin-right: .3rem; '
+                     f'flex: none; background-color: currentColor; -webkit-mask: {_icon_url(body)} center / contain '
+                     f'no-repeat; mask: {_icon_url(body)} center / contain no-repeat; }}')
+    return "\n".join(rules)
 
 
 # Main section tabs as large, button-like tabs with icons (wet-lab users missed the small default tabs)
@@ -114,6 +144,7 @@ div[data-testid="stToast"] button svg, div[data-testid="stToast"] button {{ colo
 div[class*="st-key-{STOP_KEY}"] button {{ background: #d64545 !important; border-color: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button:hover {{ background: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button * {{ color: #ffffff !important; }}
+{file_icon_css()}
 </style>""")
 
 
@@ -244,13 +275,13 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 3, 1, 3])
+    cols = st.columns([1, 1, 1, 3, 1, 2])
     if static is not None:
         from labseq.static_plots import to_bytes
 
-        for col, (fmt, mime, icon, tip) in zip(cols[:3], PLOT_FORMATS, strict=True):
+        for col, (fmt, mime, tip) in zip(cols[:3], PLOT_FORMATS, strict=True):
             col.download_button(fmt.upper(), data=lambda f=fmt: to_bytes(static(), f), file_name=f"{name}.{fmt}",
-                                mime=mime, key=f"dl_{fmt}_{key}", icon=icon, width="stretch",
+                                mime=mime, key=f"dl_{fmt}_{key}", width="stretch",
                                 help=tip + ". Uses the settings in the Figure studio (TIFF is there too).")
     old = ws.report.get(key)
     if cols[3].button("Update in report" if old else "Add to report", key=f"rep_{key}",
@@ -274,18 +305,16 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
 # --------------------------------------------------------------------------- show code (transparency)
 
 _CODE_KEY = "_analysis_code"
-CODE_BUTTONS = ((False, ":material/code:", "Code", "The Python and R code that reproduces this analysis, with the "
-                 "exact settings and data of this run."),
-                (True, ":material/description:", "Code + comments", "The same code with plain-language explanations "
-                 "of each step and setting, the tools with their versions, and references."))
+CODE_HELP = ("The Python and R code that reproduces this analysis, with the exact settings and data of this run. "
+             "In the window, 'Explain each step' adds plain-language comments, tool versions and references.")
 
 
 def analysis_code(key: str, make: Callable[[], Any]) -> None:
-    """'Code' and 'Code + comments' buttons for the analysis shown below; plots of it get them too.
+    """A 'Code' button for the analysis shown below; plots of it get one too.
 
     ``make`` returns a :class:`labseq.codegen.Script`; it runs only when a button is pressed."""
     st.session_state[_CODE_KEY] = make
-    code_buttons(key, make, st.columns([1, 1, 4])[:2])
+    code_buttons(key, make, st.columns([1, 5])[0], labels=True)
 
 
 def end_analysis_code() -> None:
@@ -294,22 +323,16 @@ def end_analysis_code() -> None:
 
 
 def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None) -> None:
-    """Two icon buttons that open the code dialog; ``where`` is a column or a pair of columns."""
-    if where is None or not isinstance(where, (list, tuple)):
-        box = where if where is not None else st
-        cs = box.columns(2, gap="small")
-    else:
-        cs = where
-    for col, (comments, icon, label, tip) in zip(cs, CODE_BUTTONS, strict=True):
-        wide = isinstance(where, (list, tuple)) if labels is None else labels
-        if col.button(label if wide else "", key=f"code_{int(comments)}_{key}", icon=icon, width="stretch",
-                      help=tip):
-            st.session_state.pop(f"_cs_{key}", None)
-            _code_dialog(key, make, comments)
+    """The 'Code' button that opens the code window (comments are switched on there)."""
+    box = where if where is not None else st
+    if box.button("Code" if labels or labels is None else "", key=f"code_{key}", icon=":material/code:",
+                  width="stretch", help=CODE_HELP):
+        st.session_state.pop(f"_cs_{key}", None)
+        _code_dialog(key, make)
 
 
 @st.dialog("Code that reproduces this analysis", width="large")
-def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
+def _code_dialog(key: str, make: Callable[[], Any]) -> None:
     from labseq import codegen
 
     cache = f"_cs_{key}"
@@ -322,15 +345,32 @@ def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
         return
     st.session_state[cache] = script
     st.markdown(f"**{script.title}**")
-    with_comments = st.toggle("Explain each step (comments, tools, versions, references)", comments,
-                              key=f"cd_com_{key}")
+    prefs = settings.load()
+    c0 = st.columns([5, 3, 2], vertical_alignment="bottom")
+    with_comments = c0[0].toggle("Explain each step (comments, tools, versions, references)",
+                                 bool(prefs.get("code_comments", False)), key=f"cd_com_{key}",
+                                 on_change=lambda: settings.save(code_comments=bool(st.session_state[f"cd_com_{key}"])))
+    names = list(CODE_THEMES)
+    theme = prefs.get("code_theme") if prefs.get("code_theme") in CODE_THEMES else names[0]
+    c0[1].selectbox("Colours", names, names.index(theme), key=f"cd_theme_{key}",
+                    on_change=lambda: settings.save(code_theme=st.session_state[f"cd_theme_{key}"]),
+                    help="Colour scheme of the code (remembered)")
+    size = int(prefs.get("code_size", CODE_SIZE))
+    sc = c0[2].columns(2, gap="small")
+    if sc[0].button("A−", key=f"cd_smaller_{key}", width="stretch", help="Smaller text"):
+        size = settings.save(code_size=max(9, size - 1))["code_size"]
+    if sc[1].button("A+", key=f"cd_bigger_{key}", width="stretch", help="Larger text"):
+        size = settings.save(code_size=min(24, size + 1))["code_size"]
+    theme = st.session_state.get(f"cd_theme_{key}", theme)
     st.caption("Python uses the same libraries as the app and gives the same numbers. R is the usual Bioconductor "
                "way, for comparison: close, not identical. Download everything to get the input data too.")
     stem = codegen._stem(script.title)
     py, r = codegen.text(script.python, with_comments), codegen.text(script.r, with_comments)
     t = st.tabs(["Python", "R"])
-    t[0].code(py, language="python", height=420)
-    t[1].code(r, language="r", height=420)
+    with t[0]:
+        st.html(code_html(py, "python", theme, size), unsafe_allow_javascript=True)
+    with t[1]:
+        st.html(code_html(r, "r", theme, size), unsafe_allow_javascript=True)
     c = st.columns(4)
     c[0].download_button("Python", py, file_name=f"{stem}.py", mime="text/x-python", icon=":material/download:",
                          key=f"cd_py_{key}", width="stretch", on_click="ignore", help="The .py script")
@@ -344,6 +384,48 @@ def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
                          width="stretch", type="primary", on_click="ignore",
                          help="Zip: Python, notebook, R and the input files of this run (" +
                          ", ".join(script.inputs) + ")")
+
+
+CODE_SIZE = 13
+# name shown -> pygments style; dark ones get light line numbers
+CODE_THEMES = {"GitHub Light": "github-light", "VS Code Light": "vs", "Solarized Light": "solarized-light",
+               "VS Code Dark+": "vscode-dark", "GitHub Dark": "github-dark", "Monokai": "monokai",
+               "Solarized Dark": "solarized-dark", "Dracula": "dracula", "One Dark": "one-dark"}
+
+
+def code_html(code: str, language: str, theme: str = "GitHub Light", size: int = CODE_SIZE,
+              height: int = 420) -> str:
+    """Code coloured with a chosen scheme and text size, in a scrolling box with a Copy button."""
+    import html
+    import uuid
+
+    from pygments import highlight
+    from pygments.formatters import HtmlFormatter
+    from pygments.lexers import get_lexer_by_name
+
+    from labseq.codestyles import GitHubLight, VSCodeDark
+
+    style = {"github-light": GitHubLight, "vscode-dark": VSCodeDark}.get(CODE_THEMES.get(theme, ""),
+                                                                         CODE_THEMES.get(theme, "default"))
+    fmt = HtmlFormatter(style=style, nowrap=True)
+    body = highlight(code, get_lexer_by_name(language), fmt)
+    bg = fmt.style.background_color or "#ffffff"
+    dark = text_on(bg) == "#ffffff"
+    ink = "#e6e6e6" if dark else "#1f2328"
+    cid = "c" + uuid.uuid4().hex[:8]
+    css = fmt.get_style_defs(f"#{cid} pre")
+    return f"""<style>{css}
+#{cid} {{ position: relative; border-radius: .5rem; border: 1px solid {"#3a3a40" if dark else "#d9d9dc"};
+  background: {bg}; }}
+#{cid} pre {{ margin: 0; padding: .8rem 1rem; max-height: {height}px; overflow: auto; background: {bg};
+  color: {ink}; font-size: {size}px; line-height: 1.45; font-family: "Source Code Pro", Menlo, Consolas, monospace;
+  white-space: pre; }}
+#{cid} button {{ position: absolute; top: .4rem; right: .9rem; font-size: 12px; padding: .15rem .6rem;
+  border-radius: .35rem; border: 1px solid {"#55555c" if dark else "#c9c9ce"}; background: {bg}; color: {ink};
+  cursor: pointer; opacity: .85; }}
+</style><div id="{cid}"><button onclick="navigator.clipboard.writeText(
+document.getElementById('{cid}-src').value);this.textContent='Copied'">Copy</button>
+<pre>{body}</pre><textarea id="{cid}-src" style="display:none">{html.escape(code)}</textarea></div>"""
 
 
 # --------------------------------------------------------------------------- appearance

@@ -418,9 +418,7 @@ def heatmap(hm: HeatmapData, samples: pd.DataFrame | None = None, annotate: list
     zmin, zmax, zmid, cmap = heat_range(hm, clip)
     cbt = {"zscore": "z-score", "log2": "log2 count", "normalized": "count", "centered": "log2 vs mean"}[hm.scale]
     fig.add_trace(go.Heatmap(z=hm.values.values, x=x, y=hm.row_labels, colorscale=cmap, zmin=zmin, zmax=zmax,
-                             zmid=zmid, colorbar=dict(title=cbt, len=0.4, y=0.25, x=1.0, xanchor="left",
-                                                      xpad=110 if (n <= 100 if show_names is None else show_names)
-                                                      else 10),
+                             zmid=zmid, colorbar=dict(title=cbt),
                              customdata=np.array(hm.values.index)[:, None].repeat(len(x), axis=1),
                              hovertemplate="%{y} · %{x}<br>value %{z:.2f}<extra></extra>"),
                   row=rows, col=mc)
@@ -454,11 +452,8 @@ def heatmap(hm: HeatmapData, samples: pd.DataFrame | None = None, annotate: list
         fig.update_xaxes(ticks="", row=i + 1, col=mc)
     fig = _layout(fig, title or "Heatmap", height=int(total + 200))
     names_on = n <= 100 if show_names is None else show_names
-    # group legend in one row above the heatmap, out of the way of gene names and the colour bar
-    fig.update_layout(legend=dict(orientation="h", x=0, y=1.0, xanchor="left", yanchor="bottom", xref="paper",
-                                  groupclick="toggleitem"),
-                      margin=dict(t=110, r=150 if names_on else 90))
-    return fig
+    size = max(7, min(ST.get().font_size * 0.8, 900 / max(n, 1)))
+    return heat_side(fig, _names_px(hm.row_labels, size, names_on or bool(marked)))
 
 
 @ST.styled("heatmap", after=_tag)
@@ -930,6 +925,44 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
 
 # --------------------------------------------------------------------------- generic pieces
 
+def heat_side(fig: go.Figure, names_px: int = 0, legend_px: int = 0) -> go.Figure:
+    """One place for the colour bar and the group legend of every heatmap: both in a column on the right, the
+    colour bar on top and the legend (titled, e.g. Group / Direction) below it, so neither touches the title, the
+    row names or each other. ``names_px``: room taken by row names drawn on the right of the plot."""
+    bars = [t for t in fig.data if isinstance(t, go.Heatmap) and t.showscale is not False]
+    leg = [t for t in fig.data if isinstance(t, go.Scatter) and t.showlegend is not False and t.name]
+    groups = {t.legendgroup or t.name for t in leg}
+    legend_h = 22 * len(leg) + 24 * len({t.legendgrouptitle.text for t in leg if t.legendgrouptitle.text}) + 10
+    side = max(110, legend_px or 0, 150 if leg else 0)
+    m = fig.layout.margin
+    t_, b_ = max(int(m.t or 0), 70), max(int(m.b or 0), 50)
+    h = int(fig.layout.height or 450)
+    cb_px = 150 if leg else 220
+    need = (cb_px + 20 if bars else 0) + (legend_h if leg else 0)
+    if h - t_ - b_ < need:  # short heatmap (few rows): make it tall enough for the colour bar and legend
+        h = need + t_ + b_
+    ph = h - t_ - b_
+    for t in bars:
+        t.colorbar.update(xref="container", x=0.995, xanchor="right", yref="paper", y=1.0, yanchor="top",
+                          lenmode="pixels", len=min(cb_px, ph), thickness=14, outlinewidth=0)
+    top = 1.0 - (min(cb_px, ph) + 24) / ph if bars else 1.0
+    fig.update_layout(legend=dict(orientation="v", xref="container", x=0.995, xanchor="right", yref="paper",
+                                  y=top, yanchor="top", groupclick="toggleitem", tracegroupgap=8, title=None,
+                                  bgcolor="rgba(0,0,0,0)"),
+                      showlegend=bool(leg) if groups else fig.layout.showlegend, height=h,
+                      margin=dict(r=int(names_px + side + 20), t=t_, b=b_))
+    fig.update_yaxes(automargin=True)
+    fig.update_xaxes(automargin=True)
+    return fig
+
+
+def _names_px(labels, size: float, show: bool = True) -> int:
+    """Width that row names drawn beside a heatmap take (about 0.6 em per character)."""
+    if not show or not len(labels):
+        return 0
+    return int(max(len(str(x)) for x in labels) * size * 0.6) + 12
+
+
 def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: pd.DataFrame | None,
                     samples: pd.DataFrame | None, annotate: list[str] | None, label_len: int,
                     cluster_rows: bool, cluster_cols: bool, zmax: float | None = None) -> go.Figure:
@@ -964,10 +997,9 @@ def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: 
     fig.update_yaxes(autorange="reversed", row=rows, col=1)
     fig.update_xaxes(tickangle=-45, row=rows, col=1)
     fig = _layout(fig, title, height=max(320, 22 * len(m) + 160 + 18 * len(annot)))
-    if annot:
-        fig.update_layout(legend=dict(orientation="h", x=0, y=1.0, xanchor="left", yanchor="bottom"),
-                          margin=dict(t=100))
-    return fig
+    for i in range(len(annot)):  # annotation bar names: small, one per row, never on top of each other
+        fig.update_yaxes(tickfont=dict(size=10), ticks="", row=i + 1, col=1)
+    return heat_side(fig)
 
 
 @ST.styled("activity", after=_tag)

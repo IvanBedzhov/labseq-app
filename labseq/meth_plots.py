@@ -250,29 +250,48 @@ def meth_heatmap(beta: pd.DataFrame, groups: pd.Series, title: str = "", scale: 
     cols = list(b.columns)
     lo, hi, cb = _heat_limits(scale, b)
     x = [str(c) for c in cols]
-    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=x, y=list(b.index.astype(str)), zmin=lo, zmax=hi,
-                               colorscale="RdBu_r", colorbar=dict(title=cb),
-                               hovertemplate="%{y}<br>%{x}: %{z:.1f}<extra></extra>"))
+    xi = list(range(len(cols)))  # numeric columns: the Direction strip can sit left of them at -0.9
+    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=xi, y=list(b.index.astype(str)), zmin=lo, zmax=hi,
+                               colorscale="RdBu_r", colorbar=dict(title=cb), customdata=[x] * len(b),
+                               hovertemplate="%{y}<br>%{customdata}: %{z:.1f}<extra></extra>"))
     gc = _gc(g.reindex(cols))
-    fig.add_trace(go.Scatter(x=x, y=[None] * len(cols), mode="markers", showlegend=False))
     for i, c in enumerate(cols):
-        fig.add_shape(type="rect", xref="x", yref="paper", x0=i - 0.5, x1=i + 0.5, y0=1.0, y1=1.03,
-                      fillcolor=gc.get(str(g.get(c)), "#999999"), line=dict(width=0))
+        fig.add_shape(type="rect", xref="x", yref="paper", x0=i - 0.5, x1=i + 0.5, y0=1.0, y1=1.0,
+                      fillcolor=gc.get(str(g.get(c)), "#999999"), line=dict(width=0), opacity=1, layer="above",
+                      name="groupbar")
+    fig.add_annotation(x=-0.5, y=1.0, xref="x", yref="paper", text="Group", showarrow=False, xanchor="right",
+                       yanchor="middle", xshift=-6, font=dict(size=11), name="grouplabel")
     for lvl, col in zip(dict.fromkeys(g.reindex(cols).astype(str)), [gc[k] for k in dict.fromkeys(
             g.reindex(cols).astype(str))], strict=True):
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=lvl,
-                                 marker=dict(color=col, size=10, symbol="square")))
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=lvl, legendgroup="group",
+                                 legendgrouptitle_text="Group", marker=dict(color=col, size=10, symbol="square")))
+    tickvals, ticktext = x, x
     if rs is not None:
         rc = {"hyper": UP, "hypo": DOWN}
         ys = list(b.index.astype(str))
         for lvl in pd.unique(rs):
             idx = [ys[i] for i in np.flatnonzero((rs == lvl).to_numpy())]
             fig.add_trace(go.Scatter(x=[-0.9] * len(idx), y=idx, mode="markers", name=str(lvl),
+                                     legendgroup="direction", legendgrouptitle_text="Direction",
                                      marker=dict(symbol="square", size=8, color=rc.get(str(lvl), "#999999")),
                                      hoverinfo="skip"))
+        tickvals, ticktext = [-0.9, *range(len(x))], ["Direction", *x]
+    fig.update_xaxes(tickmode="array", tickvals=tickvals if rs is not None else xi, ticktext=ticktext,
+                     range=[-1.4 if rs is not None else -0.5, len(x) - 0.5], showgrid=False, zeroline=False,
+                     tickangle=-30 if max(map(len, ticktext)) > 8 else 0)
     show = labels if labels is not None else len(b) <= 60
-    fig.update_yaxes(showticklabels=show, autorange="reversed")
-    return P._layout(fig, title or "Methylation of the changed regions", height=min(1200, 280 + 7 * len(b)))
+    size = max(7, min(11, 900 / max(len(b), 1)))
+    fig.update_yaxes(showticklabels=show, range=[len(b) - 0.5, -0.5], tickfont=dict(size=size),
+                     dtick=1 if show else None, ticks="outside" if show else "")
+    fig = P._layout(fig, title or "Methylation of the changed regions", height=min(1400, 300 + (12 if show else 7)
+                                                                                  * len(b)))
+    fig.update_layout(margin=dict(t=100, l=70))
+    fig = P.heat_side(fig)
+    ph = fig.layout.height - fig.layout.margin.t - fig.layout.margin.b
+    y0, y1 = 1 + 8 / ph, 1 + 26 / ph  # the group bar: 18 px high, 8 px above the heatmap
+    fig.update_shapes(dict(y0=y0, y1=y1), selector=dict(name="groupbar"))
+    fig.update_annotations(dict(y=(y0 + y1) / 2), selector=dict(name="grouplabel"))
+    return fig
 
 
 @ST.styled("heatmap", after=S._finish)
