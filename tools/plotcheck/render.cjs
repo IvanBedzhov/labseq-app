@@ -113,6 +113,7 @@ function judge(m, fig) {
         const h = (fig.layout && fig.layout.height) || 450; g.style.height = h + 'px';
         fig.layout = fig.layout || {}; delete fig.layout.width;
         await Plotly.newPlot(g, fig.data, fig.layout, { staticPlot: true });
+        await new Promise(r => setTimeout(r, 120));  // automargin redraws once more: measure the final layout
         return eval('(' + measureSrc + ')')();
       }, [fig, measure.toString()]);
       await p.waitForTimeout(60);

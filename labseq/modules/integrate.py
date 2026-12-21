@@ -18,6 +18,7 @@ from labseq import chromui as CU
 from labseq import integrate_plots as IP
 from labseq import plots as P
 from labseq import static_plots as S
+from labseq import style as ST
 from labseq import ui
 from labseq.analysis import integrate as IG
 from labseq.core import genomes as GN
@@ -527,27 +528,41 @@ class Integrate(Module):
                  icon=":material/bookmark_added:")
 
     # ------------------------------------------------------------------ Overlaps
+    @staticmethod
+    def _set_colors(comb: Combined, names: list[str]) -> dict[str, str]:
+        """One colour per dataset (assay), full shade for up, light shade for down."""
+        style = ST.get()
+        labels = [p.label for p in comb.picks]
+        out = {}
+        for n in names:
+            lab, _, d = n.rpartition(" ")
+            i = labels.index(lab) if lab in labels else len(labels)
+            base = style.colors[i % len(style.colors)]
+            out[n] = base if d == "up" else IP._mix(base, "#ffffff", 0.55)
+        return out
+
     def _overlaps(self, ws, comb: Combined, setup) -> None:
         from labseq.analysis.compare import intersections
 
         if len(comb.chrom) >= 2:
-            st.markdown("**Changed regions shared between the chromatin datasets**")
             sets = {f"{p.label} {d}": self._sig_regions(p, d) for p in comb.chrom for d in ("up", "down")}
             sets = {k: v for k, v in sets.items() if len(v)}
             if len(sets) < 2:
                 ui.problem("Fewer than two sets of changed regions: loosen the cut-offs in the setup.")
             else:
                 union, member = IG.changed_union(sets)
-                inter = intersections(member, 1, 30)
+                inter = ui.upset_controls("ig_up_reg", intersections(member, 1, 500))
                 sizes = {k: len(v) for k, v in member.items()}
-                ui.figure(ws, "ig_upset_regions", P.upset(inter, sizes, "Changed regions"),
-                          lambda: S.upset(inter, sizes, "Changed regions"), section=SECTION,
-                          title="Changed regions shared between datasets",
-                          caption="Regions of all datasets are merged where they overlap; each bar counts merged "
-                                  "regions changed in exactly that combination.")
-                self._save_intersection(ws, inter, union, comb, "regions")
+                cols = self._set_colors(comb, list(sizes))
+                tt = "Changed regions shared between datasets"
+                ev = ui.figure(ws, "ig_upset_regions", P.upset(inter, sizes, tt, "regions", cols),
+                               lambda: S.upset(inter, sizes, tt, "regions", cols), section=SECTION, title=tt,
+                               select=True,
+                               caption="Regions of all datasets are merged where they overlap; each bar counts merged "
+                                       "regions changed in exactly that combination (dark = up, light = down). "
+                                       "Click a bar to list its regions.")
+                self._save_intersection(ws, inter, union, comb, "regions", ev)
         if comb.table is not None and len(comb.table):
-            st.markdown("**Changed genes** (chromatin: genes linked to a changed peak)")
             calls = [c for c in comb.table.columns if c.endswith(" call")]
             sets = {}
             for c in calls:
@@ -556,30 +571,71 @@ class Integrate(Module):
                     if s_:
                         sets[f"{c[:-5]} {d}"] = s_
             if len(sets) >= 2:
-                inter = intersections(sets, 1, 30)
+                inter = ui.upset_controls("ig_up_gen", intersections(sets, 1, 500))
                 sizes = {k: len(v) for k, v in sets.items()}
-                ui.figure(ws, "ig_upset_genes", P.upset(inter, sizes, "Changed genes"),
-                          lambda: S.upset(inter, sizes, "Changed genes"), section=SECTION,
-                          title="Changed genes shared between datasets")
-                self._save_intersection(ws, inter, None, comb, "genes")
+                cols = self._set_colors(comb, list(sizes))
+                tt = "Changed genes shared between datasets"
+                ev = ui.figure(ws, "ig_upset_genes", P.upset(inter, sizes, tt, "genes", cols),
+                               lambda: S.upset(inter, sizes, tt, "genes", cols), section=SECTION, title=tt,
+                               select=True,
+                               caption="Chromatin datasets count the genes linked to a changed peak. Click a bar to "
+                                       "list its genes.")
+                self._save_intersection(ws, inter, None, comb, "genes", ev)
             else:
                 ui.problem("Fewer than two sets of changed genes with these cut-offs.")
 
-    def _save_intersection(self, ws, inter: pd.DataFrame, union, comb: Combined, what: str) -> None:
+    def _save_intersection(self, ws, inter: pd.DataFrame, union, comb: Combined, what: str, ev=None) -> None:
         if inter.empty:
             return
-        names = [c for c in inter.columns if c not in ("size", "genes")]
+        names = [c for c in inter.columns if c not in ("size", "genes", "degree", "label")]
         labels = [" + ".join(n for n in names if r[n]) + f" ({r['size']})" for _, r in inter.iterrows()]
+        key = f"ig_int_{what}"
+        clicked = P.selected_gene_ids(ev)
+        if clicked and clicked[0] in set(inter["label"]):
+            st.session_state[key] = int(inter.index[inter["label"] == clicked[0]][0])
+        if st.session_state.get(key) not in range(len(labels)):
+            st.session_state[key] = 0
         c = st.columns([4, 1])
-        i = c[0].selectbox("Save one combination", range(len(labels)), format_func=lambda j: labels[j],
-                           key=f"ig_int_{what}")
-        if c[1].button("Save", key=f"ig_int_save_{what}", icon=":material/bookmark_add:", width="stretch"):
-            items = list(inter.iloc[i]["genes"])
-            nm = labels[i].rsplit(" (", 1)[0]
+        i = c[0].selectbox("Combination", range(len(labels)), format_func=lambda j: labels[j], key=key)
+        items = list(inter.iloc[i]["genes"])
+        nm = labels[i].rsplit(" (", 1)[0]
+        if c[1].button("Save", key=f"ig_int_save_{what}", icon=":material/bookmark_add:", width="stretch",
+                       help="Save as a peak set (regions) or a gene list (genes)."):
             if what == "regions":
                 self._save_peaks(ws, comb.chrom[0], nm, union.loc[union.index.intersection(items)])
             else:
                 self._save_genes(ws, nm, items, comb, what)
+        if what == "regions":
+            reg = union.loc[union.index.intersection(items), ["chrom", "start", "end"]].copy()
+            if comb.genes is not None and len(reg):
+                lk = IG.peak_gene_links(reg, comb.genes, "nearest", 100_000)
+                near = lk.groupby("peak").agg(gene=("gene_name", "first"), distance=("distance", "first"))
+                reg = reg.join(near)
+                reg["gene"] = reg["gene"].fillna("no gene within 100 kb")
+            reg.insert(0, "locus", [f"{r.chrom}:{int(r.start):,}-{int(r.end):,}" for r in reg.itertuples()])
+            tab = reg.reset_index(drop=True)
+        else:
+            tab = comb.table.loc[comb.table.index.intersection(items)]
+            keep = [c for c in tab.columns if c == "gene_name" or c.endswith(" lfc") or c.endswith(" call")]
+            tab = tab[keep] if keep else tab
+        with st.expander(f"{len(items):,} {what} in {nm}", expanded=bool(clicked)):
+            ev2 = st.dataframe(tab, hide_index=True, height=min(360, 38 + 35 * len(tab)), key=f"ig_int_tab_{what}",
+                               on_select="rerun", selection_mode="single-row")
+            ui.table_download(tab, f"{ui.slug(nm)}_{what}", f"ig_int_dl_{what}", index=False)
+            if what == "regions" and comb.chrom:
+                rows = list(getattr(getattr(ev2, "selection", None), "rows", []) or [])
+                cc = st.columns([2, 1], vertical_alignment="bottom")
+                opts = [p.key for p in comb.chrom]
+                lab = {p.key: p.label for p in comb.chrom}
+                ds = cc[0].selectbox("Show in the genome browser of", opts, format_func=lambda x: lab.get(x, x),
+                                     key=f"ig_int_gb_{what}")
+                r = tab.iloc[rows[0]] if rows else (tab.iloc[0] if len(tab) else None)
+                if cc[1].button("Open the browser", key=f"ig_int_go_{what}", icon=":material/arrow_forward:",
+                                disabled=r is None, width="stretch",
+                                help="Opens the picked row (or the first one) in the genome browser."):
+                    p = next(p for p in comb.chrom if p.key == ds)
+                    locus = f"{r['chrom']}:{int(r['start'])}-{int(r['end'])}"
+                    CU.open_dataset_browser(ws, p.cd.assay, p.key, locus, str(r.get("gene", locus)))
 
     # ------------------------------------------------------------------ FC vs FC
     def _fc(self, ws, comb: Combined, setup) -> None:

@@ -379,7 +379,13 @@ def signal_heatmap(sm, samples: list[str], clusters: np.ndarray | None = None, z
                                      colorbar=dict(title="signal", len=0.7, y=0.38),
                                      hovertemplate=f"{s}<br>%{{x}}<br>%{{z:.2f}}<extra></extra>"), row=2, col=j + 1)
     tv, tt = _xticks(sm)
-    fig.update_xaxes(tickvals=tv, ticktext=tt, row=2)
+    for j in range(n):  # neighbouring panels would print "+2 kb-2 kb": the outer labels only at the far ends
+        t_ = list(tt)
+        if j > 0:
+            t_[0] = ""
+        if j < n - 1:
+            t_[-1] = ""
+        fig.update_xaxes(tickvals=tv, ticktext=t_, row=2, col=j + 1)
     fig.update_yaxes(autorange="reversed", showticklabels=False, row=2)
     if external:
         fig.add_annotation(text="Purple panels: external tracks, each on its own scale; not comparable in magnitude "

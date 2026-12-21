@@ -569,6 +569,71 @@ def order_rows(mats: dict[str, pd.DataFrame], by: str = "mean", group: str | Non
     return list(v.sort_values(ascending=False).index)
 
 
+def drop_empty(mats: dict[str, pd.DataFrame], min_frac: float = 0.25) -> tuple[dict[str, pd.DataFrame], int]:
+    """Leave out regions without methylation data (e.g. genes outside the covered part of the genome): a row is kept
+    when, in every panel, at least ``min_frac`` of its bins have a value. Returns (kept matrices, number dropped)."""
+    if not mats:
+        return mats, 0
+    keep = None
+    for m in mats.values():
+        ok = m.notna().mean(axis=1) >= min_frac
+        keep = ok if keep is None else keep & ok
+    return {g: m.loc[keep] for g, m in mats.items()}, int((~keep).sum())
+
+
+def cluster_rows(mats: dict[str, pd.DataFrame], k: int = 3, seed: int = 0) -> pd.Series:
+    """k-means of the regions on their profiles (all panels side by side; gaps filled with the row mean). Clusters are
+    numbered 1..k from the most to the least methylated."""
+    from sklearn.cluster import KMeans
+
+    X = pd.concat([m.apply(lambda r: r.fillna(r.mean()), axis=1).fillna(50) for m in mats.values()], axis=1)
+    k = max(1, min(int(k), len(X)))
+    lab = KMeans(k, n_init=4, random_state=seed).fit_predict(X.to_numpy()) if k > 1 else np.zeros(len(X), int)
+    mean = pd.Series(X.mean(axis=1).to_numpy()).groupby(lab).mean().sort_values(ascending=False)
+    rank = {c: i + 1 for i, c in enumerate(mean.index)}
+    return pd.Series([f"cluster {rank[c]}" for c in lab], index=X.index)
+
+
+def order_split(mats: dict[str, pd.DataFrame], split: pd.Series | None, by: str = "mean",
+                group: str | None = None) -> tuple[list, pd.Series | None]:
+    """Row order within each split level (levels in their given order), and the split label of each ordered row."""
+    if split is None:
+        return order_rows(mats, by, group), None
+    split = split.reindex(next(iter(mats.values())).index).fillna("other")
+    order: list = []
+    levels = [lv for lv in dict.fromkeys(split.sort_values(key=_split_key).tolist())]
+    for lv in levels:
+        rows = split.index[split == lv]
+        order += order_rows({g: m.loc[rows] for g, m in mats.items()}, by, group)
+    return order, split.loc[order]
+
+
+def _split_key(s: pd.Series) -> pd.Series:
+    """Natural order for split labels: Q1 < Q2 < …, cluster 1 < cluster 2, hyper / hypo before 'no DMR', 'other' last."""
+    def k(x):
+        x = str(x)
+        if x in ("other", "not expressed", "no DMR", "not in the list"):
+            return (2, x)
+        digits = "".join(ch for ch in x if ch.isdigit())
+        return (0 if digits else 1, int(digits) if digits else 0, x)
+    return s.map(k)
+
+
+def delta_matrix(mats: dict[str, pd.DataFrame], a: str, b: str) -> pd.DataFrame:
+    """Per region and bin: % methylation of ``a`` minus ``b`` (percentage points)."""
+    return mats[a] - mats[b]
+
+
+def mean_profile(m: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Mean over regions per bin and its standard error."""
+    v = m.to_numpy(float)
+    n = np.isfinite(v).sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mu = np.nanmean(v, axis=0) if len(v) else np.full(v.shape[1], np.nan)
+        se = np.nanstd(v, axis=0, ddof=1) / np.sqrt(n) if len(v) > 1 else np.zeros(v.shape[1])
+    return mu, np.nan_to_num(se)
+
+
 FEATURES = ["promoter", "CpG island", "shore", "shelf", "gene body", "intergenic"]
 
 

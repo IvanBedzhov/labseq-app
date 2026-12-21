@@ -87,11 +87,12 @@ class CompareDE(Module):
             return
         sets = {**de_sets(ws, picked, "Up"), **de_sets(ws, picked, "Down")} if (
             split and direction == "Up and down") else de_sets(ws, picked, direction)
-        inter = C.intersections(sets)
+        inter = C.intersections(sets, 1, 500)
         sizes = {k: len(v) for k, v in sets.items()}
         if inter.empty:
             st.info("No significant genes in these comparisons.")
             return
+        inter = ui.upset_controls("cmp_up", inter)
         ev = ui.figure(ws, f"cmp_upset_{ui.slug('_'.join(sets))[:60]}", P.upset(inter, sizes),
                        lambda: S.upset(inter, sizes), section=SECTION, title="UpSet: " + ", ".join(picked),
                        select=True, caption="Click a bar to see its genes.")

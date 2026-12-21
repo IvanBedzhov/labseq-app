@@ -544,6 +544,24 @@ def table_download(df: pd.DataFrame, name: str, key: str, index: bool = True) ->
                        key=f"xlsx_{key}", icon=":material/download:", width="stretch")
 
 
+def upset_controls(key: str, inter: pd.DataFrame, default_top: int = 20) -> pd.DataFrame:
+    """Smallest bar, number of bars and sort order for an UpSet plot (drops the long tail of tiny bars)."""
+    if inter.empty:
+        return inter
+    from labseq import plots as _P
+
+    c = st.columns([1, 2, 2])
+    big = int(inter["size"].max())
+    mn = c[0].number_input("Smallest bar", 1, max(1, big), 1, key=f"{key}_min",
+                           help="Hide combinations with fewer items than this.")
+    n = int((inter["size"] >= mn).sum())
+    top = c[1].slider("Bars shown", 1, max(2, n), min(default_top, max(1, n)), key=f"{key}_top",
+                      disabled=n < 2) if n >= 2 else n
+    order = c[2].segmented_control("Sort bars by", ["size", "degree"], default="size", key=f"{key}_sort",
+                                   format_func={"size": "Size", "degree": "Number of sets"}.get) or "size"
+    return _P.upset_order(inter, int(mn), int(top), order)
+
+
 def gene_set_picker(key: str, ws: Workspace | None = None) -> tuple[str, dict[str, list[str]]] | None:
     """Pick gene sets: an Enrichr library (downloaded once, then cached), a GMT file, or my saved gene lists."""
     from labseq.analysis import enrichment as E

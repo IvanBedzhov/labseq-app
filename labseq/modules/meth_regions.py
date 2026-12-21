@@ -3,6 +3,7 @@ across genes and peaks (metaplots)."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -110,6 +111,11 @@ class MethRegions(Module):
             if (g["biotype"] == "protein_coding").any():
                 g = g[g["biotype"] == "protein_coding"]
             g = g[g["chrom"].isin(set(md.cpg["chrom"].astype(str)))]
+            # only genes inside the sequenced span of each chromosome (a region-limited dataset covers a few Mb)
+            span = md.cpg.groupby(md.cpg["chrom"].astype(str), observed=True)["pos"].agg(["min", "max"])
+            lo = g["chrom"].map(span["min"]).astype(float)
+            hi = g["chrom"].map(span["max"]).astype(float)
+            g = g[(g["end"] >= lo) & (g["start"] <= hi)]
             reg = g[["chrom", "start", "end", "gene_name"]]
             strand = g["strand"]
         elif what.startswith("set:"):
@@ -160,42 +166,198 @@ class MethRegions(Module):
 
 
     def _heatmaps(self, ws, md: ME.MethData) -> None:
+        st.caption("deepTools-style heatmaps: each row is one region (gene, island, peak, DMR…), drawn from upstream "
+                   "through the region to downstream; the line plot on top is the mean of the rows (± standard "
+                   "error). Split the rows to compare clusters, expression groups or DMR status.")
         opts = self._region_options(ws, md)
-        c = st.columns([3, 2, 1, 1])
+        c = st.columns([3, 2, 2, 1])
         what = c[0].selectbox("Regions", list(opts), format_func=opts.get, key="mreg_hm_what")
         with c[1]:
-            mark = _mark_pick(md, "mreg_hm_mark")
-        flank = c[2].number_input("Flanks (bp)", 500, 20000, 2000, 500, key="mreg_hm_flank")
-        scaled = c[3].toggle("Scaled", what in ("genes", "cgi"), key=f"mreg_hm_scaled_{what}")
+            marks = _mark_pick(md, "mreg_hm_marks", multi=True)
+        flank = c[2].slider("Flanks (bp)", 500, 20000, 2000, 500, key="mreg_hm_flank",
+                            help="Upstream and downstream of each region (or of its centre when not scaled).")
+        scaled = c[3].toggle("Scaled", what in ("genes", "cgi"), key=f"mreg_hm_scaled_{what}",
+                             help="Stretch every region to the same length (genes, islands); off: centred.")
+        if not marks:
+            st.info("Pick at least one mark.", icon=":material/info:")
+            return
         groups = list(dict.fromkeys(md.samples["group"].astype(str)))
-        c = st.columns([2, 2, 1])
-        sort = c[0].selectbox("Sort regions by", ["mean", "delta", "position"], key="mreg_hm_sort",
+        c = st.columns([2, 2, 1, 1])
+        sort = c[0].selectbox("Sort rows by", ["mean", "delta", "position"], key="mreg_hm_sort",
                               format_func={"mean": "Methylation (high to low)", "delta": "Change between groups",
                                            "position": "Position"}.get)
         by = c[1].selectbox("Methylation of", ["all groups", *groups], key="mreg_hm_by", disabled=sort != "mean")
         n = c[2].number_input("Regions at most", 100, 5000, 1500, 100, key="mreg_hm_n")
+        min_cov = c[3].number_input("Reads per bin ≥", 1, 50, 1, key="mreg_hm_cov",
+                                    help="Bins with fewer reads (pooled over the group) are left blank.")
         reg, strand = self._regions(ws, md, what, int(n))
         if not len(reg):
             ui.problem("This region set is empty.")
             return
-        ck = f"chrom_{ws.dataset_id()}_pmat_{what}_{mark}_{flank}_{scaled}_{len(reg)}"
-        if ck not in ws.cache:
-            ws.cache[ck] = ui.long_task("Profile heatmap", MA.profile_matrix, md, reg, mark, scaled, int(flank), 40,
-                                        1, strand, estimate=8)
-        mats = ws.cache[ck]
-        order = MA.order_rows(mats, sort, None if by == "all groups" else by)
+        mats: dict[str, pd.DataFrame] = {}
+        for mark in marks:
+            ck = f"chrom_{ws.dataset_id()}_pmat_{what}_{mark}_{flank}_{scaled}_{len(reg)}_{min_cov}"
+            if ck not in ws.cache:
+                ws.cache[ck] = ui.long_task(f"Profile heatmap ({ME.MARK_SHORT[mark]})", MA.profile_matrix, md, reg,
+                                            mark, scaled, int(flank), 40, int(min_cov), strand, estimate=8)
+            for g, m in ws.cache[ck].items():
+                mats[f"{g} {ME.MARK_SHORT[mark]}" if len(marks) > 1 else g] = m
+        with st.expander("Rows and colours", icon=":material/tune:", expanded=False):
+            c = st.columns(3)
+            keep_empty = c[0].toggle("Keep regions without data", False, key="mreg_hm_keep",
+                                     help="Regions with too few CpGs covered (e.g. genes outside the sequenced part "
+                                          "of the genome) are left out by default.")
+            mode = c[1].radio("Panels", ["Each group", "Mean of the groups"], key="mreg_hm_mode")
+            show_delta = c[2].toggle("Add a Δ panel", len(groups) >= 2, key="mreg_hm_delta",
+                                     disabled=len(groups) < 2 or mode != "Each group",
+                                     help=f"{groups[-1]} minus {groups[0]}, percentage points." if len(groups) >= 2
+                                     else None)
+            c = st.columns(3)
+            pal = c[0].selectbox("Colours", list(MP.HEAT_SCALES), key="mreg_hm_pal")
+            rng = c[1].radio("Colour range", ["0 to 100 %", "Fit the data"], key="mreg_hm_rng", horizontal=True)
+            top = c[2].toggle("Mean profile on top", True, key="mreg_hm_top")
+        total = len(next(iter(mats.values())))
+        dropped = 0
+        if not keep_empty:
+            mats, dropped = MA.drop_empty(mats)
+        if not len(next(iter(mats.values()))):
+            ui.problem("None of these regions has methylation data (are they inside the sequenced part of the "
+                       "genome?).", what="No data in these regions")
+            return
+        split = self._heat_split(ws, md, reg, mats)
+        if mode.startswith("Mean"):
+            by_mark: dict[str, list] = {}
+            for k_, m in mats.items():
+                by_mark.setdefault(k_.split(" ")[-1] if len(marks) > 1 else "", []).append(m)
+            mats = {("mean of the groups " + mk).strip(): sum(ms) / len(ms) for mk, ms in by_mark.items()}
+        delta: tuple[str, ...] = ()
+        if show_delta and mode == "Each group" and len(groups) >= 2:
+            for mark in marks:
+                sfx = f" {ME.MARK_SHORT[mark]}" if len(marks) > 1 else ""
+                a_, b_ = f"{groups[-1]}{sfx}", f"{groups[0]}{sfx}"
+                if a_ in mats and b_ in mats:
+                    nm = f"Δ {groups[-1]} − {groups[0]}{sfx}"
+                    mats[nm] = MA.delta_matrix(mats, a_, b_)
+                    delta += (nm,)
+        order, split_o = MA.order_split({k_: v for k_, v in mats.items() if k_ not in delta}, split, sort,
+                                        None if by == "all groups" else by)
         mats = {g: m.loc[order] for g, m in mats.items()}
+        if rng.startswith("Fit"):
+            allv = np.concatenate([m.to_numpy(float).ravel() for g, m in mats.items() if g not in delta])
+            zr = tuple(float(x) for x in np.nanpercentile(allv, [2, 98]))
+        else:
+            zr = (0.0, 100.0)
+        names = self._row_names(reg).reindex(order)
         lab = opts[what].split(" (")[0]
         se = ("TSS", "TES") if what == "genes" else ("start", "end")
-        mode = st.radio("Show", ["Each group", "Mean of the groups"], horizontal=True, key="mreg_hm_mode")
-        if mode.startswith("Mean"):
-            mats = {"mean of the groups": sum(m.fillna(m.mean().mean()) for m in mats.values()) / len(mats)}
-        ui.figure(ws, f"mreg_hm_{ui.slug(what)}", MP.profile_heatmap(mats, scaled, f"{ME.MARK_SHORT[mark]} across {lab}",
-                                                                    se[0], se[1]),
-                  lambda: MP.s_profile_heatmap(mats, scaled, f"{ME.MARK_SHORT[mark]} across {lab}", se[0], se[1]),
+        mk = " + ".join(ME.MARK_SHORT[m] for m in marks)
+        title = f"{mk} across {lab}"
+        scale = MP.HEAT_SCALES[pal]
+        ui.figure(ws, f"mreg_hm_{ui.slug(what)}",
+                  MP.profile_heatmap(mats, scaled, title, se[0], se[1], split_o, delta, zr, scale, names, top),
+                  lambda: MP.s_profile_heatmap(mats, scaled, title, se[0], se[1], split_o, delta, zr, scale, names,
+                                               top),
                   section=SECTION, title=f"Profile heatmap: {lab}",
-                  caption=f"{len(order):,} regions (rows, same order in every panel); 40 bins along each region "
-                          "and its flanks; reads of each group pooled. Blue unmethylated, red methylated.")
+                  caption=f"{len(order):,} regions (rows, same order in every panel); 40 bins along each region and "
+                          "its flanks; reads of each group pooled. Hover a row for its name.")
+        if dropped:
+            st.caption(f"{dropped:,} of {total:,} regions had no methylation data and were left out (switch on "
+                       "*Keep regions without data* under *Rows and colours* to show them).")
+        self._heat_rows(ws, md, reg, mats, order, split_o, names, delta, what)
+
+    @staticmethod
+    def _row_names(reg: pd.DataFrame) -> pd.Series:
+        loc = reg["chrom"].astype(str) + ":" + reg["start"].astype(int).map("{:,}".format) + "-" + \
+            reg["end"].astype(int).map("{:,}".format)
+        for col in ("gene_name", "name", "nearest_gene"):
+            if col in reg:
+                return reg[col].astype(str).where(reg[col].notna(), loc) + " · " + loc
+        return loc
+
+    def _heat_split(self, ws, md: ME.MethData, reg: pd.DataFrame, mats) -> pd.Series | None:
+        from labseq.analysis import methtools as T
+
+        opts = {"none": "Nothing (one block)", "kmeans": "Clusters (k-means)"}
+        de = ws.store("de")
+        if de and "gene_name" in reg:
+            opts["expr"] = "Expression level (RNA-seq)"
+        res = MI.results(ws)
+        if res:
+            opts["dmr"] = "Changed regions (DMR status)"
+        if "gene_name" in reg and md.genes is not None:
+            opts["cls"] = "Promoter class (HCP / ICP / LCP)"
+            opts["list"] = "A gene list"
+        c = st.columns([2, 2])
+        how = c[0].selectbox("Split rows by", list(opts), format_func=opts.get, key="mreg_hm_split")
+        rows = next(iter(mats.values())).index
+        if how == "kmeans":
+            k = c[1].slider("Clusters", 2, 8, 3, key="mreg_hm_k")
+            return MA.cluster_rows(mats, k)
+        if how == "expr":
+            rn = c[1].selectbox("Expression from", list(de), index=len(de) - 1, key="mreg_hm_rna")
+            t = de[rn].table
+            if "baseMean" not in t:
+                st.caption("This RNA-seq result has no mean expression column.")
+                return None
+            q = T.expression_quintiles(pd.Series(t["baseMean"].to_numpy(), index=t["gene_name"].astype(str)), 5)
+            sym = reg.loc[rows, "gene_name"].astype(str).str.upper()
+            return sym.map(q).fillna("not in the RNA-seq data")
+        if how == "dmr":
+            rn = c[1].selectbox("Result", list(res), index=len(res) - 1, key="mreg_hm_dmr")
+            sig = res[rn].significant()
+            out = pd.Series("no DMR", index=rows, dtype=object)
+            r = reg.loc[rows]
+            if len(sig):
+                for d, sel in (("hyper", sig["log2FoldChange"] > 0), ("hypo", sig["log2FoldChange"] < 0)):
+                    hit = MA.overlaps_any(r, sig[sel])
+                    out[hit & (out == "no DMR").to_numpy()] = f"{d}methylated DMR"
+            return out
+        if how == "cls":
+            ck = f"chrom_{ws.dataset_id()}_pcls_split"
+            if ck not in ws.cache:
+                ws.cache[ck] = ui.long_task("Promoter classes", T.promoter_classes, md, estimate=8)[0]
+            cl = ws.cache[ck]
+            m = cl.drop_duplicates("gene_name").set_index(cl.drop_duplicates("gene_name")["gene_name"].astype(str)
+                                                          .str.upper())["cls"]
+            return reg.loc[rows, "gene_name"].astype(str).str.upper().map(m).fillna("other")
+        if how == "list":
+            lists = ws.store("genelists")
+            if not lists:
+                c[1].caption("No saved gene lists yet (save one from any table or plot).")
+                return None
+            ln = c[1].selectbox("Gene list", list(lists), key="mreg_hm_gl")
+            want = {str(g).upper() for g in lists[ln].genes}
+            if ws.counts is not None:
+                want |= {str(ws.counts.gene_names.get(g, g)).upper() for g in lists[ln].genes}
+            sym = reg.loc[rows, "gene_name"].astype(str).str.upper()
+            return pd.Series(np.where(sym.isin(want), ln, "not in the list"), index=rows)
+        return None
+
+    def _heat_rows(self, ws, md, reg, mats, order, split, names, delta, what) -> None:
+        with st.expander("Rows: table, export, open one in Locus view", icon=":material/table_rows:"):
+            tab = pd.DataFrame({"region": names.to_numpy()}, index=order)
+            if split is not None:
+                tab["block"] = split.to_numpy()
+            for g, m in mats.items():
+                tab[f"mean {g}"] = m.mean(axis=1).round(1)
+            tab = tab.reset_index(drop=True)
+            st.dataframe(tab, hide_index=True, height=260, key="mreg_hm_tab")
+            ui.table_download(tab, f"heatmap rows {what}", "mreg_hm_dl", index=False)
+            c = st.columns([3, 1], vertical_alignment="bottom")
+            pick = c[0].selectbox("Region", range(len(order)), format_func=lambda i: str(names.iloc[i]),
+                                  key="mreg_hm_row", placeholder="Type to search…")
+            if c[1].button("Open in Locus view", key="mreg_hm_go", icon=":material/arrow_forward:",
+                           width="stretch"):
+                r = reg.loc[order[pick]]
+                ui.open_page("meth_locus", mloc_text=f"{r['chrom']}:{int(r['start'])}-{int(r['end'])}",
+                             mloc_goto=f"{r['chrom']}:{int(r['start'])}-{int(r['end'])}")
+            if split is not None and "gene_name" in reg:
+                c = st.columns([3, 1], vertical_alignment="bottom")
+                lv = c[0].selectbox("Save one block as a gene list", list(dict.fromkeys(split)), key="mreg_hm_blk")
+                if c[1].button("Save", key="mreg_hm_save", icon=":material/bookmark_add:", width="stretch"):
+                    genes = reg.loc[split.index[split == lv], "gene_name"].astype(str).tolist()
+                    nm = ui.save_gene_list(ws, f"Heatmap {what}: {lv}", genes, "Methylation profile heatmap")
+                    st.toast(f"Saved '{nm}' ({len(genes)} genes).", icon=":material/bookmark_added:")
 
     def _landscape(self, ws, md: ME.MethData) -> None:
         mark = _mark_pick(md, "mreg_land_mark")

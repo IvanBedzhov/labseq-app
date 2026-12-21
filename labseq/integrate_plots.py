@@ -747,7 +747,14 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.62, 0.14, 0.24], vertical_spacing=0.03)
     look = look or {}
     wk, op = float(look.get("width", 1.0)), float(look.get("opacity", 0.9))
-    for r, x0, h, v, lim in _arc_rows(links, tss, score):
+    rows = list(_arc_rows(links, tss, score))
+    xs = [x0 for _, x0, *_ in rows] + [tss]
+    span = max(float(max(xs) - min(xs)), 1.0)
+    shown: list[float] = []
+    for _, x0, _h, *_ in sorted(rows, key=lambda t: -t[2]):
+        if all(abs(x0 - o) > 0.06 * span for o in shown) and len(shown) < 10:
+            shown.append(x0)
+    for r, x0, h, v, lim in rows:
         x, y = _arc(min(x0, tss), max(x0, tss), h)
         prom = getattr(r, "kind", "distal") == "promoter"
         col = _link_color(r, v, lim, look)
@@ -758,7 +765,8 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
                            + (f" · raw {float(r.abc_raw):.3g}" if hasattr(r, "abc_raw") else "")
                            + f"<br>{int(r.distance):+,} bp from the TSS"
                            + (f"<br>log2FC {v:+.2f}" if np.isfinite(v) else "") + "<extra></extra>")), row=1, col=1)
-        fig.add_trace(go.Scatter(x=[x0], y=[h], mode="markers+text", text=[str(r.peak)[-12:]],
+        fig.add_trace(go.Scatter(x=[x0], y=[h], mode="markers+text" if x0 in shown else "markers",
+                                 text=[str(r.peak)[-12:]],
                                  textposition="top center", textfont=dict(size=9), showlegend=False,
                                  marker=dict(size=6, color=col), hoverinfo="skip"), row=1, col=1)
     fig.add_vline(x=tss, line=dict(color=ST.ink(), width=1.5), row=1, col=1)
@@ -785,9 +793,11 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     fig.update_yaxes(visible=False, range=[0, 1], row=2, col=1)
     fig.update_yaxes(visible=False, range=[0, 1.2], row=3, col=1)
     fig.update_xaxes(title=f"{chrom} position", row=3, col=1)
-    fig.add_annotation(xref="paper", yref="paper", x=1, y=-0.18, showarrow=False, font=dict(size=10),
-                       text=_legend_text(look))
-    return P._layout(fig, title or f"Regulatory elements linked to {gene}", height=520)
+    fig.add_annotation(xref="paper", yref="container", x=0, xanchor="left", y=0.01, yanchor="bottom",
+                       showarrow=False, font=dict(size=10), text=_legend_text(look))
+    P._layout(fig, title or f"Regulatory elements linked to {gene}", height=540)
+    fig.update_layout(margin=dict(b=max(int(fig.layout.margin.b or 0), 75)))
+    return fig
 
 
 @ST.styled("compare", after=S._finish)

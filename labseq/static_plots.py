@@ -428,23 +428,31 @@ def gene_expression(normalized, gene_id, gene_name, samples, group_by, kind="Box
 # --------------------------------------------------------------------------- comparisons
 
 @ST.styled("compare", after=_finish)
-def upset(inter, set_sizes, title=""):
+def upset(inter, set_sizes, title="", unit="genes", set_colors=None):
     names = list(set_sizes)
+    if inter.empty:
+        fig, ax = _subplots((4, 2))
+        ax.axis("off")
+        ax.text(0.5, 0.5, f"No {unit} shared by these sets with the current settings.", ha="center", va="center")
+        return fig
     nb = len(inter)
-    fig = _figure((max(4.5, 0.28 * nb + 2.2), 2.6 + 0.22 * len(names)))
+    cols = P._upset_colors(names, set_colors)
+    name_w = max(len(n) for n in names) * 0.06
+    fig = _figure((max(4.5, 0.28 * nb + 2.2 + name_w), 2.6 + 0.22 * len(names)))
     gs = fig.add_gridspec(2, 2, width_ratios=[1.3, max(nb * 0.28, 2)], height_ratios=[2.2, 0.22 * len(names) + 0.2],
-                          wspace=0.02, hspace=0.04)
+                          wspace=0.02 + name_w / 4, hspace=0.04)
     axb = fig.add_subplot(gs[0, 1])
     axm = fig.add_subplot(gs[1, 1], sharex=axb)
     axs = fig.add_subplot(gs[1, 0], sharey=axm)
     xs = np.arange(nb)
     bars = axb.bar(xs, inter["size"], color="#333", width=0.6)
-    axb.bar_label(bars, fontsize=_label_fs(), padding=1)
-    axb.set_ylabel("Genes in intersection")
+    axb.bar_label(bars, labels=[f"{v:,}" for v in inter["size"]], fontsize=_label_fs(), padding=1)
+    axb.set_ylabel(f"{unit.capitalize()} in intersection")
+    axb.set_ylim(0, float(inter["size"].max()) * 1.15)
     axb.tick_params(axis="x", bottom=False, labelbottom=False)
     for j, n in enumerate(names):
         on = inter[n].values.astype(bool)
-        axm.scatter(xs, [j] * nb, s=_ps(28), c=np.where(on, "#222", "#dddddd"), zorder=3)
+        axm.scatter(xs, [j] * nb, s=_ps(28), c=np.where(on, cols[j], "#dddddd"), zorder=3)
     for i, r in inter.iterrows():
         ys = [j for j, n in enumerate(names) if r[n]]
         if len(ys) > 1:
@@ -454,16 +462,16 @@ def upset(inter, set_sizes, title=""):
     axm.set_xticks([])
     for sp in axm.spines.values():
         sp.set_visible(False)
-    cols = ST.get().colors
-    axs.barh(range(len(names)), [set_sizes[n] for n in names], color=[cols[i % len(cols)] for i in range(len(names))])
-    axs.invert_xaxis()
+    hb = axs.barh(range(len(names)), [set_sizes[n] for n in names], color=cols)
+    axs.bar_label(hb, labels=[f"{set_sizes[n]:,}" for n in names], fontsize=_label_fs(), padding=1)
+    axs.set_xlim(max(set_sizes.values()) * 1.45, 0)
     axs.set_yticks(range(len(names)), names)
     axs.yaxis.tick_right()
     axs.set_xlabel("Set size")
     axs.spines["left"].set_visible(False)
     axs.spines["right"].set_visible(True)
     axm.set_ylim(-0.6, len(names) - 0.4)
-    _title(axb, title or "Overlap between comparisons")
+    _title(axb, title or "Overlap between sets")
     return fig
 
 
@@ -538,7 +546,7 @@ def _cmap_scatter(ax, fig, x, y, size, color, cmap, label):
 
 @ST.styled("ora", after=_finish)
 def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale=1.0):
-    d = P._ora_prepare(table).head(top).iloc[::-1]
+    d = P._ora_prepare(table).head(top).sort_values(x, kind="stable")
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
     _cmap_scatter(ax, fig, d[x], range(len(d)), (P.dot_sizes(d["n_overlap"], dot_scale) * 0.75) ** 2,
                   d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
@@ -1076,7 +1084,7 @@ def activity_bar(table, top=15, title="", value="score"):
     ax.set_yticks(range(len(d)), d["source"])
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t)")
-    _title(ax, title or "Activity")
+    _title(ax, P.titled("Strongest activities", title))
     return fig
 
 
@@ -1113,7 +1121,7 @@ def activity_volcano(table, labels=12, title=""):
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t)")
     ax.set_ylabel("−log10 adjusted p")
-    _title(ax, title or "Activity volcano")
+    _title(ax, P.titled("Activity volcano", title))
     return fig
 
 
@@ -1130,7 +1138,7 @@ def activity_dots(table, top=15, title=""):
     ax.set_yticks(yy, d["source"])
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t); size = targets")
-    _title(ax, title or "Activity")
+    _title(ax, P.titled("Strongest activities (dots)", title))
     return fig
 
 

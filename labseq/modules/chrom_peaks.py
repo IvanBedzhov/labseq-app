@@ -103,11 +103,14 @@ class ChromPeaks(Module):
         if len(idsets) < 2:
             st.info("Fewer than two non-empty sets to compare.", icon=":material/info:")
             return
-        inter = CMP.intersections(idsets)
-        sizes = {k_: len(v) for k_, v in idsets.items()}
         k = CU.key(ws, "ov")
-        ev = ui.figure(ws, f"{k}_upset", P.upset(inter, sizes, "Peak overlaps (UpSet)"),
-                       lambda: S.upset(inter, sizes, "Peak overlaps (UpSet)"), section=SECTION,
+        inter = ui.upset_controls(f"{k}_up", CMP.intersections(idsets, 1, 500))
+        sizes = {k_: len(v) for k_, v in idsets.items()}
+        if inter.empty:
+            st.info("No regions left with these settings.", icon=":material/info:")
+            return
+        ev = ui.figure(ws, f"{k}_upset", P.upset(inter, sizes, "Peak overlaps (UpSet)", "regions"),
+                       lambda: S.upset(inter, sizes, "Peak overlaps (UpSet)", "regions"), section=SECTION,
                        title="Peak overlaps (UpSet)", select=True)
         if 2 <= len(idsets) <= 3:
             vc = CMP.venn_counts(idsets)

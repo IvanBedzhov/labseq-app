@@ -171,7 +171,7 @@ def main() -> None:
         r2 = run_de(ws.counts.counts, ws.samples, DESettings(res.settings.factor, res.settings.reference,
                                                              res.settings.target, engine="limma"),
                     ws.counts.gene_names)
-        r2.label = f"{res.label} [limma]"
+        r2.label = f"{res.label or res.settings.name} [limma]"
         ws.put("de", r2.label, r2)
         return page(ws, "compare_de", "rna").run()
 
