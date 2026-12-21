@@ -19,6 +19,30 @@ SECTION = "Methylation QC"
 CONVERSION_OK = 99.0
 
 
+def _sampled_long(md: ME.MethData, min_cov: int, n: int = 20_000) -> pd.DataFrame:
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    rows = []
+    for j, smp in enumerate(md.samples.index):
+        ok = np.flatnonzero(md.cov[:, j] >= min_cov)
+        if len(ok) > n:
+            ok = rng.choice(ok, n, replace=False)
+        v = md.meth[ok, j] / md.cov[ok, j] * 100
+        rows.append(pd.DataFrame({"sample": smp, "group": str(md.samples.loc[smp, "group"]), "value": v}))
+    return pd.concat(rows, ignore_index=True)
+
+
+def _mds(mat: pd.DataFrame):
+    import numpy as np
+    from sklearn.manifold import MDS
+
+    d = 1 - mat.corr().to_numpy()
+    xy = MDS(n_components=2, dissimilarity="precomputed", random_state=0, n_init=4).fit_transform(np.clip(d, 0, 2))
+    scores = pd.DataFrame(xy, index=mat.columns, columns=["MDS1", "MDS2"])
+    return scores, pd.Series([np.nan, np.nan], index=scores.columns)
+
+
 def _pca(mat: pd.DataFrame):
     from sklearn.decomposition import PCA
 
@@ -108,6 +132,12 @@ class MethQC(Module):
                   section=SECTION, title="Distribution of CpG methylation",
                   caption="Total (5mC + 5hmC) samples are usually bimodal: most CpGs near 100 %, CpG islands near "
                           "0 %. 5hmC samples are mostly low (a few %), with tissue-specific high sites.")
+        kind = st.radio("Per sample", ["Violin", "Density"], horizontal=True, key="mqc_vkind")
+        long = _sampled_long(md, int(mc))
+        ui.figure(ws, "mqc_violin", MP.violins(long, "CpG methylation per sample", kind=kind.lower()),
+                  lambda: MP.s_violins(long, "CpG methylation per sample", kind=kind.lower()), section=SECTION,
+                  title="CpG methylation per sample",
+                  caption="Up to 20,000 random CpGs per sample (with enough reads).")
         q = md.qc.copy()
         ui.figure(ws, "mqc_global", MP.qc_bars(q, "global methylation (%)", "Global CpG methylation", None,
                                                  "% methylated"),
@@ -143,15 +173,27 @@ class MethQC(Module):
             ui.figure(ws, f"mqc_corr_{mark}", P.correlation_heatmap(corr, smp, ["group"]),
                       lambda: S.correlation_heatmap(corr, smp, ["group"]), section=SECTION,
                       title=f"Sample correlation ({ME.MARK_SHORT[mark]})")
+        v = mat.var(axis=1)
         with c[1]:
-            v = mat.var(axis=1)
+            how = st.radio("Map", ["PCA", "MDS"], horizontal=True, key="mqc_map",
+                           help="MDS places samples by 1 − correlation (like limma's plotMDS).")
             top = mat.loc[v.sort_values(ascending=False).index[:min(5000, len(v))]]
-            scores, var = _pca(top)
-            ui.figure(ws, f"mqc_pca_{mark}", P.pca(scores, var, smp, "group", None, label=True),
-                      lambda: S.pca(scores, var, smp, "group", None, label=True), section=SECTION,
-                      title=f"PCA ({ME.MARK_SHORT[mark]})")
-        st.caption(f"{len(mat):,} windows of 1 kb with ≥ 3 CpGs and ≥ 5 reads in every sample; PCA on the "
+            scores, var = _pca(top) if how == "PCA" else _mds(top)
+            x, y = scores.columns[:2]
+            ui.figure(ws, f"mqc_pca_{mark}", P.pca(scores, var, smp, "group", None, x=x, y=y, label=True,
+                                                    title=f"Sample similarity ({how})"),
+                      lambda: S.pca(scores, var, smp, "group", None, x=x, y=y, label=True,
+                                    title=f"Sample similarity ({how})"), section=SECTION,
+                      title=f"{how} ({ME.MARK_SHORT[mark]})")
+        st.caption(f"{len(mat):,} windows of 1 kb with ≥ 3 CpGs and ≥ 5 reads in every sample; maps use the "
                    f"{len(top):,} most variable. Replicates should sit together.")
+        n_top = st.slider("Most variable windows in the heatmap", 50, 2000, 500, 50, key="mqc_var_n")
+        hv = mat.loc[v.sort_values(ascending=False).index[:n_top]]
+        grp = smp["group"].astype(str)
+        ui.figure(ws, f"mqc_varheat_{mark}", MP.meth_heatmap(hv, grp, f"Most variable windows ({ME.MARK_SHORT[mark]})"),
+                  lambda: MP.s_meth_heatmap(hv, grp, f"Most variable windows ({ME.MARK_SHORT[mark]})"),
+                  section=SECTION, title=f"Most variable windows ({ME.MARK_SHORT[mark]})",
+                  caption="% methylation of the 1 kb windows that differ most between samples, clustered.")
 
 
 MODULE = MethQC(

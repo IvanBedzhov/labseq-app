@@ -171,6 +171,95 @@ class Bam:
             yield rpos, rpos + rlen, flag, tlen
 
 
+    def alignments(self, chrom: str, start: int, end: int, min_mapq: int = 0, skip_flags: int = 0x704,
+                   max_reads: int = 100_000):
+        """Full records overlapping [start, end): dicts with name, pos, end, flag, mapq, cigar [(op, len)],
+        seq (str) and tags (dict; Z/i/B arrays decoded)."""
+        rid = self.ref_id.get(chrom)
+        if rid is None or rid >= len(self._linear) or not len(self._linear[rid]):
+            return
+        lin = self._linear[rid]
+        w = min(start >> 14, len(lin) - 1)
+        vo = int(lin[w])
+        while vo == 0 and w > 0:
+            w -= 1
+            vo = int(lin[w])
+        it = self._stream(vo)
+        buf, pos, n_out = bytearray(), 0, 0
+        while n_out < max_reads:
+            while len(buf) - pos < 4:
+                try:
+                    buf = buf[pos:] + next(it)
+                except StopIteration:
+                    return
+                pos = 0
+            size = struct.unpack_from("<i", buf, pos)[0]
+            while len(buf) - pos < 4 + size:
+                try:
+                    buf = buf[pos:] + next(it)
+                except StopIteration:
+                    return
+                pos = 0
+            r = pos + 4
+            rec = bytes(buf[r:r + size])
+            pos = r + size
+            ref, rpos, l_name, mapq, _bin, n_cig, flag, l_seq = struct.unpack_from("<iiBBHHHi", rec, 0)
+            if ref != rid:
+                if ref > rid or ref < 0:
+                    return
+                continue
+            if rpos >= end:
+                return
+            if flag & skip_flags or mapq < min_mapq:
+                continue
+            o = 32
+            name = rec[o:o + l_name - 1].decode(errors="replace")
+            o += l_name
+            cig = [(c & 0xF, c >> 4) for c in struct.unpack_from(f"<{n_cig}I", rec, o)]
+            o += 4 * n_cig
+            rlen = sum(n for op, n in cig if op in _CONSUMES_REF) or 1
+            if rpos + rlen <= start:
+                continue
+            packed = rec[o:o + (l_seq + 1) // 2]
+            seq = "".join("=ACMGRSVTWYHKDBN"[b >> 4] + "=ACMGRSVTWYHKDBN"[b & 0xF] for b in packed)[:l_seq]
+            o += (l_seq + 1) // 2 + l_seq  # sequence and qualities
+            n_out += 1
+            yield {"name": name, "pos": rpos, "end": rpos + rlen, "flag": flag, "mapq": mapq, "cigar": cig,
+                   "seq": seq, "tags": _tags(rec, o)}
+
+
+_TAG_FMT = {"c": "b", "C": "B", "s": "h", "S": "H", "i": "i", "I": "I", "f": "f"}
+
+
+def _tags(rec: bytes, o: int) -> dict:
+    out = {}
+    n = len(rec)
+    while o + 3 <= n:
+        tag = rec[o:o + 2].decode()
+        t = chr(rec[o + 2])
+        o += 3
+        if t == "A":
+            out[tag] = chr(rec[o])
+            o += 1
+        elif t in _TAG_FMT:
+            f = "<" + _TAG_FMT[t]
+            out[tag] = struct.unpack_from(f, rec, o)[0]
+            o += struct.calcsize(f)
+        elif t in "ZH":
+            e = rec.index(b"\0", o)
+            out[tag] = rec[o:e].decode(errors="replace")
+            o = e + 1
+        elif t == "B":
+            sub = chr(rec[o])
+            cnt = struct.unpack_from("<i", rec, o + 1)[0]
+            f = "<" + _TAG_FMT[sub] * cnt
+            out[tag] = list(struct.unpack_from(f, rec, o + 5))
+            o += 5 + struct.calcsize(f)
+        else:
+            break
+    return out
+
+
 def cut_sites(bam: Bam, chrom: str, start: int, end: int, shift: bool = True) -> np.ndarray:
     """Tn5 insertion positions in [start, end): read 5' ends, shifted +4 / -5 bp (Buenrostro et al. 2013)."""
     out = []

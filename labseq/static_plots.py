@@ -151,8 +151,8 @@ def pca(scores, variance, samples=None, color_by=None, shape_by=None, x="PC1", y
         if label:
             for s, r in sub.iterrows():
                 ax.annotate(s, (r[x], r[y]), fontsize=_label_fs(), xytext=(3, 3), textcoords="offset points")
-    ax.set_xlabel(f"{x} ({variance[x] * 100:.1f}%)")
-    ax.set_ylabel(f"{y} ({variance[y] * 100:.1f}%)")
+    ax.set_xlabel(f"{x} ({variance[x] * 100:.1f}%)" if variance[x] == variance[x] else x)
+    ax.set_ylabel(f"{y} ({variance[y] * 100:.1f}%)" if variance[y] == variance[y] else y)
     ax.legend(frameon=False, bbox_to_anchor=(1.02, 1), loc="upper left")
     return fig
 

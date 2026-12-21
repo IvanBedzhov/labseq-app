@@ -62,7 +62,7 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             # DNA methylation
             "meth_import": "Data", "meth_qc": "Quality control", "meth_diff": "Differential methylation",
             "meth_joint": "Differential methylation", "meth_regions": "Regions & signal",
-            "meth_expression": "Integration"}
+            "meth_expression": "Integration", "meth_tools": "Regions & signal", "meth_locus": "Regions & signal"}
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
 METH_GROUPS = ["Home", "Data", "Quality control", "Differential methylation", "Regions & signal", "Motifs & GO",

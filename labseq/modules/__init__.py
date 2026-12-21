@@ -30,6 +30,8 @@ BUILTIN = [
     "meth_joint",
     "meth_regions",
     "meth_expression",
+    "meth_tools",
+    "meth_locus",
     "integrate",
     "figure_studio",
     "report_export",

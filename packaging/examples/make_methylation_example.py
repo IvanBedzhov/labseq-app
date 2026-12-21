@@ -48,8 +48,34 @@ def chr11(name: str, rel: str) -> Path:
     return out
 
 
+FASTA = "https://s3.amazonaws.com/igv.broadinstitute.org/genomes/seq/mm10/mm10.fa"  # 50 bases per line, no .fai
+
+
+def genome_piece() -> None:
+    """The DNA of chr11:90-106 Mb as one 'region FASTA' record (CpG o/e, promoter classes, motifs in DMRs)."""
+    from labseq.core import genomes as GN
+
+    sizes = GN.sizes("mm10")
+    off = 0
+    for c in ("chr1", "chr10"):  # chromosomes before chr11 in that file
+        off += len(c) + 2 + sizes[c] + (sizes[c] + 49) // 50
+    off += len(CHROM) + 2
+    a = off + START + START // 50
+    b = off + END + END // 50
+    req = urllib.request.Request(FASTA, headers={"Range": f"bytes={a}-{b}"})
+    with urllib.request.urlopen(req, timeout=600) as r:  # noqa: S310
+        seq = r.read().decode().replace("\n", "").upper()[:END - START]
+    assert len(seq) == END - START, len(seq)
+    with gzip.open(OUT / "genome_chr11_90-106Mb.fa.gz", "wt", compresslevel=9) as f:
+        f.write(f">{CHROM}:{START}-{END}\n")
+        for i in range(0, len(seq), 80):
+            f.write(seq[i:i + 80] + "\n")
+    print("genome piece", len(seq), "bp; CG", seq.count("CG"))
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    genome_piece()
     for name, rel in FILES.items():
         c = ME.read_calls(chr11(name, rel), name)
         keep = (c.chrom == CHROM) & (c.pos >= START) & (c.pos < END)
