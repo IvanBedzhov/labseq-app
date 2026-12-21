@@ -444,8 +444,9 @@ def volcano(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: s
                            text=f"{n0:,} with p < 1e-300 drawn on the top line", showarrow=False,
                            font=dict(size=10, color=ST.faint()))
     if lfc > 0:
-        fig.add_vline(x=lfc, line=dict(color=ST.faint(), dash="dot", width=1))
-        fig.add_vline(x=-lfc, line=dict(color=ST.faint(), dash="dot", width=1))
+        for v in (lfc, -lfc):
+            fig.add_vline(x=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"{v:+g}",
+                          annotation_position="bottom", annotation_font=dict(size=10, color=ST.faint()))
     return fig
 
 
@@ -464,7 +465,8 @@ def ma_plot(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: s
     fig.add_hline(y=0, line=dict(color=ST.faint(), width=1))
     if lfc > 0:
         for v in (lfc, -lfc):
-            fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1))
+            fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"log2FC {v:+g}",
+                          annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     return fig
 
 
@@ -1109,9 +1111,14 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
                                 line_color=col, fillcolor=col, opacity=0.6, points=False, width=1.6,
                                 name=_short(r["term"], label_len), showlegend=False,
                                 hovertemplate=f"{r['term']}<br>NES {r['NES']:.2f}<extra></extra>"))
+    for nm, c in (("enriched among up genes (NES > 0)", up()), ("enriched among down genes (NES < 0)", down())):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=nm,
+                                 marker=dict(color=c, size=10, symbol="square")))
     fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     fig.update_xaxes(title=xlabel)
-    return _layout(fig, title or "Leading-edge gene distributions", height=max(380, 34 * len(d) + 140))
+    fig = _layout(fig, title or "Leading-edge gene distributions", height=max(380, 34 * len(d) + 170))
+    fig.update_layout(showlegend=True, legend=dict(orientation="h", x=0, y=-0.12, yanchor="top"))
+    return fig
 
 
 # --------------------------------------------------------------------------- generic pieces
@@ -1350,11 +1357,14 @@ def dispersion_plot(disp: pd.DataFrame, title: str = "") -> go.Figure:
     d = disp.dropna(subset=["baseMean"])
     d = d[d["baseMean"] > 0].sample(min(len(d), 10000), random_state=0)
     fig = go.Figure()
-    for col, name, color, size in (("genewise", "gene-wise", ns(), 3), ("final", "final (shrunk)", down(), 3),
-                                   ("fitted", "fitted trend", up(), 2)):
+    for col, name, color in (("genewise", "gene-wise", ns()), ("final", "final (shrunk)", down())):
         if col in d and d[col].notna().any():
             fig.add_trace(go.Scattergl(x=d["baseMean"], y=d[col], mode="markers", name=name,
-                                       marker=dict(size=_ps(size), color=color, opacity=_op(0.5))))
+                                       marker=dict(size=dot_size(len(d)), color=color, opacity=_op(0.5))))
+    if "fitted" in d and d["fitted"].notna().any():  # the trend as a line, not as more dots
+        f = d.sort_values("baseMean")
+        fig.add_trace(go.Scatter(x=f["baseMean"], y=f["fitted"], mode="lines", name="fitted trend",
+                                 line=dict(color=up(), width=2.5)))
     fig.update_xaxes(type="log", title="Mean of normalised counts")
     fig.update_yaxes(type="log", title="Dispersion")
     return _layout(fig, title or "Dispersion estimates", height=400)
@@ -1601,11 +1611,13 @@ def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
     fig.add_trace(go.Scatter(x=fit["power"], y=fit["r2"], mode="lines+markers+text", text=fit["power"],
                              textposition="top center", line=dict(color=ST.get().colors[0]), showlegend=False),
                   row=1, col=1)
-    fig.add_hline(y=0.8, line=dict(color=up(), dash="dot", width=1), row=1, col=1)
+    fig.add_hline(y=0.8, line=dict(color=up(), dash="dot", width=1), row=1, col=1, annotation_text="R² 0.8 (target)",
+                  annotation_position="bottom right", annotation_font=dict(size=10, color=ST.faint()))
     fig.add_trace(go.Scatter(x=fit["power"], y=fit["mean_k"], mode="lines+markers", line=dict(color=ST.get().colors[0]),
                              showlegend=False), row=1, col=2)
     for c in (1, 2):
-        fig.add_vline(x=power, line=dict(color=ST.faint(), dash="dot", width=1), row=1, col=c)
+        fig.add_vline(x=power, line=dict(color=ST.faint(), dash="dot", width=1), row=1, col=c,
+                      annotation_text=f"chosen: {power}", annotation_position="top right", annotation_font=dict(size=10, color=ST.faint()))
         fig.update_xaxes(title="Soft-threshold power", row=1, col=c)
     fig.update_yaxes(type="log", row=1, col=2)
     return _layout(fig, f"Choosing the power (picked: {power})", height=360)

@@ -1117,7 +1117,8 @@ def motif_pbars(table: pd.DataFrame, top: int = 20, tf: pd.DataFrame | None = No
                            customdata=np.stack([d["family"].astype(str), d["fold"]], axis=-1),
                            hovertemplate="%{y}<br>-log10 padj %{x:.1f}<br>%{customdata[0]}<br>fold "
                                          "%{customdata[1]:.2f}<extra></extra>"))
-    fig.add_vline(x=-np.log10(0.05), line=dict(color=ST.faint(), dash="dot"))
+    fig.add_vline(x=-np.log10(0.05), line=dict(color=ST.faint(), dash="dot"), annotation_text="adjusted p 0.05",
+                  annotation_position="top", annotation_font=dict(size=10, color=ST.faint()))
     fig.update_xaxes(title="-log10 adjusted p")
     return P._layout(fig, title or "Top motifs", height=max(340, 22 * len(d) + 120))
 

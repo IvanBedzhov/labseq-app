@@ -1277,8 +1277,25 @@ HELP: dict[str, str] = {
 
 
 def glossary() -> None:
-    """Short explanations of the statistics shown in the app."""
-    for term, text in HELP.items():
+    """Every term and abbreviation of the app, A-Z with letter headings, a search box and a letter jump bar."""
+    from labseq import glossary as G
+
+    items = G.entries()
+    q = st.text_input("Search the glossary", key="gl_q", placeholder="e.g. DMR, entropy, NES",
+                      label_visibility="collapsed")
+    letters = list(dict.fromkeys(G.letter(t) for t, _ in items))
+    pick = st.segmented_control("Jump to", ["All", *letters], default="All", key="gl_letter",
+                                label_visibility="collapsed")
+    ql = (q or "").strip().casefold()
+    shown = [(t, x) for t, x in items if (not ql or ql in t.casefold() or ql in x.casefold())
+             and (ql or pick in (None, "All") or G.letter(t) == pick)]
+    if not shown:
+        st.caption("Nothing found.")
+    cur = None
+    for term, text in shown:
+        if G.letter(term) != cur:
+            cur = G.letter(term)
+            st.markdown(f"##### {cur}")
         st.markdown(f"**{term}**: {text}")
 
 

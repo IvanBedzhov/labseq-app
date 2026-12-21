@@ -31,7 +31,8 @@ def qc_bars(qc: pd.DataFrame, column: str, title: str = "", line: float | None =
     fig = go.Figure(go.Bar(x=list(qc.index), y=v.to_numpy(), marker_color=cols,
                            hovertemplate="%{x}<br>%{y:.2f}<extra></extra>"))
     if line is not None:
-        fig.add_hline(y=line, line=dict(color=ST.get().down, dash="dot", width=1))
+        fig.add_hline(y=line, line=dict(color=ST.get().down, dash="dot", width=1), annotation_text=f"{line:g}",
+                      annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     fig.update_yaxes(title=ylab or column)
     return P._layout(fig, title or column, height=360)
 
@@ -163,7 +164,8 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
         hi_y = max(hi_y, max(p[1] for p in pos))
     if delta > 0:
         for x in (delta, -delta):
-            fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1))
+            fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"Δ {x:+g}",
+                          annotation_position="bottom", annotation_font=dict(size=10, color=ST.faint()))
     n0 = int((d["pvalue"] <= 0).sum())
     if n0:
         fig.add_annotation(xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom", yshift=2,
@@ -511,8 +513,10 @@ def joint_scatter(d: pd.DataFrame, cut: float, title: str = "", xlab: str = "Δ 
                                                color=P.ns() if grey else pal[i % len(pal)]),
                                    hovertemplate="<b>%{text}</b><br>%{x:+.1f}, %{y:+.1f}<extra></extra>"))
     for v in (cut, -cut):
-        fig.add_vline(x=v, line=dict(color=ST.faint(), dash="dot", width=1))
-        fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1))
+        fig.add_vline(x=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"{v:+g}",
+                      annotation_position="bottom", annotation_font=dict(size=10, color=ST.faint()))
+        fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"{v:+g}",
+                      annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     fig.update_xaxes(title=xlab)
     fig.update_yaxes(title=ylab)
     return P._layout(fig, title or "Change of 5mC vs change of 5hmC", height=520, dragmode="lasso")
@@ -617,7 +621,8 @@ def delta_ma(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title: s
                                    marker=dict(size=P.dot_size(len(d)), color=col, opacity=ST.get().opacity),
                                    hovertemplate="<b>%{text}</b><br>mean %{x:.0f} %, Δ %{y:+.1f}<extra></extra>"))
     for v in (delta, -delta):
-        fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1))
+        fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"Δ {v:+g}",
+                      annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     fig.update_xaxes(title="Mean methylation of the two groups (%)", range=[0, 100])
     fig.update_yaxes(title="Δ methylation (percentage points)")
     return P._layout(fig, title or "Δ methylation vs mean methylation", height=460, dragmode="lasso")
