@@ -112,6 +112,7 @@ class ORAResult:
     n_background: int
     library: str
     log: list[str] = field(default_factory=list)
+    genes: list[str] = field(default_factory=list)  # the genes tested (in the background), for 'Show code'
 
 
 def ora(genes: list[str], gene_sets: dict[str, list[str]], background: list[str],
@@ -140,7 +141,7 @@ def ora(genes: list[str], gene_sets: dict[str, list[str]], background: list[str]
     t["set_size"] = t["overlap"].str.split("/").str[1].astype(int)
     t["gene_ratio"] = t["n_overlap"] / max(len(query), 1)
     t = t.sort_values("pvalue").reset_index(drop=True)
-    return ORAResult(name, t, len(query), len(universe), library, log)
+    return ORAResult(name, t, len(query), len(universe), library, log, genes=query)
 
 
 @dataclass

@@ -42,7 +42,9 @@ the portable build includes it).
 - Keep the computation in `labseq/analysis/` as plain functions that take and return
   pandas objects, and test them in `tests/`. The module file only does the UI.
 - Show figures with `ui.figure(ws, key, plotly_fig, static=lambda: matplotlib_fig, …)`:
-  that gives SVG/PDF/PNG/TIFF downloads, the *Add to report* button and the Figure builder for free.
+  that gives PNG/SVG/PDF downloads (TIFF in the Figure studio), the *Add to report* button and the Figure builder for free.
+  For an analysis, call `ui.analysis_code(key, make)` above its results (`make` returns a `labseq.codegen.Script`,
+  Python + R + input files); its plots then get the *Code* / *Code + comments* buttons too.
   Pass `select=True` to get click / box / lasso selections back, and `ui.selection_actions(...)`
   to let the user label or save the picked genes.
 - Plot functions read colours, fonts and sizes from `labseq.style.get()` (set on the *Figure style*

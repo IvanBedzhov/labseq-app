@@ -10,10 +10,10 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from labseq import codegen, ui
 from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis import integrate as IG
 from labseq.analysis import te as TE
 from labseq.core import methylation as ME
@@ -74,6 +74,18 @@ def load_example(ws: Workspace) -> None:
                      "(E16.5 liver and forebrain, chr11)")
 
 
+def _te_code(res, te: pd.DataFrame, genes: pd.DataFrame | None, name: str):
+    """Show code for a TE test: the TE counts at the level tested, size factors from the gene counts."""
+    level = res.diagnostics.get("te_level")
+    if level is None:  # results from before 0.8: find the level whose groups match the table
+        level = next((lv for lv in RP.LEVELS if set((TE.collapse(te, lv) if lv != "name" else te).index)
+                      >= set(res.table.index)), "name")
+    cnt = TE.collapse(te, level) if level != "name" else te
+    used = [c for c in res.samples.index if c in cnt.columns]
+    sf = TE.size_factors(genes[used]) if genes is not None and set(used) <= set(genes.columns) else None
+    return codegen.deseq(res, cnt, "TE groups", sf, title=f"TE expression: {name}")
+
+
 class Transposons(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Transposable elements")
@@ -89,6 +101,7 @@ class Transposons(Module):
         for t, n, fn in zip(tabs, names, fns, strict=True):
             with t, ui.guarded(n):
                 fn(ws, rep)
+            ui.end_analysis_code()
 
     # ------------------------------------------------------------------ source
     def _source(self, ws) -> None:
@@ -216,6 +229,7 @@ class Transposons(Module):
             s = DESettings(factor, ref, tgt, min_count=10, shrink=False)
             try:
                 res = ui.long_task("DESeq2 on TEs", TE.te_de, cnt, samples, s, genes, estimate=20)
+                res.diagnostics["te_level"] = level
                 ws.te.setdefault("results", {})[name] = res
             except (InputError, ValueError) as e:
                 ui.problem(e, what="The TE test could not run")
@@ -229,6 +243,7 @@ class Transposons(Module):
         tab = tab.join(info[["family", "cls"]]) if "family" not in tab else tab
         tab["gene_name"] = info["name"].to_numpy()
         sig = (tab["padj"] < res.settings.alpha) & (tab["log2FoldChange"].abs() >= res.settings.lfc_threshold)
+        ui.analysis_code(f"te_{ui.slug(pick)}", lambda: _te_code(res, te, genes, pick))
         c = st.columns(3)
         c[0].metric("TE groups tested", f"{tab['pvalue'].notna().sum():,}")
         c[1].metric("Up", f"{int((sig & (tab['log2FoldChange'] > 0)).sum()):,}")

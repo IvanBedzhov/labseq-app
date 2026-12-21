@@ -5,9 +5,9 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from labseq import codegen, history, ui
 from labseq import plots as P
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis import terms as T
 from labseq.analysis.deseq import DEResult
 from labseq.analysis.enrichment import ORAResult, ora
@@ -178,6 +178,8 @@ class EnrichORA(Module):
             sig = r.table[r.table["padj"] < 0.05]
             st.write(f"**{len(sig)}** terms with adjusted p < 0.05.")
             k = ui.slug(name)
+            ui.analysis_code(f"ora_{k}", lambda r=r, name=name, label=label: codegen.ora(
+                name, r.genes or lists.get(label, []), background, sets, history.last_params(ws, "ora", name)))
             enrichment_views(ws, name, r.table, f"ora_{k}", label, lfc=lfc)
             tbl = r.table.set_index("term")
             cols = [c for c in ("padj", "pvalue", "overlap", "gene_ratio", "odds_ratio", "combined_score", "genes")

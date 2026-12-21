@@ -117,8 +117,7 @@ def load_example(ws: Workspace, progress=None) -> list[str]:
         C.use_builtin_genome(cd, "mm10")
         # ENCODE gives fold-change signal, not reads: peak counts are estimated from it, scaled to read-like numbers
         cd = C.prepare(cd, fragment=20)
-        dsid = assay if assay not in ws.chrom else ws.new_dataset_id(assay)
-        ws.set_chrom(dsid, cd)
+        dsid, _dup = ws.place(cd, True)
         r = run_de(cd.counts, cd.samples, DESettings("group", "forebrain", "liver", alpha=0.05, lfc_threshold=1.0),
                    cd.peak_labels())
         r.label = "liver vs forebrain"

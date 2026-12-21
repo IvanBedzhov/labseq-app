@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import history, ui
+from labseq import codegen, history, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
@@ -62,6 +62,7 @@ class ChromDiff(Module):
         name = st.selectbox("Comparison", names, index=len(names) - 1, key=CU.key(ws, "de_pick"))
         st.divider()
         self._results(ws, cd, store[name], up_w, down_w)
+        ui.end_analysis_code()
 
     def _setup(self, ws, cd, samples, factors) -> None:
         with st.expander("New comparison", expanded=not CU.store(ws, "cde"), icon=":material/add:"):
@@ -237,6 +238,8 @@ class ChromDiff(Module):
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
+        ui.analysis_code(CU.key(ws, "code", res.label), lambda: codegen.deseq(
+            res, cd.counts, "peaks", C.spikein_size_factors(cd) if cd.use_spikein else None))
         table = peak_de_table(cd, res)
         plot_tbl = table.copy()
         plot_tbl["padj"] = res.table["padj"]
