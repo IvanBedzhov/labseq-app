@@ -96,6 +96,9 @@ def load_example_into(ws: Workspace, folder: Path, add: bool = True):
     md.genome_name = "Mouse mm10, chr11:90-106 Mb"
     md.source = "Example: mouse E16.5 liver vs forebrain whole-genome bisulfite sequencing (ENCODE)"
     C.use_builtin_genome(md, "mm10")
+    fa = folder / "genome_chr11_90-106Mb.fa.gz"
+    if fa.exists():
+        md.genome_fasta = str(fa)
     finish(md)
     ids = ws.datasets("meth")
     dsid = ws.new_dataset_id("meth") if add and ids else ws.dataset_id("meth") if ids else "meth"
@@ -337,3 +340,46 @@ MODULE = MethImport(
     order=1,
     assays=("meth",),
 )
+
+
+def add_result_tracks(md: ME.MethData, res) -> int:
+    """Δ methylation (bigWig, per region / CpG) and the hyper / hypo regions (BED) of a result as browser tracks."""
+    import hashlib
+
+    import pybigtools
+
+    from labseq.paths import cache_dir
+
+    t = res.table.dropna(subset=["delta"]).sort_values(["chrom", "start"])
+    folder = cache_dir("meth_tracks")
+    tag = hashlib.md5((res.name + str(len(t)) + str(float(t["delta"].sum()))).encode()).hexdigest()[:12]
+    sizes = md.chrom_sizes()
+    bw = folder / f"delta_{tag}.bigWig"
+    if not bw.exists():
+        last: dict[str, int] = {}
+        rows = []
+        for c, a, b, v in t[["chrom", "start", "end", "delta"]].itertuples(index=False):
+            a = max(int(a), last.get(str(c), 0))  # bigWig intervals must not overlap
+            if int(b) > a:
+                rows.append((str(c), a, int(b), float(v)))
+                last[str(c)] = int(b)
+        w = pybigtools.open(str(bw), "w")
+        w.write({c: int(v) + 2 for c, v in sizes.items()}, iter(rows))
+    sig = res.significant()
+    bed = folder / f"dmr_{tag}.bed"
+    if not bed.exists():
+        with open(bed, "w") as f:
+            for _, r in sig.sort_values(["chrom", "start"]).iterrows():
+                col = "192,57,43" if r["delta"] > 0 else "44,123,182"
+                f.write(f"{r['chrom']}\t{int(r['start'])}\t{int(r['end'])}\t{r['gene_name']} {r['delta']:+.0f}%\t0\t.\t"
+                        f"{int(r['start'])}\t{int(r['end'])}\t{col}\n")
+    names = {x["name"] for x in md.extra_tracks}
+    added = 0
+    for cfg in ({"name": f"Δ methylation: {res.name}", "type": "wig", "format": "bigwig", "path": str(bw),
+                 "color": "#c0392b", "altColor": "#2c7bb6", "height": 60},
+                {"name": f"Changed regions: {res.name}", "type": "annotation", "format": "bed", "path": str(bed),
+                 "displayMode": "EXPANDED"}):
+        if cfg["name"] not in names:
+            md.extra_tracks.append({**cfg, "show": True})
+            added += 1
+    return added

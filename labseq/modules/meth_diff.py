@@ -9,6 +9,7 @@ import streamlit as st
 from labseq import chromui as CU
 from labseq import meth_plots as MP
 from labseq import plots as P
+from labseq import static_plots as S
 from labseq import ui
 from labseq.analysis import methylation as MA
 from labseq.core import methylation as ME
@@ -35,6 +36,17 @@ def region_choices(ws: Workspace, md: ME.MethData) -> dict[str, str]:
         if name.startswith("bed:"):
             out[name] = f"BED: {name[4:]}"
     return out
+
+
+def sequences(md: ME.MethData):
+    """The genome sequence given on the Import page (cached across pages), or None."""
+    from pathlib import Path
+
+    if not md.genome_fasta or not Path(md.genome_fasta).exists():
+        return None
+    from labseq.modules.chrom_motifs import _sequences
+
+    return _sequences(md.genome_fasta)
 
 
 def get_regions(ws: Workspace, md: ME.MethData, kind: str) -> pd.DataFrame:
@@ -145,14 +157,81 @@ class MethDiff(Module):
                        "coverage or CpG minimum, or pick another region type.", what="Nothing tested")
             return
         key = f"mdiff_{ui.slug(res.name)[:50]}"
+        sig = res.significant()
+        names = ["Volcano & heatmap", "Δ vs mean", "Along the genome", "Sizes", "Where they are",
+                 "GO near them", "Compare results"]
+        tabs = dict(zip(names, ui.tabs(names, key="mdiff_tabs"), strict=True))
+        picked: list[str] = []
+        with tabs["Volcano & heatmap"], ui.guarded("Volcano & heatmap"):
+            picked = self._volcano(ws, md, res, sig, key)
+        with tabs["Δ vs mean"], ui.guarded("Δ vs mean"):
+            ev = ui.figure(ws, f"{key}_ma", MP.delta_ma(t, s.alpha, s.lfc_threshold, res.name),
+                           lambda: MP.s_delta_ma(t, s.alpha, s.lfc_threshold, res.name), section=SECTION,
+                           title=f"Δ vs mean methylation: {res.name}", select=True,
+                           caption="Changes at intermediate methylation (middle) are often enhancers or mixed "
+                                   "cell populations; changes near 0 or 100 % are at CpG islands or in the "
+                                   "methylated bulk of the genome.")
+            picked = picked or (P.selected_gene_ids(ev) if ev is not None else [])
+        with tabs["Along the genome"], ui.guarded("Along the genome"):
+            self._genome(ws, md, res, key)
+        with tabs["Sizes"], ui.guarded("Sizes"):
+            c = st.columns(2)
+            with c[0]:
+                ui.figure(ws, f"{key}_len", MP.size_hist(t, s.alpha, s.lfc_threshold, "length"),
+                          lambda: MP.s_size_hist(t, s.alpha, s.lfc_threshold, "length"), section=SECTION,
+                          title=f"Region sizes: {res.name}")
+            with c[1]:
+                if "n_cpg" in t:
+                    ui.figure(ws, f"{key}_ncpg", MP.size_hist(t, s.alpha, s.lfc_threshold, "n_cpg"),
+                              lambda: MP.s_size_hist(t, s.alpha, s.lfc_threshold, "n_cpg"), section=SECTION,
+                              title=f"CpGs per region: {res.name}")
+        with tabs["Where they are"], ui.guarded("Where they are"):
+            self._features(ws, md, res, key)
+        with tabs["GO near them"], ui.guarded("GO near them"):
+            self._go(ws, md, res, sig, key)
+        with tabs["Compare results"], ui.guarded("Compare results"):
+            self._upset(ws)
+        self._save(ws, md, res, sig, picked, key)
+        show = t.sort_values("pvalue")
+        st.dataframe(show, width="stretch", height=320,
+                     column_config={"pvalue": st.column_config.NumberColumn(format="%.2e"),
+                                    "padj": st.column_config.NumberColumn(format="%.2e"),
+                                    **{c_: st.column_config.NumberColumn(format="%.1f")
+                                       for c_ in ("meth_ref", "meth_test", "delta", "coverage", "dispersion")}})
+        ui.table_download(show, res.name, f"{key}_tbl")
+        if md.bigwigs and "chrom_browser" in ui.PAGES and len(sig):
+            best = sig.sort_values("pvalue").iloc[0]
+            loc = f"{best['chrom']}:{int(best['start']) - 2000}-{int(best['end']) + 2000}"
+            c = st.columns(2)
+            if c[0].button(f"Show the top region in the genome browser ({best['gene_name']})", key=f"{key}_gb",
+                           icon=":material/genetics:"):
+                CU.open_dataset_browser(ws, "meth", ws.dataset_id(), loc, str(best["gene_name"]))
+            if c[1].button("Add Δ methylation and these regions as browser tracks", key=f"{key}_trk",
+                           icon=":material/add_road:"):
+                n = MI.add_result_tracks(md, res)
+                st.toast(f"Added {n} tracks to the genome browser.", icon=":material/check:")
+
+    def _volcano(self, ws, md, res, sig, key) -> list[str]:
+        t, s = res.table, res.settings
         c = st.columns(2)
         with c[0]:
-            n_lab = st.slider("Labels", 0, 40, 10, key=f"{key}_nlab")
-            ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab),
-                           lambda: MP.s_dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab), section=SECTION,
-                           title=f"Volcano: {res.name}", select=True,
+            o = st.columns([1, 2])
+            n_lab = o[0].slider("Labels", 0, 40, 10, key=f"{key}_nlab")
+            with o[1]:
+                ui.label_box(f"{key}_lab", "Also label (genes)")
+            hl: dict[str, list[str]] = {}
+            with st.expander("Highlight gene lists", icon=":material/format_color_fill:"):
+                names = t["gene_name"].astype(str)
+                got = ui.gene_list_input(ws, f"{key}_hl", pd.Series(names.to_numpy(), index=names.to_numpy()),
+                                         allow_sets=False)
+                hl = {k_: [str(x) for x in v] for k_, v in got.items()}
+                dim = st.toggle("Grey out the other regions", key=f"{key}_dim", disabled=not hl)
+            labels = ui.parse_list(st.session_state.get(f"{key}_lab", ""))
+            ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab, hl, labels,
+                                                            dim),
+                           lambda: MP.s_dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab, hl, labels, dim),
+                           section=SECTION, title=f"Volcano: {res.name}", select=True,
                            caption=f"Right: more methylated in {s.target}; left: less. Lasso points to save them.")
-        sig = res.significant()
         with c[1]:
             top = st.slider("Regions in the heatmap", 10, 500, 100, 10, key=f"{key}_ntop")
             b = res.normalized.loc[sig.reindex(sig["pvalue"].sort_values().index[:top].tolist()).index] \
@@ -167,21 +246,117 @@ class MethDiff(Module):
                           caption="% methylation per sample (0 blue, 100 red), regions clustered.")
             else:
                 st.caption("Fewer than two changed regions: no heatmap.")
-        picked = P.selected_gene_ids(ev) if ev is not None else []
-        self._save(ws, md, res, sig, picked, key)
-        show = t.sort_values("pvalue")
-        st.dataframe(show, width="stretch", height=320,
-                     column_config={"pvalue": st.column_config.NumberColumn(format="%.2e"),
-                                    "padj": st.column_config.NumberColumn(format="%.2e"),
-                                    **{c_: st.column_config.NumberColumn(format="%.1f")
-                                       for c_ in ("meth_ref", "meth_test", "delta", "coverage", "dispersion")}})
-        ui.table_download(show, res.name, f"{key}_tbl")
-        if md.bigwigs and "chrom_browser" in ui.PAGES and len(sig):
-            best = sig.sort_values("pvalue").iloc[0]
-            loc = f"{best['chrom']}:{int(best['start']) - 2000}-{int(best['end']) + 2000}"
-            if st.button(f"Show the top region in the genome browser ({best['gene_name']})", key=f"{key}_gb",
-                         icon=":material/genetics:"):
-                CU.open_dataset_browser(ws, "meth", ws.dataset_id(), loc, str(best["gene_name"]))
+        return P.selected_gene_ids(ev) if ev is not None else []
+
+    def _genome(self, ws, md, res, key) -> None:
+        from labseq.modules.chrom_browser import chrom_sizes
+
+        t, s = res.table, res.settings
+        sizes = chrom_sizes(md) or md.chrom_sizes()
+        if not sizes:
+            ui.problem("Chromosome sizes are not known for these data.", what="No chromosome sizes")
+            return
+        ui.figure(ws, f"{key}_manh", MP.manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name),
+                  lambda: MP.s_manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name), section=SECTION,
+                  title=f"Manhattan: {res.name}",
+                  caption="Every tested region by position; changed ones in colour. Clusters of points mark "
+                          "large changed domains.")
+        bin_mb = st.select_slider("Density bins (Mb)", [0.1, 0.25, 0.5, 1.0, 2.0, 5.0], 1.0, key=f"{key}_kbin")
+        ui.figure(ws, f"{key}_karyo", MP.karyogram(t, sizes, s.alpha, s.lfc_threshold, res.name, bin_mb),
+                  lambda: MP.s_karyogram(t, sizes, s.alpha, s.lfc_threshold, res.name, bin_mb), section=SECTION,
+                  title=f"Chromosomes: {res.name}",
+                  caption="Red ticks above each chromosome: hypermethylated; blue below: hypomethylated. The grey "
+                          "shade is the number of changed regions per bin.")
+
+    def _features(self, ws, md, res, key) -> None:
+        ck = f"chrom_{ws.dataset_id()}_feat_{ui.slug(res.name)[:40]}"
+        if ck not in ws.cache:
+            ws.cache[ck] = ui.long_task("Annotating the regions", MA.feature_table, md, res, estimate=5)
+        got = ws.cache[ck]
+        if got is None:
+            return
+        counts, enr = got
+        if md.genes is None:
+            st.caption(":orange[●] No gene models: promoters and gene bodies are not shown (choose the genome or a "
+                       "GTF on the Import page).")
+        c = st.columns(2)
+        with c[0]:
+            ui.figure(ws, f"{key}_feat", MP.stacked_share(counts, f"Features: {res.name}"),
+                      lambda: MP.s_stacked_share(counts, f"Features: {res.name}"), section=SECTION,
+                      title=f"Features: {res.name}",
+                      caption="Each region counted once, in this order: promoter, CpG island, shore (≤ 2 kb from an "
+                              "island), shelf (2-4 kb), gene body, intergenic.")
+        with c[1]:
+            if enr.empty:
+                st.caption("No changed regions to test.")
+            else:
+                e = enr.assign(label=enr["direction"].str.replace("methylated", "") + ": " + enr["feature"])
+                ui.figure(ws, f"{key}_fenr", MP.enrich_bars(e, "label", color_by="direction",
+                                                            title=f"Enrichment: {res.name}"),
+                          lambda: MP.s_enrich_bars(e, "label", color_by="direction", title=f"Enrichment: {res.name}"),
+                          section=SECTION, title=f"Feature enrichment: {res.name}",
+                          caption="Changed regions in each feature compared with all tested regions (log2 observed / "
+                                  "expected; * adjusted p < 0.05, Fisher's exact test).")
+
+    def _go(self, ws, md, res, sig, key) -> None:
+        from labseq.analysis import great as GR
+        from labseq.modules.chrom_browser import chrom_sizes
+
+        if md.genes is None:
+            ui.problem("GO near regions needs gene models (choose the genome or a GTF on the Import page).",
+                       what="No gene models")
+            return
+        st.caption("Genes near the changed regions (GREAT: each gene's regulatory domain is its promoter plus up to "
+                   "1 Mb to the next genes), compared with all tested regions.")
+        c = st.columns([1, 2])
+        which = c[0].radio("Regions", ["Hypermethylated", "Hypomethylated", "All changed"], key=f"{key}_go_dir")
+        with c[1]:
+            gs = ui.gene_set_picker(f"{key}_go_gs", ws)
+        rows = sig if which == "All changed" else sig[(sig["delta"] > 0) if which.startswith("Hyper")
+                                                       else (sig["delta"] < 0)]
+        st.caption(f"{len(rows):,} regions.")
+        rk = f"{key}_go_res"
+        if st.button("Run", key=f"{key}_go_run", icon=":material/play_arrow:", disabled=gs is None or len(rows) < 10):
+            lib, sets = gs
+            try:
+                ws.cache[rk] = ui.long_task("GREAT", GR.great, rows[["chrom", "start", "end"]], md.genes.genes, sets,
+                                            chrom_sizes(md) or md.chrom_sizes(), "basal_plus_ext", 1_000_000, 3,
+                                            2000, f"{which}: {res.name}", lib, res.table[["chrom", "start", "end"]],
+                                            estimate=15)
+            except Exception as e:  # noqa: BLE001
+                ui.problem(e, what="GO could not run")
+        if len(rows) < 10:
+            st.caption("Fewer than 10 regions: too few for a region-based test.")
+        gr = ws.cache.get(rk)
+        if gr is not None and not gr.table.empty:
+            ora = GR.as_ora_table(gr.table)
+            title = f"GO near {which.lower()} regions: {res.name}"
+            ui.figure(ws, f"{key}_go_dot", P.ora_dotplot(ora, 15, title, x="odds_ratio"),
+                      lambda: S.ora_dotplot(ora, 15, title, x="odds_ratio"), section=SECTION, title=title)
+            ui.table_download(gr.table, title, f"{key}_go_tbl")
+        elif gr is not None:
+            st.caption("No gene set had enough genes near these regions.")
+
+    def _upset(self, ws) -> None:
+        from labseq.analysis import compare as C
+
+        store = MI.results(ws)
+        picked = st.multiselect("Results", list(store), default=list(store)[-4:], key="mdiff_upset_pick")
+        if len(picked) < 2:
+            st.info("Run two or more comparisons (other groups, marks or region types) to compare their changed "
+                    "regions. Overlapping regions count as the same.", icon=":material/info:")
+            return
+        mem, _sizes = MA.dmr_sets({k: store[k] for k in picked})
+        if mem.empty:
+            st.caption("No changed regions in these results.")
+            return
+        sets = {k: set(mem.index[mem[k]]) for k in picked}
+        inter = C.intersections(sets)
+        sizes = {k: len(v) for k, v in sets.items()}
+        ui.figure(ws, f"mdiff_upset_{ui.slug('_'.join(picked))[:60]}", P.upset(inter, sizes),
+                  lambda: S.upset(inter, sizes), section=SECTION, title="UpSet: " + ", ".join(picked),
+                  caption="Bars: changed regions found in exactly that combination of results (overlapping "
+                          "regions merged).")
 
     def _save(self, ws, md, res, sig, picked, key) -> None:
         with st.container(border=True):

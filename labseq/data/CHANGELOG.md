@@ -1,5 +1,16 @@
 # What's new
 
+## 0.7.0 (December 2026)
+- **DNA methylation: many more views.**
+  - *Quality control*: violin / density plots of methylation levels, MDS next to PCA, and a clustered heatmap of the most variable 1 kb windows.
+  - *Differential methylation*: the result is now in tabs. Volcano with labels and highlighted gene lists, Δ methylation against mean level, Manhattan plot and karyogram (hyper vs hypo along the chromosomes), DMR sizes, where DMRs fall (promoters, CpG islands, shores, shelves, gene bodies, intergenic, as stacked bars and as enrichment over the tested regions), **GO terms of genes near DMRs** (GREAT-style), UpSet across comparisons, and a button that adds Δ methylation and the DMRs to the genome browser.
+  - *Regions & profiles*: profile heatmaps (one row per region, sorted, with group means on top), the island / shore / shelf / open-sea landscape, CpG density against methylation and promoter classes (high, intermediate and low CpG promoters).
+- **Methylation tools** (new page): UMRs, LMRs and PMDs (MethylSeekR-style; UMRs ≈ promoters, LMRs ≈ active enhancers), CpG heterogeneity (methylation entropy), the mouse epigenetic clock (Thompson et al. 2018; with the caveats spelled out, and a note when too few clock CpGs are covered) and the imprinting control regions (H19, IG-DMR, Snrpn, Kcnq1ot1, Peg3 …; about 50 % expected).
+- **Locus view** (new page): every CpG of a gene or region per sample (lollipops) and group means along the locus. With BAM files (Bismark / bwa-meth XM tags, or MM/ML tags from Nanopore / PacBio): the single reads, discordant reads (read-level heterogeneity) and allele-specific methylation at heterozygous SNPs.
+- **5mC + 5hmC**: the 5hmC share of modified CpGs per region type (gene bodies of highly vs not expressed genes when RNA-seq is loaded) and a list of TET-target-like regions.
+- **Methylation with expression & peaks**: a starburst plot (signed −log10 p of methylation against RNA), methylation over gene bodies by expression level, a heatmap of changed peaks overlapping hyper- / hypomethylated regions, and methylation at TF motif sites (CTCF, NRF1 and others that can't bind methylated DNA; ZFP57, KLF4 that prefer it).
+- **Transposable elements** (new page, for every data type): RepeatMasker built in (mm10, mm39, hg38; downloaded once) with L1, ERV (IAP, MERVL, ETn), SINE families and subfamilies. TE expression from a TEtranscripts / TEcount table, from BAM files or estimated from RNA-seq coverage, with DESeq2 per subfamily / family; peaks over TE families (observed / expected); TE methylation per family, young vs old elements (divergence), profiles over full-length elements and Δ per family; one TE heatmap across all assays, and TE families near changed genes. Plain notes on multimapping reads of young TEs. The example includes the mouse chr11 RepeatMasker table and TE counts for the liver / forebrain RNA-seq.
+
 ## 0.6.0 (December 2026)
 - **DNA methylation (EM-seq and E5hmC-seq)**: a new *Methylation* data type (pick it at the top of the side panel).
   - **Import** Bismark coverage files and CpG reports, MethylDackel and Biscuit bedGraphs, or modkit / ONT bedMethyl files, from a folder or by upload. No alignment: start from your methylation calls. Both strands of each CpG are merged.

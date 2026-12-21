@@ -26,8 +26,11 @@ def _pickler():
 def dump(ws: Workspace, widgets: dict[str, Any] | None = None) -> bytes:
     """The project as bytes (compressed). ``widgets``: page settings to restore with it."""
     cp = _pickler()
-    state = {"version": __version__, "workspace": {k: v for k, v in ws.__dict__.items() if k != "cache"},
-             "widgets": widgets or {}}
+    wsd = {k: v for k, v in ws.__dict__.items() if k != "cache"}
+    rep = (ws.te or {}).get("rep")
+    if rep is not None and str(rep.source).endswith(", UCSC)"):  # built-in RepeatMasker: kept by name, not copied
+        wsd["te"] = {**ws.te, "rep": {"builtin": rep.build}}
+    state = {"version": __version__, "workspace": wsd, "widgets": widgets or {}}
     return MAGIC + zlib.compress(cp.dumps(state), 6)
 
 
@@ -46,6 +49,15 @@ def load(ws: Workspace, data: bytes) -> dict[str, Any]:
     saved.setdefault("chrom", {})  # projects saved before chromatin support
     saved.setdefault("assay", "rna")
     saved.setdefault("active", {})
+    saved.setdefault("te", {})
+    rep = saved["te"].get("rep")
+    if isinstance(rep, dict):  # built-in RepeatMasker: from the local cache when there
+        from labseq.core import repeats as RP
+
+        saved["te"] = dict(saved["te"])
+        saved["te"]["rep"] = RP.builtin(rep["builtin"]) if RP.have(rep.get("builtin", "")) else None
+        if saved["te"]["rep"] is None:
+            saved["te"].pop("rep")
     for k, v in saved.items():
         setattr(ws, k, v)
     ws.cache = {}

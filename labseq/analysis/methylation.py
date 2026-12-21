@@ -492,3 +492,200 @@ def expression_classes(j: pd.DataFrame, meth_alpha: float, meth_delta: float, rn
                     ["hypermethylated + down (silenced)", "hypomethylated + up (activated)", "hypermethylated + up",
                      "hypomethylated + down", "methylation only", "expression only"], "neither")
     return pd.Series(lab, index=j.index)
+
+
+# --------------------------------------------------------------------------- 0.7.0: profiles, annotation
+
+
+def profile_matrix(md: ME.MethData, regions: pd.DataFrame, mark: str, scaled: bool = True, flank: int = 2000,
+                   bins: int = 40, min_cov: int = 1, strand: pd.Series | None = None, group_col: str = "group",
+                   max_regions: int = 2000) -> dict[str, pd.DataFrame]:
+    """Per group: regions x bins of % methylation (pooled replicates), for profile heatmaps. Bins as
+    :func:`metaplot` (−1..2 scaled, bp when centred)."""
+    reg = regions if len(regions) <= max_regions else regions.sample(max_regions, random_state=0)
+    nb_f = bins // 4
+    if scaled:
+        edges = np.concatenate([np.linspace(-1, 0, nb_f + 1)[:-1], np.linspace(0, 1, bins + 1)[:-1],
+                                np.linspace(1, 2, nb_f + 1)])
+    else:
+        edges = np.linspace(-flank, flank, bins + 1)
+    mids = (edges[:-1] + edges[1:]) / 2
+    Mm, Nm, names = ME.mark_counts(md, mark, md.meth, md.cov)
+    if not names:
+        raise InputError(f"No {ME.MARK_SHORT.get(mark, mark)} samples.")
+    grp = md.samples.loc[names, group_col].astype(str).to_numpy()
+    groups = list(dict.fromkeys(grp))
+    nbin = len(mids)
+    accM = np.zeros((len(groups), len(reg), nbin))
+    accN = np.zeros((len(groups), len(reg), nbin))
+    pos_all = md.cpg["pos"].to_numpy(np.int64)
+    rch = reg["chrom"].astype(str).to_numpy()
+    rs, re_ = reg["start"].to_numpy(np.int64), reg["end"].to_numpy(np.int64)
+    rstr = (strand.reindex(reg.index).fillna("+").astype(str).to_numpy() if strand is not None
+            else np.array(["+"] * len(reg)))
+    gcols = [np.flatnonzero(grp == g) for g in groups]
+    for c in pd.unique(rch):
+        a, b = ME.site_index(md, c)
+        if b <= a:
+            continue
+        pos = pos_all[a:b]
+        for k in np.flatnonzero(rch == c):
+            L = max(re_[k] - rs[k], 1)
+            lo, hi = (rs[k] - flank, re_[k] + flank) if scaled else ((rs[k] + re_[k]) // 2 - flank,
+                                                                     (rs[k] + re_[k]) // 2 + flank)
+            i0, i1 = np.searchsorted(pos, lo), np.searchsorted(pos, hi)
+            if i1 <= i0:
+                continue
+            p = pos[i0:i1]
+            if scaled:
+                rel = np.where(p < rs[k], -1 + (p - lo) / flank, np.where(p >= re_[k], 1 + (p - re_[k]) / flank,
+                                                                          (p - rs[k]) / L))
+                if rstr[k] == "-":
+                    rel = 1 - rel
+            else:
+                rel = (p - (rs[k] + re_[k]) // 2).astype(float) * (-1 if rstr[k] == "-" else 1)
+            bi = np.clip(np.searchsorted(edges, rel, "right") - 1, 0, nbin - 1)
+            for gi, cols in enumerate(gcols):
+                np.add.at(accM[gi, k], bi, Mm[a + i0:a + i1][:, cols].sum(axis=1))
+                np.add.at(accN[gi, k], bi, Nm[a + i0:a + i1][:, cols].sum(axis=1))
+    out = {}
+    for gi, g in enumerate(groups):
+        with np.errstate(invalid="ignore", divide="ignore"):
+            v = np.where(accN[gi] >= min_cov, accM[gi] / accN[gi] * 100, np.nan)
+        out[g] = pd.DataFrame(v, index=reg.index, columns=np.round(mids, 4))
+    return out
+
+
+def order_rows(mats: dict[str, pd.DataFrame], by: str = "mean", group: str | None = None) -> list:
+    """Row order for profile heatmaps: by mean methylation (of one group or all), by Δ between the first two
+    groups, or by position (as given)."""
+    names = list(mats)
+    if by == "position" or not names:
+        return list(mats[names[0]].index) if names else []
+    if by == "delta" and len(names) >= 2:
+        v = mats[names[-1]].mean(axis=1) - mats[names[0]].mean(axis=1)
+    else:
+        v = (mats[group] if group in mats else sum(m.fillna(50) for m in mats.values()) / len(mats)).mean(axis=1)
+    return list(v.sort_values(ascending=False).index)
+
+
+FEATURES = ["promoter", "CpG island", "shore", "shelf", "gene body", "intergenic"]
+
+
+def annotate_regions(md: ME.MethData, regions: pd.DataFrame) -> pd.Series:
+    """One feature per region (first that overlaps, in FEATURES order): promoter, CpG island, shore (≤ 2 kb),
+    shelf (2-4 kb), gene body, else intergenic."""
+    sets: dict[str, pd.DataFrame] = {}
+    if md.genes is not None:
+        sets["promoter"] = ME.build_regions(md, "promoters")
+    cgi = ME.build_regions(md, "cgi")
+    sets["CpG island"] = cgi
+    sets["shore"] = ME.shores(cgi, 2000)
+    sets["shelf"] = shelves(cgi)
+    if md.genes is not None:
+        sets["gene body"] = ME.build_regions(md, "bodies")
+    lab = pd.Series("intergenic", index=regions.index, dtype=object)
+    mid = ((regions["start"] + regions["end"]) // 2).astype(np.int64)
+    for name in reversed([f for f in FEATURES if f in sets]):
+        s = sets[name]
+        for c in pd.unique(regions["chrom"].astype(str)):
+            sc = s[s["chrom"].astype(str) == c].sort_values("start")
+            if sc.empty:
+                continue
+            sel = (regions["chrom"].astype(str) == c).to_numpy()
+            m = mid[sel].to_numpy()
+            st_, en = sc["start"].to_numpy(), sc["end"].to_numpy()
+            cmax = np.maximum.accumulate(en)
+            j = np.searchsorted(st_, m, "right") - 1
+            hit = (j >= 0) & (cmax[np.clip(j, 0, None)] > m)
+            idx = regions.index[sel][hit]
+            lab.loc[idx] = name
+    return lab
+
+
+def shelves(cgi: pd.DataFrame, inner: int = 2000, outer: int = 4000) -> pd.DataFrame:
+    left = pd.DataFrame({"chrom": cgi["chrom"], "start": (cgi["start"] - outer).clip(lower=0),
+                         "end": (cgi["start"] - inner).clip(lower=0)})
+    right = pd.DataFrame({"chrom": cgi["chrom"], "start": cgi["end"] + inner, "end": cgi["end"] + outer})
+    out = pd.concat([left, right])
+    out.index = "shelf_" + out["chrom"].astype(str) + ":" + out["start"].astype(str)
+    return out[~out.index.duplicated()]
+
+
+def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float | None = None
+                  ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Counts of hyper / hypo / all tested regions per feature, and enrichment of the changed ones vs all tested
+    (log2 observed / expected, Fisher's exact test)."""
+    from scipy import stats as _st
+
+    t = res.table.dropna(subset=["delta"])
+    a = res.settings.alpha if alpha is None else alpha
+    d = res.settings.lfc_threshold if delta is None else delta
+    feat = annotate_regions(md, t)
+    sig = (t["padj"] < a) & (t["delta"].abs() >= d)
+    direction = np.where(sig & (t["delta"] > 0), "hypermethylated", np.where(sig, "hypomethylated", "tested"))
+    counts = pd.crosstab(pd.Series(direction, index=t.index), feat).reindex(columns=[f for f in FEATURES
+                                                                                     if f in set(feat)])
+    tested = feat.value_counts()
+    rows = []
+    for dname in ("hypermethylated", "hypomethylated"):
+        sel = direction == dname
+        n = int(sel.sum())
+        if not n:
+            continue
+        for f in tested.index:
+            x = int((feat[sel] == f).sum())
+            exp = tested[f] / len(t) * n
+            odds, p = _st.fisher_exact([[x, n - x], [int(tested[f]) - x, len(t) - n - (int(tested[f]) - x)]])
+            rows.append({"direction": dname, "feature": f, "n": x, "expected": exp,
+                         "log2 obs/exp": np.log2((x + 0.5) / (exp + 0.5)), "pvalue": p})
+    enr = pd.DataFrame(rows)
+    if len(enr):
+        enr["padj"] = bh(enr["pvalue"].to_numpy())
+    counts.loc["all tested"] = tested.reindex(counts.columns).fillna(0).astype(int)
+    return counts.fillna(0).astype(int), enr
+
+
+def dmr_sets(results: dict[str, object], alpha: float | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Membership of changed regions of several comparisons, merged where they overlap (for an UpSet plot).
+    Returns (union regions x comparison booleans, set sizes)."""
+    parts = []
+    for name, res in results.items():
+        sig = res.significant(alpha) if alpha is not None else res.significant()
+        if len(sig):
+            parts.append(sig[["chrom", "start", "end"]].assign(src=name))
+    if not parts:
+        return pd.DataFrame(), {}
+    allr = pd.concat(parts).sort_values(["chrom", "start"])
+    rows, cur = [], None
+    for c, s, e, src in allr[["chrom", "start", "end", "src"]].itertuples(index=False):
+        if cur and cur[0] == c and s <= cur[2]:
+            cur[2] = max(cur[2], e)
+            cur[3].add(src)
+        else:
+            if cur:
+                rows.append(cur)
+            cur = [c, s, e, {src}]
+    if cur:
+        rows.append(cur)
+    names = list(results)
+    mem = pd.DataFrame([{n: n in r[3] for n in names} for r in rows],
+                       index=[f"{r[0]}:{r[1]}-{r[2]}" for r in rows])
+    return mem, {n: int(mem[n].sum()) for n in names}
+
+
+def overlaps_any(regions: pd.DataFrame, others: pd.DataFrame) -> np.ndarray:
+    """True for regions that overlap any of ``others``."""
+    out = np.zeros(len(regions), bool)
+    rch = regions["chrom"].astype(str).to_numpy()
+    for c in pd.unique(rch):
+        o = others[others["chrom"].astype(str) == c].sort_values("start")
+        if o.empty:
+            continue
+        sel = np.flatnonzero(rch == c)
+        a = regions["start"].to_numpy(np.int64)[sel]
+        b = regions["end"].to_numpy(np.int64)[sel]
+        st_, cmax = o["start"].to_numpy(np.int64), np.maximum.accumulate(o["end"].to_numpy(np.int64))
+        j = np.searchsorted(st_, b, "left") - 1  # last other starting before our end
+        out[sel] = (j >= 0) & (cmax[np.clip(j, 0, None)] > a)
+    return out

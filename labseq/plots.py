@@ -186,8 +186,8 @@ def pca(scores: pd.DataFrame, variance: pd.Series, samples: pd.DataFrame | None 
                         opacity=_op(1)),
             customdata=sub["sample"], hovertemplate="%{customdata}<extra>" + name + "</extra>",
         ))
-    fig.update_xaxes(title=f"{x} ({variance[x] * 100:.1f}%)", zeroline=False)
-    fig.update_yaxes(title=f"{y} ({variance[y] * 100:.1f}%)", zeroline=False)
+    fig.update_xaxes(title=(f"{x} ({variance[x] * 100:.1f}%)" if variance[x] == variance[x] else x), zeroline=False)
+    fig.update_yaxes(title=(f"{y} ({variance[y] * 100:.1f}%)" if variance[y] == variance[y] else y), zeroline=False)
     return _layout(fig, title, height=480)
 
 

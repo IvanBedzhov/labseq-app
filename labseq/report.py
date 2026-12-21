@@ -207,6 +207,7 @@ def methods_text(ws: Workspace) -> str:
     out += _batch_methods(ws, refs)
     out += _promoter_methods(ws, refs)
     out += _chromatin_methods(ws, refs)
+    out += _te_methods(ws, refs)
 
     out += ["### Software", "",
             f"IBlabSeq {__version__} (Python), PyDESeq2 {_ver('pydeseq2')}, gseapy {_ver('gseapy')}, "
@@ -219,6 +220,20 @@ def methods_text(ws: Workspace) -> str:
         out += ["### References", ""]
         out += [f"{i}. {REFERENCES[k]}" for i, k in enumerate(refs, 1)]
     return "\n".join(out).strip() + "\n"
+
+
+def _te_methods(ws: Workspace, refs: list[str]) -> list[str]:
+    te = getattr(ws, "te", {}) or {}
+    if not te.get("results"):
+        return []
+    rep = te.get("rep")
+    refs += ["repeatmasker", "tetranscripts", "pydeseq2", "deseq2"]
+    return ["### Transposable elements", "",
+            f"Transposable elements were taken from {rep.source if rep is not None else 'RepeatMasker'} (LINE, SINE, "
+            f"LTR, DNA and retroposon classes). TE expression ({te.get('counts_source', 'TE counts')}) was summed per "
+            "subfamily, family or class (multimapping reads shared between their positions, as in TEtranscripts) "
+            "and tested with DESeq2 (PyDESeq2), with size factors from the gene counts of the same samples where "
+            f"available ({', '.join(te['results'])}).", ""]
 
 
 def _batch_methods(ws: Workspace, refs: list[str]) -> list[str]:

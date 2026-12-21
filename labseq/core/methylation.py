@@ -571,6 +571,7 @@ REGION_KINDS = {
     "promoters": "Promoters (TSS −1 kb to +0.5 kb)",
     "cgi": "CpG islands (from CpG density)",
     "shores": "CpG island shores (± 2 kb)",
+    "shelves": "CpG island shelves (2-4 kb)",
     "bodies": "Gene bodies",
     "tiles": "1 kb windows (genome-wide)",
 }
@@ -585,7 +586,11 @@ def build_regions(md: MethData, kind: str) -> pd.DataFrame:
     elif kind == "cgi":
         r = cpg_islands(md)
     elif kind == "shores":
-        r = shores(cpg_islands(md))
+        r = shores(build_regions(md, "cgi"))
+    elif kind == "shelves":
+        from labseq.analysis.methylation import shelves
+
+        r = shelves(build_regions(md, "cgi"))
     elif kind in ("promoters", "bodies"):
         if md.genes is None:
             raise InputError("Promoters and gene bodies need gene models: pick a genome on the Import page.")

@@ -12,6 +12,7 @@ from labseq import chromui as CU
 from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import ui
+from labseq.analysis import methtools as T
 from labseq.analysis import methylation as MA
 from labseq.core import methylation as ME
 from labseq.core.registry import Module
@@ -67,7 +68,8 @@ class MethJoint(Module):
         if not states:
             ui.problem("No group has both 5mC + 5hmC and 5hmC samples.", what="Nothing to combine")
             return
-        t1, t2, t3, t4 = ui.tabs(["States", "State changes", "Δ5mC vs Δ5hmC", "5hmC by region type"], key="mj_tabs")
+        t1, t2, t3, t4, t5 = ui.tabs(["States", "State changes", "Δ5mC vs Δ5hmC", "5hmC by region type",
+                                      "5hmC share"], key="mj_tabs")
         with t1, ui.guarded("States"):
             self._states(ws, states, lev, choices[level])
         with t2, ui.guarded("State changes"):
@@ -76,6 +78,8 @@ class MethJoint(Module):
             self._joint(ws, md, reg, level, groups, int(min_cov), choices[level])
         with t4, ui.guarded("5hmC by region type"):
             self._hmc_regions(ws, md, int(min_cov))
+        with t5, ui.guarded("5hmC share"):
+            self._share(ws, md, reg, level, choices, groups, int(min_cov))
 
     def _states(self, ws, states, lev, what) -> None:
         counts = pd.DataFrame({g: s[s != ""].value_counts() for g, s in states.items()}).T.fillna(0).astype(int)
@@ -226,6 +230,65 @@ class MethJoint(Module):
                           "CpG island promoters.")
         st.dataframe(hm.pivot_table(index="regions", columns="group", values="mean %").round(2), width="stretch")
         ui.table_download(tab, "5mC and 5hmC by region type", "mj_hmc_tbl")
+
+    def _share(self, ws, md, reg, level, choices, groups, min_cov) -> None:
+        st.caption("The 5hmC share = 5hmC / (5mC + 5hmC): how much of the modified cytosine is oxidised by TET "
+                   "enzymes. High in active gene bodies and enhancers, in neurons, and where methylation is being "
+                   "removed.")
+        kinds = [k for k in ("promoters", "bodies", "cgi", "shores", "shelves") if k in choices and
+                 (md.genes is not None or k not in ("promoters", "bodies"))]
+        kinds += [k for k in choices if k.startswith("peaks:")]
+        sets = {}
+        if reg is not None and level not in kinds:
+            sets[choices[level].split(" (")[0]] = reg
+        for k in kinds:
+            r = MD.get_regions(ws, md, k)
+            sets[choices[k].split(" (")[0]] = r
+        de = ws.store("de")
+        if de and md.genes is not None and "bodies" in kinds:
+            rname = st.selectbox("Split gene bodies by expression of", list(de), index=len(de) - 1, key="mj_sh_rna")
+            t = de[rname].table
+            if "baseMean" in t:
+                q = T.expression_quintiles(pd.Series(t["baseMean"].to_numpy(), index=t["gene_name"].astype(str)))
+                b = MD.get_regions(ws, md, "bodies")
+                name = b["gene_name"].astype(str).str.upper() if "gene_name" in b else pd.Series("", index=b.index)
+                cls = name.map(q)
+                sets["Gene bodies, top 20% expressed"] = b[cls.str.contains("highest", na=False).to_numpy()]
+                sets["Gene bodies, not expressed"] = b[(cls == "not expressed").to_numpy()]
+        rows = []
+        for nm, r in sets.items():
+            if not len(r):
+                continue
+            try:
+                h = T.hmc_ratio(md, r, min_cov, 3)
+            except Exception:  # noqa: BLE001
+                continue
+            rows.append(h.assign(regions=nm))
+        if not rows:
+            ui.problem("No region type has enough coverage in both marks.", what="Nothing to show")
+            return
+        d = pd.concat(rows)
+        d["share %"] = d["ratio"] * 100
+        summ = d.groupby(["regions", "group"], as_index=False, sort=False)["share %"].median()
+        title = "5hmC share of modified CpGs"
+        ui.figure(ws, "mj_share", MP.grouped_bars(summ, "regions", "share %", "group", title, "median 5hmC share (%)"),
+                  lambda: MP.s_grouped_bars(summ, "regions", "share %", "group", title, "median 5hmC share (%)"),
+                  section=SECTION, title=title)
+        st.markdown("**TET-target-like regions**: high 5hmC and a large 5hmC share (actively oxidised).")
+        if reg is None:
+            st.caption("Pick a region type (not single CpGs) at the top to list them.")
+            return
+        c = st.columns(3)
+        ref = c[0].selectbox("In group", groups, key="mj_tet_g")
+        mh = c[1].number_input("5hmC at least (%)", 1, 80, 10, key="mj_tet_h")
+        mr = c[2].number_input("Share at least (%)", 5, 100, 30, 5, key="mj_tet_r")
+        h = T.hmc_ratio(md, reg, min_cov, 3)
+        tet = T.tet_like(h, ref, float(mh), mr / 100)
+        tab = reg.loc[tet.index.intersection(reg.index)].join(tet[["total", "5hmC", "5mC", "ratio"]].round(3))
+        st.caption(f"{len(tab):,} of {int((h['group'] == ref).sum()):,} {choices[level].split(' (')[0].lower()} "
+                   "with data.")
+        st.dataframe(tab.head(2000), width="stretch", height=300)
+        ui.table_download(tab, "TET-like regions", "mj_tet_tbl")
 
 
 MODULE = MethJoint(

@@ -146,6 +146,30 @@ REFS.update({
                         url="https://github.com/dpryan79/MethylDackel"),
     "cgi": Ref("CpG islands", "Gardiner-Garden M, Frommer M. CpG islands in vertebrate genomes. J Mol Biol 196, "
                "261-282 (1987).", "10.1016/0022-2836(87)90689-9"),
+    "methylseekr": Ref("UMRs / LMRs / PMDs (MethylSeekR approach)", "Burger L, Gaidatzis D, Schübeler D, Stadler MB. "
+                       "Identification of active regulatory regions from DNA methylation data. Nucleic Acids Res 41, "
+                       "e155 (2013).", "10.1093/nar/gkt599"),
+    "mouseclock": Ref("Mouse epigenetic clock", "Thompson MJ et al. A multi-tissue full lifespan epigenetic clock for "
+                      "mice. Aging 10, 2832-2854 (2018).", "10.18632/aging.101590"),
+    "promclass": Ref("Promoter classes (HCP / ICP / LCP)", "Weber M et al. Distribution, silencing potential and "
+                     "evolutionary impact of promoter DNA methylation in the human genome. Nat Genet 39, 457-466 "
+                     "(2007).", "10.1038/ng1990"),
+    "tetranscripts": Ref("TEtranscripts (TE expression)", "Jin Y, Tam OH, Paniagua E, Hammell M. TEtranscripts: a "
+                         "package for including transposable elements in differential expression analysis of RNA-seq "
+                         "datasets. Bioinformatics 31, 3593-3599 (2015).", "10.1093/bioinformatics/btv422"),
+    "pdr": Ref("Discordant reads (PDR)", "Landan G et al. Epigenetic polymorphism and the stochastic formation of "
+               "differentially methylated regions in normal and cancerous tissues. Nat Genet 44, 1207-1214 (2012).",
+               "10.1038/ng.2442"),
+    "meth_entropy": Ref("Methylation entropy", "Xie H et al. Genome-wide quantitative assessment of variation in DNA "
+                        "methylation patterns. Nucleic Acids Res 39, 4099-4108 (2011).", "10.1093/nar/gkr017"),
+    "methyl_selex": Ref("Methylation and TF binding", "Yin Y et al. Impact of cytosine methylation on DNA binding "
+                        "specificities of human transcription factors. Science 356, eaaj2239 (2017).",
+                        "10.1126/science.aaj2239"),
+    "imprinting": Ref("Genomic imprinting", "Tucci V, Isles AR, Kelsey G, Ferguson-Smith AC, Erice Imprinting Group. "
+                      "Genomic imprinting and physiological processes in mammals. Cell 176, 952-965 (2019).",
+                      "10.1016/j.cell.2019.01.043"),
+    "repeatmasker": Ref("RepeatMasker", "Smit AFA, Hubley R, Green P. RepeatMasker Open-4.0 (2013-2015).",
+                        url="https://www.repeatmasker.org"),
 })
 
 PAGE_REFS: dict[str, list[str]] = {
@@ -160,10 +184,13 @@ PAGE_REFS: dict[str, list[str]] = {
     "chrom_great": ["great"],
     "meth_import": ["bismark", "methyldackel", "emseq", "encode"],
     "meth_qc": ["emseq", "bismark"],
-    "meth_diff": ["methylkit", "dss", "bh"],
+    "meth_diff": ["methylkit", "dss", "bh", "great"],
     "meth_joint": ["emseq", "methylkit"],
-    "meth_regions": ["cgi", "deeptools"],
-    "meth_expression": ["methylkit"],
+    "meth_regions": ["cgi", "deeptools", "promclass"],
+    "meth_expression": ["methylkit", "methyl_selex", "jaspar"],
+    "meth_tools": ["methylseekr", "meth_entropy", "mouseclock", "imprinting", "promclass"],
+    "meth_locus": ["bismark", "pdr"],
+    "transposons": ["repeatmasker", "tetranscripts", "deseq2", "pydeseq2", "methylkit"],
     "import": ["nfcore", "deseq2"],
     "overview": ["pydeseq2", "deseq2", "limma"],
     "gene_lists": ["hcop"],
