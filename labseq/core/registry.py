@@ -32,9 +32,11 @@ DATA_KINDS = {
     "chrom_bigwig": "bigWig signal files (Import peaks & signal)",
     "chrom_genes": "gene models from a GTF file (Import peaks & signal)",
     "cde": "a differential peak result (Differential peaks)",
+    "meth": "methylation calls (Import methylation)",
+    "mde": "a differential methylation result (Differential methylation)",
 }
 
-ALL_ASSAYS = ("rna", "chip", "cutrun", "atac")
+ALL_ASSAYS = ("rna", "chip", "cutrun", "atac", "meth")
 CHROM_ASSAYS = ("chip", "cutrun", "atac")
 
 

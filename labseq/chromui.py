@@ -213,7 +213,7 @@ def _on_assay() -> None:
 
 def assay_switch(ws: Workspace) -> bool:
     """Segmented control at the top of the sidebar. Returns True when the assay changed (page must reload)."""
-    opts = ["rna", *ASSAYS]
+    opts = ["rna", *ASSAYS, "meth"]
     cur = st.session_state.get("_assay", ws.assay)
     if st.session_state.get("assay_pick") != cur:
         st.session_state["assay_pick"] = cur

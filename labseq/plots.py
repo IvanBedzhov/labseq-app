@@ -645,7 +645,7 @@ FC_CATS = ("Neither", "First only", "Second only", "Both")
 
 @ST.styled("compare", after=_tag)
 def fc_scatter(m: pd.DataFrame, name_a: str, name_b: str, n_labels: int = 10, labels: list[str] | None = None,
-               title: str = "") -> go.Figure:
+               title: str = "", xlab: str = "", ylab: str = "") -> go.Figure:
     """log2FC in comparison A vs comparison B, coloured by where the gene is significant."""
     s = ST.get()
     colors = {"Neither": ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
@@ -682,8 +682,8 @@ def fc_scatter(m: pd.DataFrame, name_a: str, name_b: str, n_labels: int = 10, la
         fig.add_annotation(xref="paper", yref="paper", x=0.99 if sx > 0 else 0.01, y=0.99 if sy > 0 else 0.01,
                            text=f"{n_q:,}", showarrow=False, xanchor=xa, yanchor=ya,
                            font=dict(size=s.font_size * 1.05, color=ST.faint()))
-    fig.update_xaxes(title=f"log2FC {name_a}")
-    fig.update_yaxes(title=f"log2FC {name_b}")
+    fig.update_xaxes(title=xlab or f"log2FC {name_a}")
+    fig.update_yaxes(title=ylab or f"log2FC {name_b}")
     return _layout(fig, title or "Fold change vs fold change", height=540, dragmode="lasso")
 
 

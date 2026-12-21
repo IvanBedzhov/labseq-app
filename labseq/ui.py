@@ -1023,7 +1023,20 @@ CHROM_WORKFLOW = (("chrom_import", "Import", ":material/upload_file:"), ("chrom_
                   ("chrom_motifs", "Motifs", ":material/pattern:"), ("integrate", "Integration", ":material/merge_type:"))
 
 
+METH_WORKFLOW = (("meth_import", "Import", ":material/upload_file:"), ("meth_qc", "QC", ":material/fact_check:"),
+                 ("meth_diff", "Differential", ":material/compare_arrows:"),
+                 ("meth_regions", "Regions", ":material/stacked_line_chart:"),
+                 ("meth_expression", "With expression", ":material/merge_type:"),
+                 ("integrate", "Integration", ":material/merge_type:"))
+
+
 def workflow_done(ws: Workspace) -> dict[str, bool]:
+    if ws.assay == "meth":
+        return {"meth_import": ws.chrom_data() is not None, "meth_qc": bool(ws.ui.get("visited_meth_qc_meth")),
+                "meth_diff": bool(ws.results.get(ws.chrom_kind("cde"))),
+                "meth_regions": bool(ws.ui.get("visited_meth_regions_meth")),
+                "meth_expression": bool(ws.ui.get("visited_meth_expression_meth")),
+                "integrate": bool(ws.ui.get("visited_integrate"))}
     if ws.assay != "rna":
         a = ws.assay
         return {"chrom_import": ws.chrom_data() is not None,
@@ -1041,7 +1054,8 @@ def workflow_bar(ws: Workspace, current: str) -> None:
     """Import → QC → DE → Enrichment (chromatin: Import → QC → Differential → Annotation → Signal → Motifs →
     Integration), with what is done ticked; each step opens its page."""
     done = workflow_done(ws)
-    steps = [s for s in (WORKFLOW if ws.assay == "rna" else CHROM_WORKFLOW) if s[0] in PAGES]
+    steps = [s for s in (WORKFLOW if ws.assay == "rna" else METH_WORKFLOW if ws.assay == "meth" else CHROM_WORKFLOW)
+             if s[0] in PAGES]
     if not steps:
         return
     cols = st.columns(len(steps))
@@ -1113,8 +1127,11 @@ def gene_card(ws: Workspace, gid: str, plot: bool = True) -> None:
         norm = ws.active_counts()
         lib = norm.sum(axis=0)
         cpm = norm.loc[[gid]].div(lib, axis=1) * 1e6
-        st.plotly_chart(P.gene_panel(cpm, [gid], {gid: sym}, samples, by, ncols=1, ylab="CPM"),
-                        key=f"gene_card_plot_{gid}", theme=None, config={"displaylogo": False})
+        from labseq import static_plots as S
+
+        figure(ws, f"gene_card_plot_{gid}", P.gene_panel(cpm, [gid], {gid: sym}, samples, by, ncols=1, ylab="CPM"),
+               lambda: S.gene_panel(cpm, [gid], {gid: sym}, samples, by, ncols=1, ylab="CPM"),
+               section="Genes", title=f"{sym} expression (CPM)", kind="gene")
 
 
 # --------------------------------------------------------------------------- layout

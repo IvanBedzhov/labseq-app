@@ -77,7 +77,9 @@ class FigureStudio(Module):
         ws.ui["studio_fig"] = pick
         item = items[pick]
         if not report:
-            st.caption("Press **Add to report** under any plot to bring it here.")
+            st.caption("Only the two examples are here so far. Press **Add to report** under a plot on any analysis "
+                       "page (QC, Differential expression, Enrichment…) to bring your own figures here; the "
+                       "examples themselves can't be added.")
 
         left, right = st.columns([5, 6], gap="large")
         with left:
@@ -217,9 +219,26 @@ class FigureStudio(Module):
             except Exception as e:  # noqa: BLE001
                 st.error(f"Could not draw the combined figure: {e}")
                 return
-        st.download_button(f"Download {fmt.upper()}", data=lambda: S.to_bytes(build(), fmt),
-                           file_name=f"{ui.slug(ws.project_name)}_figure.{fmt}", icon=":material/download:",
-                           type="primary", key="fb_download")
+        c = st.columns([2, 2, 3])
+        c[0].download_button(f"Download {fmt.upper()}", data=lambda: S.to_bytes(build(), fmt),
+                             file_name=f"{ui.slug(ws.project_name)}_figure.{fmt}", icon=":material/download:",
+                             type="primary", key="fb_download", width="stretch")
+        key = "fb_combined_" + ui.slug("_".join(picked))[:60]
+        old = ws.report.get(key)
+        if c[1].button("Update in report" if old else "Add to report", key="fb_report", width="stretch",
+                       icon=":material/sync:" if old else ":material/add:",
+                       help="Adds this multi-panel figure to the HTML / PDF report as one figure."):
+            statics = [report[k].static for k in picked]
+            n_cols, w, h, lab = int(ncols), float(width), float(row_h), letters
+
+            def combined():
+                return S.compose(statics, n_cols, w, h, lab != "None", "a" if lab.startswith("a") else "A")
+
+            ws.add_to_report(key, ReportItem("Figures", "Combined figure: " + ", ".join(report[k].title
+                                                                                       for k in picked)[:120],
+                                             None, combined))
+            st.toast("Added to the report.", icon=":material/check:")
+            st.rerun()
 
 
 MODULE = FigureStudio(

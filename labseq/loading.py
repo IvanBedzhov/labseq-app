@@ -148,6 +148,12 @@ def serve(startup: Startup, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
         def do_GET(self):  # noqa: N802 - http.server API
             if self.path.startswith("/status"):
                 data, ctype = json.dumps(startup.status()).encode(), "application/json"
+            elif self.path.startswith("/open-window"):  # the launcher asks for IBlabSeq's own window (macOS)
+                from labseq import window
+
+                host = self.headers.get("Host", "")
+                ok = window.open_native(f"http://{host}/") if host.startswith("127.0.0.1:") else False
+                data, ctype = json.dumps({"opened": ok}).encode(), "application/json"
             elif self.path in ("/", "/index.html"):
                 data, ctype = body, "text/html; charset=utf-8"
             else:

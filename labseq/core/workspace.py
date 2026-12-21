@@ -79,7 +79,7 @@ class Workspace:
         cd = self.chrom.get(dsid)
         a = getattr(cd, "assay", dsid.split("-")[0])
         name = getattr(cd, "label", "") or ""
-        return f"{ASSAY_SHORT.get(a, a)}: {name}" if name else (ASSAY_SHORT.get(a, a) + (
+        return f"{ASSAY_SHORT.get(a, a)}: {name}" if name and name != ASSAY_SHORT.get(a) else (ASSAY_SHORT.get(a, a) + (
             f" ({dsid.split('-')[1]})" if "-" in dsid else ""))
 
     def chrom_data(self, dsid: str | None = None):
@@ -124,6 +124,8 @@ class Workspace:
             return cd is not None and bool(cd.bigwigs)
         if kind == "chrom_genes":
             return cd is not None and cd.genes is not None
+        if kind == "meth":
+            return cd is not None and getattr(cd, "assay", "") == "meth"
         if kind in ("cde", "peaksets", "motifs", "great"):
             return bool(self.results.get(self.chrom_kind(kind)))
         return bool(self.results.get(kind))

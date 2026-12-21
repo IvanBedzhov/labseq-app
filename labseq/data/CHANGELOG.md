@@ -1,5 +1,21 @@
 # What's new
 
+## 0.6.0 (December 2026)
+- **DNA methylation (EM-seq and E5hmC-seq)**: a new *Methylation* data type (pick it at the top of the side panel).
+  - **Import** Bismark coverage files and CpG reports, MethylDackel and Biscuit bedGraphs, or modkit / ONT bedMethyl files, from a folder or by upload. No alignment: start from your methylation calls. Both strands of each CpG are merged.
+  - Tell the app which samples are EM-seq (5mC + 5hmC) and which are E5hmC-seq (5hmC), and which belong together. **5mC is then total minus 5hmC** for each pair.
+  - **Quality control**: conversion from the lambda / pUC19 spike-ins or CHH calls (a warning below 99 %), coverage, methylation distributions, M-bias (Bismark M-bias files), sample correlation and PCA.
+  - **Differential methylation** between two groups with replicates: single CpGs (DMCs), DMRs merged from them, or regions (promoters, CpG islands, shores, gene bodies, 1 kb windows, peaks of your ChIP / CUT&RUN / ATAC datasets, your own BED file). Minimum reads, minimum change and the significance cut-off are yours to set. Δ methylation volcano, heatmap of DMRs, save regions or genes as lists, open in the genome browser.
+  - **5mC + 5hmC together**: each region classed as unmethylated, 5mC, 5hmC or mixed per group; how regions move between states from reference to test (e.g. 5hmC → 5mC when TET activity is lost); Δ5mC against Δ5hmC with quadrants; 5hmC by region type.
+  - **Regions & profiles**: methylation per region type and metaplots over genes (TSS to TES), your regions or saved lists.
+  - **Methylation and expression**: promoter (or gene body) methylation change against RNA-seq fold change, with gained / lost classes you can save, and methylation profiles at your chromatin peaks.
+  - Genome browser tracks (% methylation per sample, 5mC / 5hmC), and motif enrichment in DMRs on the *Motifs* page.
+  - **Integrate**: methylation as a dataset next to RNA-seq and chromatin. Overlaps, fold change against Δ methylation, gene card with nearby regions, and a methylated / unmethylated layer in *Chromatin states* (e.g. "Active promoter, unmethylated").
+  - **Example data**: mouse E16.5 liver vs forebrain whole-genome bisulfite sequencing from ENCODE (chromosome 11 region, 2 replicates each), matching the RNA-seq, ATAC and H3K27ac examples. There is no public mouse 5hmC set to go with it, so the 5mC + 5hmC page needs your own data.
+- **Mac**: IBlabSeq now opens in its own window with its own Dock icon, so it shows up in the Dock and in Cmd-Tab like other apps (it used to be a browser window). If the window can't be opened, the app falls back to the browser as before.
+- **Add to report** is now also under the combined figure in *Figure studio*.
+- **HTML report**: every figure is now also saved as a picture, so the report shows the plots in viewers that don't run scripts (Quick Look, mail previews, some file viewers). In a browser you still get the interactive plots.
+
 ## 0.5.0 (December 2026)
 - **RNA-seq reads in the genome browser**: a new *Genome browser* page for bulk RNA-seq.
   - Pick your nf-core/rnaseq results folder (or any folder). bigWigs, BAM files with their index and STAR `SJ.out.tab` splice junctions are found and matched to your samples by name. Forward and reverse strand bigWigs are added up.
