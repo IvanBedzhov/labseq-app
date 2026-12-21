@@ -58,7 +58,7 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "chrom_import": "Data", "chrom_qc": "Quality control", "chrom_peaks": "Peaks",
             "chrom_diff": "Peaks", "chrom_annot": "Annotation & signal", "chrom_signal": "Annotation & signal",
             "chrom_browser": "Annotation & signal", "chrom_motifs": "Motifs & GO", "chrom_great": "Motifs & GO",
-            "integrate": "Integration",
+            "integrate": "Integration", "transposons": "Integration",
             # DNA methylation
             "meth_import": "Data", "meth_qc": "Quality control", "meth_diff": "Differential methylation",
             "meth_joint": "Differential methylation", "meth_regions": "Regions & signal",

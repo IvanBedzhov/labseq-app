@@ -4,8 +4,8 @@
  "modules": {
   "rna": 39.8,
   "chromatin": 8.9,
-  "methylation": 0.3,
+  "methylation": 0.5,
   "integrate": 0.1
  },
- "examples_mb": 23.4
+ "examples_mb": 30.7
 }

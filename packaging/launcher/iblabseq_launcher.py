@@ -35,15 +35,15 @@ HERE = Path(__file__).resolve().parent
 MODULES = [
     ("rna", "Bulk RNA-seq", "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules"),
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
-    ("methylation", "DNA methylation", "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC states, regions, profiles"),
-    ("integrate", "Integrate datasets", "RNA + chromatin + methylation: overlaps, TF networks, BETA, chromatin states"),
+    ("methylation", "DNA methylation", "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view"),
+    ("integrate", "Integrate datasets", "RNA + chromatin + methylation: overlaps, TF networks, states, transposable elements"),
 ]
 COMING = [("Single-cell", "scRNA-seq, scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out
 ADDONS = [
     ("scvi", "scVI batch integration", "for single-cell data (large data sets need a GPU)", False),
 ]
 SIZES = {"python_mb": 20.0, "core_mb": 149.5,
-         "modules": {"rna": 39.8, "chromatin": 8.9, "methylation": 0.3, "integrate": 0.1}, "examples_mb": 23.4}
+         "modules": {"rna": 39.8, "chromatin": 8.9, "methylation": 0.5, "integrate": 0.1}, "examples_mb": 30.7}
 PLATFORMS = {"macos-arm64": "macOS M1", "macos-intel": "Mac Intel", "windows-x64": "Windows", "linux-x64": "Linux"}
 
 

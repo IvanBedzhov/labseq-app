@@ -21,13 +21,13 @@ from __future__ import annotations
 import gzip
 import io
 import pickle
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from labseq import net
 from labseq.paths import cache_dir
 
 TE_CLASSES = ("LINE", "SINE", "LTR", "DNA", "Retroposon")
@@ -255,7 +255,7 @@ def builtin(build: str, progress=None) -> Repeats:
     if progress:
         progress(0.05, f"Downloading the RepeatMasker table for {build} (once)")
     tmp = out.with_suffix(".download")
-    with urllib.request.urlopen(url, timeout=900) as r, open(tmp, "wb") as f:  # noqa: S310 - fixed https host
+    with net.urlopen(url, timeout=900) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         got = 0
         while chunk := r.read(1 << 20):

@@ -66,11 +66,12 @@ def split_name(names) -> pd.DataFrame:
 
 
 def collapse(te: pd.DataFrame, level: str) -> pd.DataFrame:
-    """Sum subfamily counts to families or classes."""
+    """Sum subfamily counts to families or classes (rows stay 'group:family:class', e.g. 'L1:L1:LINE')."""
     if level == "name":
         return te
     info = split_name(te.index)
-    return te.groupby(info[level]).sum()
+    key = info[level] + ":" + (info["family"] if level == "family" else info["cls"]) + ":" + info["cls"]
+    return te.groupby(key.to_numpy()).sum()
 
 
 def size_factors(counts: pd.DataFrame) -> pd.Series:
