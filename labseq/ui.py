@@ -267,7 +267,7 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
             appearance_controls(ws, kind, f"ap_{key}")
     make = st.session_state.get(_CODE_KEY)
     if make is not None:
-        code_buttons(f"fig_{key}", make, cols[5])
+        code_buttons(f"fig_{key}", make, cols[5], labels=True)
     return event
 
 
@@ -293,7 +293,7 @@ def end_analysis_code() -> None:
     st.session_state.pop(_CODE_KEY, None)
 
 
-def code_buttons(key: str, make: Callable[[], Any], where: Any = None) -> None:
+def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None) -> None:
     """Two icon buttons that open the code dialog; ``where`` is a column or a pair of columns."""
     if where is None or not isinstance(where, (list, tuple)):
         box = where if where is not None else st
@@ -301,7 +301,7 @@ def code_buttons(key: str, make: Callable[[], Any], where: Any = None) -> None:
     else:
         cs = where
     for col, (comments, icon, label, tip) in zip(cs, CODE_BUTTONS, strict=True):
-        wide = isinstance(where, (list, tuple))
+        wide = isinstance(where, (list, tuple)) if labels is None else labels
         if col.button(label if wide else "", key=f"code_{int(comments)}_{key}", icon=icon, width="stretch",
                       help=tip):
             st.session_state.pop(f"_cs_{key}", None)
