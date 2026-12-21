@@ -155,7 +155,7 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
     if len(top):  # labels kept apart from each other and from the dots (room above the top dots)
         texts = [str(x)[:24] for x in top["gene_name"]]
         pos = P.scatter_labels(top["delta"], top["nlp"], texts, pd.concat([d["delta"], pd.Series([-lim, lim])]),
-                               d["nlp"], headroom=0.22)
+                               pd.concat([d["nlp"], pd.Series([0.0, 0.0])]), headroom=0.22)
         for (_, r), tx, (ax, ay) in zip(top.iterrows(), texts, pos, strict=True):
             fig.add_annotation(x=r["delta"], y=r["nlp"], ax=ax, ay=ay, axref="x", ayref="y", text=tx,
                                showarrow=True, arrowhead=0, arrowwidth=0.7, arrowcolor=ST.faint(),
@@ -857,7 +857,7 @@ def s_karyogram(t, sizes, alpha=0.05, delta=10.0, title="", bin_mb=1.0):
 
 # --------------------------------------------------------------------------- profile heatmaps
 
-HEAT_SCALES = {"Blue-white-red": "RdBu_r", "Viridis": "Viridis", "Magma": "Magma", "Greys": "Greys"}
+HEAT_PALETTES = {"Blue-white-red": "RdBu_r", "Viridis": "Viridis", "Magma": "Magma", "Greys": "Greys"}
 _MPL_CMAPS = {"Viridis": "viridis", "Magma": "magma"}
 
 

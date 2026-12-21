@@ -302,6 +302,13 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     make = st.session_state.get(_CODE_KEY)
     if make is not None:
         code_buttons(f"fig_{key}", make, cols[5], labels=True)
+    elif fig is not None and getattr(fig, "data", None):
+        def make_plot(f=fig, t=title or key):  # no analysis code here: code that redraws the plot from its numbers
+            from labseq import codegen
+
+            return codegen.from_figure(f, t)
+
+        code_buttons(f"plot_{key}", make_plot, cols[5], labels=True, help=PLOT_CODE_HELP)
     return event
 
 
@@ -325,11 +332,16 @@ def end_analysis_code() -> None:
     st.session_state.pop(_CODE_KEY, None)
 
 
-def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None) -> None:
+PLOT_CODE_HELP = ("Python and R code that redraws this plot from the numbers it shows (the numbers come with it). "
+                  "How the numbers were computed is in the methods text of the page.")
+
+
+def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None,
+                 help: str = CODE_HELP) -> None:
     """The 'Code' button that opens the code window (comments are switched on there)."""
     box = where if where is not None else st
     if box.button("Code" if labels or labels is None else "", key=f"code_{key}", icon=":material/code:",
-                  width="stretch", help=CODE_HELP):
+                  width="stretch", help=help):
         st.session_state.pop(f"_cs_{key}", None)
         _code_dialog(key, make)
 

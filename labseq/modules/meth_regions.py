@@ -213,7 +213,7 @@ class MethRegions(Module):
                                      help=f"{groups[-1]} minus {groups[0]}, percentage points." if len(groups) >= 2
                                      else None)
             c = st.columns(3)
-            pal = c[0].selectbox("Colours", list(MP.HEAT_SCALES), key="mreg_hm_pal")
+            pal = c[0].selectbox("Colours", list(MP.HEAT_PALETTES), key="mreg_hm_pal")
             rng = c[1].radio("Colour range", ["0 to 100 %", "Fit the data"], key="mreg_hm_rng", horizontal=True)
             top = c[2].toggle("Mean profile on top", True, key="mreg_hm_top")
         total = len(next(iter(mats.values())))
@@ -252,7 +252,7 @@ class MethRegions(Module):
         se = ("TSS", "TES") if what == "genes" else ("start", "end")
         mk = " + ".join(ME.MARK_SHORT[m] for m in marks)
         title = f"{mk} across {lab}"
-        scale = MP.HEAT_SCALES[pal]
+        scale = MP.HEAT_PALETTES[pal]
         ui.figure(ws, f"mreg_hm_{ui.slug(what)}",
                   MP.profile_heatmap(mats, scaled, title, se[0], se[1], split_o, delta, zr, scale, names, top),
                   lambda: MP.s_profile_heatmap(mats, scaled, title, se[0], se[1], split_o, delta, zr, scale, names,
