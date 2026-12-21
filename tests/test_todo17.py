@@ -283,7 +283,7 @@ MODULE.render(workspace())
     assert any(k.startswith("plot_ig_net") for k in (c.key for c in at.get("plotly_chart")))
     at.multiselect(key="ig_net_srcs").set_value([x for x in at.multiselect(key="ig_net_srcs").options]).run()
     assert not at.exception, at.exception
-    assert len(calls) == 2
+    assert len(calls) == 3  # ATAC, H3K27ac and methylation (motifs in DMRs)
     for v in I.Integrate.NET_VIEWS:
         at.segmented_control(key="ig_net_view").set_value(v).run()
         assert not at.exception, (v, at.exception)
