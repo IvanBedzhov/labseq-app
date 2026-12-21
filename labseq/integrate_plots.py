@@ -793,10 +793,10 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     fig.update_yaxes(visible=False, range=[0, 1], row=2, col=1)
     fig.update_yaxes(visible=False, range=[0, 1.2], row=3, col=1)
     fig.update_xaxes(title=f"{chrom} position", row=3, col=1)
-    fig.add_annotation(xref="paper", yref="container", x=0, xanchor="left", y=0.01, yanchor="bottom",
+    fig.add_annotation(xref="paper", yref="paper", x=0, xanchor="left", y=0, yanchor="top", yshift=-48,
                        showarrow=False, font=dict(size=10), text=_legend_text(look))
     P._layout(fig, title or f"Regulatory elements linked to {gene}", height=540)
-    fig.update_layout(margin=dict(b=max(int(fig.layout.margin.b or 0), 75)))
+    fig.update_layout(margin=dict(b=max(int(fig.layout.margin.b or 0), 80)))
     return fig
 
 
