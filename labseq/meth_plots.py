@@ -625,7 +625,7 @@ def delta_ma(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title: s
                       annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     fig.update_xaxes(title="Mean methylation of the two groups (%)", range=[0, 100])
     fig.update_yaxes(title="Δ methylation (percentage points)")
-    return P._layout(fig, title or "Δ methylation vs mean methylation", height=460, dragmode="lasso")
+    return P._layout(fig, P.titled("Δ vs mean methylation", title), height=460, dragmode="lasso")
 
 
 @ST.styled("de", after=S._finish)
@@ -644,7 +644,7 @@ def s_delta_ma(t, alpha=0.05, delta=10.0, title=""):
     ax.set_xlabel("Mean methylation (%)")
     ax.set_ylabel("Δ methylation (pp)")
     ax.legend(frameon=False, fontsize="x-small")
-    S._title(ax, title or "Δ methylation vs mean methylation")
+    S._title(ax, P.titled("Δ vs mean methylation", title))
     return fig
 
 

@@ -552,7 +552,7 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale
                   d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, title or "Enriched terms")
+    _title(ax, P.titled("Enriched terms", title))
     return fig
 
 
@@ -570,7 +570,7 @@ def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
         ax.text(0, i, f" {n}", va="center", fontsize=_label_fs(), color="white")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, title or "Enriched terms")
+    _title(ax, P.titled("Enriched terms", title))
     return fig
 
 
@@ -636,7 +636,7 @@ def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_l
     ax.set_xlim(-1.3, 1.3)
     ax.set_ylim(-1.25, 1.3)
     ax.axis("off")
-    _title(ax, title or "Enrichment map")
+    _title(ax, P.titled("Enrichment map", title))
     return fig
 
 
@@ -650,7 +650,7 @@ def gene_concept_heatmap(m, title="", label_len=50):
     ax.set_xticks(range(m.shape[1]), list(m.columns), rotation=90, fontsize=5.5, style="italic")
     ax.set_yticks(range(m.shape[0]), [P._short(t, label_len) for t in m.index])
     fig.colorbar(im, ax=ax, label="log2FC", shrink=0.6)
-    _title(ax, title or "Genes in top terms")
+    _title(ax, P.titled("Genes in top terms", title))
     return fig
 
 
@@ -667,7 +667,7 @@ def gsea_bar(table, top=10, title="", label_len=60):
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.axvline(0, color="#333", lw=0.8)
     ax.set_xlabel("NES (faded: FDR ≥ 0.25)")
-    _title(ax, title or "GSEA")
+    _title(ax, P.titled("GSEA", title))
     return fig
 
 
@@ -683,7 +683,7 @@ def gsea_dotplot(table, top=10, title="", label_len=60):
     ax.axvline(0, color="#999", lw=0.8)
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel("NES")
-    _title(ax, title or "GSEA")
+    _title(ax, P.titled("GSEA", title))
     return fig
 
 
@@ -1167,7 +1167,7 @@ def activity_groups(smp, sources, groups, title=""):
         ax.axhline(0, color="#ccc", lw=0.5)
         ax.set_title(src, fontsize="small")
     axes[0][0].set_ylabel("Activity (per sample)")
-    fig.suptitle(title or "Activity per group", x=0.02, ha="left",
+    fig.suptitle(P.titled("Activity per group", title), x=0.02, ha="left",
                  fontsize=ST.get().export_font_size * ST.get().title_scale)
     return fig
 

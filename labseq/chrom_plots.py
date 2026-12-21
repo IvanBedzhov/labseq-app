@@ -451,7 +451,7 @@ def s_signal_heatmap(sm, samples, clusters=None, zmax=None, title="", max_rows=3
 @ST.styled("chromatin", after=P._tag)
 def motif_dots(table: pd.DataFrame, top: int = 20, title: str = "") -> go.Figure:
     d = table.head(top).iloc[::-1]
-    fig = go.Figure(go.Scatter(
+    fig = go.Figure(go.Scatter(showlegend=False,
         x=d["log2_fold"], y=list(d.index), mode="markers",
         marker=dict(size=np.clip(d["pct_target"], 2, None) ** 0.5 * 4 * ST.get().point_size,
                     color=-np.log10(d["padj"].clip(lower=1e-300)), colorscale=ST.get().seq_scale, cmin=0,

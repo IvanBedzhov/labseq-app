@@ -757,10 +757,9 @@ def upset(inter: pd.DataFrame, set_sizes: Mapping[str, int], title: str = "", un
     fig.update_xaxes(visible=False, row=1, col=1)
     fig.update_yaxes(visible=False, row=1, col=1)
     tot = int(inter["size"].sum())
-    fig.add_annotation(xref="x domain", yref="y domain", x=0, y=0.05, xanchor="left", yanchor="bottom",
-                       align="left", showarrow=False, font=dict(size=fs),
-                       text=f"{len(names)} sets<br>{nb} combinations shown<br>{tot:,} {unit} in these bars"
-                            "<br>each bar: in exactly<br>these sets, no other")
+    fig.add_annotation(xref="x domain", yref="y domain", x=1, y=0.05, xanchor="right", yanchor="bottom",
+                       align="right", showarrow=False, font=dict(size=fs - 1, color=ST.faint()),
+                       text=f"{len(names)} sets · {nb} bars<br>{tot:,} {unit}<br>bar = in exactly<br>these sets only")
     fig = _layout(fig, title or "Overlap between sets (UpSet)", height=max(460, 330 + 26 * len(names)))
     fig.update_layout(bargap=0.25)
     return fig
@@ -898,7 +897,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
     ))
     fig.update_xaxes(title=ORA_X.get(x, x))
-    fig = _layout(fig, title or "Enriched terms", height=max(360, 26 * len(d) + 120))
+    fig = _layout(fig, titled("Enriched terms", title), height=max(360, 26 * len(d) + 120))
     size_legend(fig, d["n_overlap"], lambda v: dot_sizes(v, dot_scale), "Genes in term")
     return heat_side(fig)
 
@@ -916,7 +915,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
     ))
     fig.update_xaxes(title=ORA_X.get(x, x))
-    return _layout(fig, title or "Enriched terms", height=max(360, 26 * len(d) + 120))
+    return _layout(fig, titled("Enriched terms", title), height=max(360, 26 * len(d) + 120))
 
 
 @ST.styled("ora", after=_tag)
@@ -982,7 +981,7 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
         customdata=list(sim.index), hovertemplate="%{customdata}<extra></extra>", showlegend=False))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
-    return _layout(fig, title or "Enrichment map", height=620)
+    return _layout(fig, titled("Enrichment map", title), height=620)
 
 
 @ST.styled("ora", after=_tag)
@@ -999,7 +998,7 @@ def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) 
     fig.update_xaxes(tickangle=-90, tickfont=dict(size=fsz), tickmode="array", tickvals=list(m.columns),
                      ticktext=list(m.columns))
     fig.update_layout(plot_bgcolor="#1b1f27" if ST.dark_plots() else "#f4f5f7")
-    fig = _layout(fig, title or "Genes in top terms", height=max(360, 24 * len(m) + 200))
+    fig = _layout(fig, titled("Genes in top terms", title), height=max(360, 24 * len(m) + 200))
     return heat_side(fig)
 
 
@@ -1016,7 +1015,7 @@ def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int
         customdata=d["fdr"], hovertemplate="%{y}<br>NES %{x:.2f}<br>FDR %{customdata:.3f}<extra></extra>",
     ))
     fig.update_xaxes(title="Normalised enrichment score (faded: FDR ≥ 0.25)")
-    return _layout(fig, title or "GSEA", height=max(360, 24 * len(d) + 120))
+    return _layout(fig, titled("GSEA", title), height=max(360, 24 * len(d) + 120))
 
 
 def _le_count(t: pd.DataFrame) -> pd.Series:
@@ -1042,7 +1041,7 @@ def gsea_dotplot(table: pd.DataFrame, top: int = 10, title: str = "", label_len:
                       "<extra></extra>"))
     fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     fig.update_xaxes(title="NES (normalised enrichment score)")
-    fig = _layout(fig, title or "GSEA", height=max(360, 24 * len(d) + 120))
+    fig = _layout(fig, titled("GSEA", title), height=max(360, 24 * len(d) + 120))
     size_legend(fig, le, lambda v: np.clip(np.asarray(v, dtype=float), 1, None) ** 0.5 * 4 * ST.get().point_size,
                 "Leading-edge genes")
     return heat_side(fig)
@@ -1117,7 +1116,8 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
     fig.add_vline(x=0, line=dict(color=ST.faint(), width=1))
     fig.update_xaxes(title=xlabel)
     fig = _layout(fig, title or "Leading-edge gene distributions", height=max(380, 34 * len(d) + 170))
-    fig.update_layout(showlegend=True, legend=dict(orientation="h", x=0, y=-0.12, yanchor="top"))
+    fig.update_layout(showlegend=True, legend=dict(orientation="h", xref="container", x=0.99, xanchor="right",
+                                                   yref="container", y=0.99, yanchor="top"))
     return fig
 
 
@@ -1173,6 +1173,9 @@ def size_legend(fig: go.Figure, counts, size_of: Callable, title: str = "Genes")
                                  legendgroup="size", legendgrouptitle_text=title, hoverinfo="skip",
                                  marker=dict(size=float(d), color="rgba(150,150,150,0.55)",
                                              line=dict(width=0.6, color=ST.ink()))))
+    for t in fig.data:  # no 'trace 0' entries once the legend is on
+        if not t.name and t.showlegend is None:
+            t.showlegend = False
     fig.update_layout(showlegend=True, legend=dict(itemsizing="trace"))
     return fig
 
@@ -1568,7 +1571,7 @@ def activity_groups(smp: pd.DataFrame, sources: list[str], groups: pd.Series, ti
                                  hovertemplate="%{text}<br>%{y:.2f}<extra>" + lv + "</extra>"), row=r_, col=c_)
         fig.add_hline(y=0, line=dict(color=ST.faint(), width=1), row=r_, col=c_)
     fig.update_yaxes(title_text="Activity (per sample)", col=1)
-    return _layout(fig, title or "Activity per group", height=300 * (-(-n // cols)) + 80)
+    return _layout(fig, titled("Activity per group", title), height=300 * (-(-n // cols)) + 80)
 
 
 @ST.styled("activity", after=_tag)

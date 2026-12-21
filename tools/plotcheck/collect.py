@@ -1,5 +1,5 @@
 """Draw every plot of the app on the bundled example data and save each one as plotly JSON (step 1 of the plot
-check; ``render.mjs`` draws them in a browser, measures them and writes the gallery).
+check; ``render.cjs`` draws them in a browser, measures them and writes the gallery).
 
     LABSEQ_HOME=$(mktemp -d) python tools/plotcheck/collect.py OUT_DIR
 
@@ -47,6 +47,7 @@ A.collectri = lambda *a, **k: pd.read_pickle({net!r})
 if not hasattr(ui, "_plotcheck_orig"):
     ui._plotcheck_orig = ui.figure
 def rec(ws, key, fig, static=None, section="", title="", caption="", select=False, kind=None):
+    ev = ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)  # tidies the axes first
     name = re.sub(r"[^A-Za-z0-9_]+", "_", "{assay}__{mod}__" + key)[:150]
     path = {figs!r} + "/" + name + ".json"
     if hasattr(fig, "to_json"):
@@ -55,7 +56,7 @@ def rec(ws, key, fig, static=None, section="", title="", caption="", select=Fals
                            static=static is not None, select=select,
                            code=st.session_state.get(ui._CODE_KEY) is not None)
         open(path, "w").write(json.dumps(d))
-    return ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)
+    return ev
 ui.figure = rec
 ws = workspace(); ws.assay = "{assay}"
 from labseq import style as figure_style
@@ -202,6 +203,12 @@ def main() -> None:
                  ("run/great", lambda: great("atac"))]:
         step(n, f)
     print(len(list(FIGS.glob("*.json"))), "figures in", FIGS)
+    bad = [json.loads(x) for x in LOG.read_text().splitlines() if x.strip()]
+    bad = [b for b in bad if b["exception"] or b["error"]]
+    for b in bad:
+        print("PAGE ERROR", b["step"], (b["exception"] or b["error"])[:300])
+    if bad:  # a page that crashes on the example data blocks the release too
+        sys.exit(1)
 
 
 if __name__ == "__main__":

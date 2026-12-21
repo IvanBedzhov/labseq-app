@@ -39,12 +39,13 @@ function measure() {
   });
   const allText = [...g.querySelectorAll('text')].filter(vis).filter(e => txt(e));
   const fonts = allText.map(e => parseFloat(getComputedStyle(e).fontSize) || 12);
-  const points = [...g.querySelectorAll('.scatterlayer .point, .scatterlayer path.point')].filter(vis);
+  // line-shaped markers (e.g. 'line-ns' barcode ticks) are 0 px wide: one visible side is enough
+  const points = [...g.querySelectorAll('.scatterlayer .point, .scatterlayer path.point')].filter(e => { const r = e.getBoundingClientRect(); return (r.width > 0.5 || r.height > 0.5) && getComputedStyle(e).visibility !== 'hidden'; });
   const lines = [...g.querySelectorAll('.scatterlayer .js-line, .scatterlayer path.js-fill')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 1 || r.height > 1; });
   const bars = [...g.querySelectorAll('.barlayer .point path, .boxlayer path, .violinlayer path')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0.5 && r.height > 0.5; });
   const gl = g.querySelectorAll('.gl-container canvas, canvas.gl-canvas').length ? 1 : 0;
   const other = gl + g.querySelectorAll('.hm image, .heatmaplayer image, .contourlayer path, .sankey .sankey-link, .pielayer path, .funnelarea path, .scatterlayer .textpoint, .shapelayer path').length;
-  const tiny = points.filter(e => { const r = e.getBoundingClientRect(); return r.width < 3 && r.height < 3; }).length;
+  const tiny = points.filter(e => { const r = e.getBoundingClientRect(); return r.width < 3 && r.height < 3 && r.width > 0.5; }).length;
   return { W: fr.width, H: fr.height, items, ann: ann.map(e => ({ name: txt(e).slice(0, 30), ...box(e) })), ticks,
            minFont: fonts.length ? Math.min(...fonts) : 12, marks: points.length + lines.length + bars.length + other,
            points: points.length, tiny };
