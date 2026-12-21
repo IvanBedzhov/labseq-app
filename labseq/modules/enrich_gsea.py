@@ -5,9 +5,9 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from labseq import codegen, history, ui
 from labseq import plots as P
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis import heatmap as H
 from labseq.analysis import terms as T
 from labseq.analysis.enrichment import gsea_prerank
@@ -55,6 +55,8 @@ class EnrichGSEA(Module):
         if r.table.empty:
             return
         t = r.table
+        ui.analysis_code(f"gsea_{ui.slug(name)}", lambda: codegen.gsea(
+            name, res.ranking(by=gene_key(res, sets)), sets, history.last_params(ws, "gsea", name)))
         st.write(f"**{int((t['fdr'] < 0.25).sum())}** gene sets with FDR < 0.25 "
                  f"({int(((t['fdr'] < 0.25) & (t['NES'] > 0)).sum())} up, "
                  f"{int(((t['fdr'] < 0.25) & (t['NES'] < 0)).sum())} down in {res.settings.target}).")

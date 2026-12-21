@@ -92,7 +92,7 @@ def load_example_into(ws: Workspace, folder: Path, add: bool = True):
     files, mb = ME.scan_folder(folder)
     smp = pd.read_csv(folder / "samplesheet.csv", index_col=0)
     md = ME.load(files, smp, mb)
-    md.label = "Methylation"
+    md.label = "WGBS"
     md.genome_name = "Mouse mm10, chr11:90-106 Mb"
     md.source = "Example: mouse E16.5 liver vs forebrain whole-genome bisulfite sequencing (ENCODE)"
     C.use_builtin_genome(md, "mm10")
@@ -100,9 +100,7 @@ def load_example_into(ws: Workspace, folder: Path, add: bool = True):
     if fa.exists():
         md.genome_fasta = str(fa)
     finish(md)
-    ids = ws.datasets("meth")
-    dsid = ws.new_dataset_id("meth") if add and ids else ws.dataset_id("meth") if ids else "meth"
-    ws.set_chrom(dsid, md)
+    dsid, _dup = ws.place(md, add)
     _dmc, res = MA.dmc_dmr(md, "total", "group", "forebrain", "liver", min_cov=5, alpha=0.05, delta=20.0)
     res.label = "liver vs forebrain"
     reg = res.table[["chrom", "start", "end", "gene_name"]].rename(columns={"gene_name": "nearest_gene"})
@@ -227,12 +225,12 @@ class MethImport(Module):
         if md is None:
             return
         add = st.session_state.get("mimp_mode", "").startswith("Add")
-        ids = ws.datasets("meth")
-        dsid = ws.new_dataset_id("meth") if add and ids else ws.dataset_id("meth") if ids else "meth"
         md.label = (st.session_state.get("mimp_label") or "").strip()
-        md.source = f"{len(files)} files"
-        ws.set_chrom(dsid, md)
+        md.source = f"{len(files)} files: " + ", ".join(sorted(map(str, files))[:3])
+        dsid, dup = ws.place(md, add)
         ws.active["meth"] = dsid
+        if dup:
+            st.session_state["_dup_note"] = ws.dataset_label(dsid)
         st.rerun()
 
     def _folder(self, ws: Workspace) -> None:

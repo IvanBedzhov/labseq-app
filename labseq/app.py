@@ -46,7 +46,7 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
 
 # Sidebar groups (module id -> group). Plugins without an entry go to their own category.
 GROUPS = ["Home", "Data", "Quality control", "Differential expression", "Comparisons & modules",
-          "Enrichment & pathways", "Figures & report"]
+          "Enrichment & pathways", "Integration", "Figures & report"]
 GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_qc": "Quality control",
             "rnaseq_de": "Differential expression", "rna_browser": "Differential expression",
             "compare_de": "Comparisons & modules",
@@ -358,6 +358,20 @@ def update_notice() -> None:
             st.rerun()
 
 
+def sidebar_groups(mods: list[Module], assay: str) -> dict[str, list[Module]]:
+    """Sidebar sections of an assay in order: the assay's pages, then Integration (Transposable elements,
+    Integrate), then Figures & report always last (Ivan, 2026-12-21)."""
+    out: dict[str, list[Module]] = {g: [] for g in (GROUPS if assay == "rna" else METH_GROUPS if assay == "meth"
+                                                    else CHROM_GROUPS)}
+    for m in mods:
+        if not (assay in m.assays or m.id in SHARED):
+            continue
+        group = (METH_GROUP_OF.get(m.id) if assay == "meth" else None) or GROUP_OF.get(m.id, m.category)
+        out.setdefault(group, []).append(m)
+    out["Figures & report"] = out.pop("Figures & report")
+    return out
+
+
 def main() -> None:
     from labseq import net
 
@@ -401,19 +415,11 @@ def main() -> None:
         return page
 
     rna = ws.assay == "rna"
-    ui.PAGES.clear()
     meth = ws.assay == "meth"
-    sections: dict[str, list] = {g: [] for g in (GROUPS if rna else METH_GROUPS if meth else CHROM_GROUPS)}
-    for m in mods:
-        if not (ws.assay in m.assays or m.id in SHARED):
-            continue
-        group = (METH_GROUP_OF.get(m.id) if meth else None) or GROUP_OF.get(m.id, m.category)
-        if rna and m.id == "integrate":
-            group = "Comparisons & modules"
-        sections.setdefault(group, []).append(page_for(m))
-    sections["Figures & report"].append(
-        st.Page(lambda: library_page(mods, ws), title="Module library", icon=":material/extension:",
-                url_path="modules"))
+    ui.PAGES.clear()
+    sections: dict[str, list] = {g: [page_for(m) for m in ms] for g, ms in sidebar_groups(mods, ws.assay).items()}
+    sections["Figures & report"].append(st.Page(lambda: library_page(mods, ws), title="Module library",
+                                                icon=":material/extension:", url_path="modules"))
     nav = st.navigation({("" if g == "Home" else g): v for g, v in sections.items() if v})
     pending = st.session_state.pop("_open_page", None)  # a page of another assay, asked for before the switch
     if pending in ui.PAGES:

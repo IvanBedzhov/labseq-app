@@ -44,7 +44,10 @@ def open_page(module_id: str, **state: Any) -> None:
 
 
 FIGURE_FORMATS = (("svg", "image/svg+xml"), ("pdf", "application/pdf"), ("png", "image/png"),
-                  ("tiff", "image/tiff"))
+                  ("tiff", "image/tiff"))  # all formats (Figure studio); TIFF only there, for journals that ask
+PLOT_FORMATS = (("png", "image/png", ":material/image:", "PNG picture (slides, documents)"),
+                ("svg", "image/svg+xml", ":material/polyline:", "SVG: editable vector (Illustrator, Inkscape)"),
+                ("pdf", "application/pdf", ":material/picture_as_pdf:", "PDF: vector, text stays editable"))
 
 
 # Main section tabs as large, button-like tabs with icons (wet-lab users missed the small default tabs)
@@ -241,17 +244,16 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 1, 2, 2])
+    cols = st.columns([1, 1, 1, 3, 1, 3])
     if static is not None:
         from labseq.static_plots import to_bytes
 
-        for col, (fmt, mime) in zip(cols[:4], FIGURE_FORMATS, strict=True):
+        for col, (fmt, mime, icon, tip) in zip(cols[:3], PLOT_FORMATS, strict=True):
             col.download_button(fmt.upper(), data=lambda f=fmt: to_bytes(static(), f), file_name=f"{name}.{fmt}",
-                                mime=mime, key=f"dl_{fmt}_{key}", icon=":material/download:", width="stretch",
-                                help="Publication export using the settings in the Figure studio"
-                                if fmt == "svg" else None)
+                                mime=mime, key=f"dl_{fmt}_{key}", icon=icon, width="stretch",
+                                help=tip + ". Uses the settings in the Figure studio (TIFF is there too).")
     old = ws.report.get(key)
-    if cols[4].button("Update in report" if old else "Add to report", key=f"rep_{key}",
+    if cols[3].button("Update in report" if old else "Add to report", key=f"rep_{key}",
                       icon=":material/sync:" if old else ":material/add:", width="stretch",
                       help=(f"In the report since {old.added:%H:%M}, as it looked then. Press to replace it with the "
                             "figure as it is now (data and options)." if old else
@@ -260,9 +262,88 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
                                          text=caption, kind=kind or ""))
         st.rerun()
     if kind:
-        with cols[5].popover("Appearance", icon=":material/tune:", width="stretch"):
+        with cols[4].popover("", icon=":material/palette:", width="stretch", help="Appearance: colours, sizes, "
+                             "fonts of this kind of plot"):
             appearance_controls(ws, kind, f"ap_{key}")
+    make = st.session_state.get(_CODE_KEY)
+    if make is not None:
+        code_buttons(f"fig_{key}", make, cols[5], labels=True)
     return event
+
+
+# --------------------------------------------------------------------------- show code (transparency)
+
+_CODE_KEY = "_analysis_code"
+CODE_BUTTONS = ((False, ":material/code:", "Code", "The Python and R code that reproduces this analysis, with the "
+                 "exact settings and data of this run."),
+                (True, ":material/description:", "Code + comments", "The same code with plain-language explanations "
+                 "of each step and setting, the tools with their versions, and references."))
+
+
+def analysis_code(key: str, make: Callable[[], Any]) -> None:
+    """'Code' and 'Code + comments' buttons for the analysis shown below; plots of it get them too.
+
+    ``make`` returns a :class:`labseq.codegen.Script`; it runs only when a button is pressed."""
+    st.session_state[_CODE_KEY] = make
+    code_buttons(key, make, st.columns([1, 1, 4])[:2])
+
+
+def end_analysis_code() -> None:
+    """Plots after this point belong to no analysis (no code buttons under them)."""
+    st.session_state.pop(_CODE_KEY, None)
+
+
+def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None) -> None:
+    """Two icon buttons that open the code dialog; ``where`` is a column or a pair of columns."""
+    if where is None or not isinstance(where, (list, tuple)):
+        box = where if where is not None else st
+        cs = box.columns(2, gap="small")
+    else:
+        cs = where
+    for col, (comments, icon, label, tip) in zip(cs, CODE_BUTTONS, strict=True):
+        wide = isinstance(where, (list, tuple)) if labels is None else labels
+        if col.button(label if wide else "", key=f"code_{int(comments)}_{key}", icon=icon, width="stretch",
+                      help=tip):
+            st.session_state.pop(f"_cs_{key}", None)
+            _code_dialog(key, make, comments)
+
+
+@st.dialog("Code that reproduces this analysis", width="large")
+def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
+    from labseq import codegen
+
+    cache = f"_cs_{key}"
+    try:
+        script = st.session_state.get(cache) or make()
+    except Exception as e:  # noqa: BLE001 - shown as a note
+        if os.environ.get("LABSEQ_STRICT"):
+            raise
+        problem(e, what="The code for this analysis could not be written")
+        return
+    st.session_state[cache] = script
+    st.markdown(f"**{script.title}**")
+    with_comments = st.toggle("Explain each step (comments, tools, versions, references)", comments,
+                              key=f"cd_com_{key}")
+    st.caption("Python uses the same libraries as the app and gives the same numbers. R is the usual Bioconductor "
+               "way, for comparison: close, not identical. Download everything to get the input data too.")
+    stem = codegen._stem(script.title)
+    py, r = codegen.text(script.python, with_comments), codegen.text(script.r, with_comments)
+    t = st.tabs(["Python", "R"])
+    t[0].code(py, language="python", height=420)
+    t[1].code(r, language="r", height=420)
+    c = st.columns(4)
+    c[0].download_button("Python", py, file_name=f"{stem}.py", mime="text/x-python", icon=":material/download:",
+                         key=f"cd_py_{key}", width="stretch", on_click="ignore", help="The .py script")
+    c[1].download_button("Notebook", codegen.notebook(py), file_name=f"{stem}.ipynb", mime="application/json",
+                         icon=":material/download:", key=f"cd_nb_{key}", width="stretch", on_click="ignore",
+                         help="A Jupyter notebook, one cell per step")
+    c[2].download_button("R", r, file_name=f"{stem}.R", mime="text/plain", icon=":material/download:",
+                         key=f"cd_r_{key}", width="stretch", on_click="ignore", help="The R script")
+    c[3].download_button("Everything", lambda: codegen.bundle(script, with_comments), file_name=f"{stem}.zip",
+                         mime="application/zip", icon=":material/folder_zip:", key=f"cd_zip_{key}",
+                         width="stretch", type="primary", on_click="ignore",
+                         help="Zip: Python, notebook, R and the input files of this run (" +
+                         ", ".join(script.inputs) + ")")
 
 
 # --------------------------------------------------------------------------- appearance
@@ -1171,6 +1252,7 @@ def safe_render(module, ws) -> None:
     """Run a page; on an unexpected error show :func:`explain_error` instead of a red traceback."""
     from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
 
+    st.session_state.pop(_CODE_KEY, None)
     try:
         module.render(ws)
     except ScriptControlException:

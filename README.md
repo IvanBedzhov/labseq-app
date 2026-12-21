@@ -78,6 +78,7 @@ first time you load it.
 | **Projects** | Sidebar *Project*: save everything (data, results, gene lists, figures, settings) in one `.iblabseq` file, in a folder you choose (remembered for next time), and open it later from that folder to continue. |
 | **References** | The bottom of every page lists the papers behind its tools, with DOI links; the Methods text cites them too. |
 | **Saved views** | Save the style, gene lists and plot settings to a small file (sidebar, *Views*) that labmates open after loading the same data. |
+| **Show code** | *Code* and *Code + comments* buttons on each analysis: the Python script that reproduces the run (same libraries, same numbers) and the R / Bioconductor equivalent, with plain-language comments, tool versions and references if you like; download as .py, notebook, .R or a zip with the input data. |
 | **Report & export** | Every figure as SVG / PDF / PNG / TIFF, tables as CSV / Excel, a single-file HTML report, a zip of everything, and a detailed methods section with references, written from the analyses you ran. Also a PDF report and one Excel workbook with a sheet per analysis; the Methods text covers batch correction, chromatin analyses and promoter motifs with versions and references. |
 | **Analysis history** | Every analysis with its settings and outcome; re-run one on the current data (after excluding a sample or correcting a batch) or reopen its page with the same settings. |
 | **Help** | Undo / Reset on settings panels, and a notice when a newer version is on GitHub (once a day, can be switched off). |

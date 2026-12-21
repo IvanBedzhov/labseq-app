@@ -35,7 +35,7 @@ def main(base):
     print("versions:", [v["label"] for v in st["versions"]], "| platform:", st["platform_label"])
     print("plan:", json.dumps(st["plan"]))
     assert st["uv"], "uv not found"
-    assert {m["id"] for m in st["plan"]["modules"]} == {"rna", "chromatin", "integrate"}
+    assert {m["id"] for m in st["plan"]["modules"]} == {"rna", "chromatin", "methylation", "integrate"}
     get(base + "/config", {"examples": True})
     r = get(base + "/start", {})
     assert r.get("ok"), r

@@ -265,8 +265,21 @@ def builtin(build: str, progress=None) -> Repeats:
                 progress(0.05 + 0.7 * got / total, f"Downloading RepeatMasker ({got >> 20} of {total >> 20} MB)")
     if progress:
         progress(0.8, "Reading the table")
-    rep = Repeats(tidy(_from_ucsc(pd.read_csv(tmp, sep="\t", header=None, low_memory=False))),
-                  source=f"RepeatMasker ({build}, UCSC)", build=build)
+    try:
+        if tmp.read_bytes()[:2] != b"\x1f\x8b":  # a proxy / error page instead of the gzipped table
+            raise RepeatError("The download did not return the RepeatMasker table (a network filter or proxy may "
+                              "have answered instead).")
+        t = read(tmp)  # gzip is recognised from the content (the temporary file has no .gz ending)
+        rep = Repeats(tidy(t), source=f"RepeatMasker ({build}, UCSC)", build=build)
+    except (ValueError, OSError, EOFError, KeyError, IndexError) as e:
+        tmp.unlink(missing_ok=True)
+        if isinstance(e, RepeatError):
+            raise
+        raise RepeatError(f"The downloaded RepeatMasker table could not be read ({e}). Try again, or load the "
+                          "file itself (rmsk.txt.gz from UCSC).") from e
+    if rep.table.empty:
+        tmp.unlink(missing_ok=True)
+        raise RepeatError("The downloaded RepeatMasker table has no transposable elements.")
     with open(out, "wb") as f:
         pickle.dump(rep, f, protocol=pickle.HIGHEST_PROTOCOL)
     tmp.unlink(missing_ok=True)

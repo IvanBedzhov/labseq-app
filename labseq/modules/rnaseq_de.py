@@ -7,10 +7,10 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from labseq import codegen, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis.deseq import ENGINES, SHRINK_METHODS, TESTS, DEResult, DESettings, all_pairs, run_de
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
@@ -88,6 +88,7 @@ class RnaseqDE(Module):
         if res is not None:
             st.divider()
             self._results(ws, res, factors)
+            ui.end_analysis_code()
 
     # ------------------------------------------------------------------ setup
     def _setup(self, ws: Workspace, factors: list[str]) -> None:
@@ -225,6 +226,7 @@ class RnaseqDE(Module):
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
+        ui.analysis_code(f"de_{key}", lambda: codegen.deseq(res, ws.counts.counts))
 
         names = ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene plots", "Diagnostics"]
         if s.test == "lrt":

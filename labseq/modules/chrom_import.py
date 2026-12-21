@@ -91,10 +91,11 @@ class ChromImport(Module):
     @staticmethod
     def _store(ws: Workspace, assay: str, cd: C.ChromData) -> None:
         add = st.session_state.get(f"cimp_mode_{assay}", "").startswith("Add")
-        dsid = ws.new_dataset_id(assay) if add else ws.dataset_id(assay)
         label = (st.session_state.get(f"cimp_label_{assay}") or "").strip()
         cd.label = label or (cd.label if cd.label else "")
-        ws.set_chrom(dsid, cd)
+        dsid, dup = ws.place(cd, add)
+        if dup:
+            st.session_state["_dup_note"] = ws.dataset_label(dsid)
 
     # ------------------------------------------------------------------ sources
     def _folder(self, ws: Workspace, assay: str) -> None:

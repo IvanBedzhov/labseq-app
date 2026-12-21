@@ -89,6 +89,14 @@ def _top(obj: Any, n: int = 5) -> list[str]:
     return []
 
 
+def last_params(ws, kind: str, name: str) -> dict:
+    """Settings of the latest history entry for result ``name`` of ``kind`` ({} if none)."""
+    for e in reversed(entries(ws)):
+        if e.get("kind") == kind and e.get("name") == name:
+            return dict(e.get("params") or {})
+    return {}
+
+
 def record(ws, kind: str, name: str, obj: Any = None, summary: str = "", settings: dict | None = None) -> None:
     page = ws.ui.get("page_id", "")
     params = _params(obj)

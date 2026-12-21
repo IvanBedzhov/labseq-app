@@ -74,14 +74,88 @@ class Workspace:
             n += 1
         return f"{assay}-{n}"
 
+    @staticmethod
+    def describe(cd) -> str:
+        """What a dataset holds, for its name: the user's name (or the example's), the groups compared, the marks
+        (methylation) and 'example' for the bundled data, e.g. 'WGBS, liver vs forebrain (example)'."""
+        from labseq.core.chromatin import ASSAY_SHORT
+
+        a = getattr(cd, "assay", "")
+        name = (getattr(cd, "label", "") or "").strip()
+        if name and getattr(cd, "user_named", False):  # renamed by the user: their name only
+            return name
+        if name and ASSAY_SHORT.get(a, "").lower().startswith(name.lower()):
+            name = ""
+        smp = getattr(cd, "samples", None)
+        groups = []
+        if smp is not None and "group" in getattr(smp, "columns", []):
+            groups = list(dict.fromkeys(smp["group"].astype(str)))
+        what = " vs ".join(groups[:3]) + (f" + {len(groups) - 3} more" if len(groups) > 3 else "") if groups else ""
+        if a == "meth" and smp is not None and "mark" in smp:
+            marks = {"total": "5mC+5hmC", "5hmC": "5hmC", "5mC": "5mC"}
+            mk = ", ".join(marks.get(m, m) for m in dict.fromkeys(smp["mark"].astype(str)))
+            what = f"{what} ({mk})" if what else mk
+        parts = [x for x in (name, what) if x]
+        text = ", ".join(parts) or (str(getattr(cd, "source", "")) or "")[:40]
+        if str(getattr(cd, "source", "")).startswith("Example"):
+            text += " · example"
+        return text
+
     def dataset_label(self, dsid: str) -> str:
         from labseq.core.chromatin import ASSAY_SHORT
 
         cd = self.chrom.get(dsid)
         a = getattr(cd, "assay", dsid.split("-")[0])
-        name = getattr(cd, "label", "") or ""
-        return f"{ASSAY_SHORT.get(a, a)}: {name}" if name and name != ASSAY_SHORT.get(a) else (ASSAY_SHORT.get(a, a) + (
-            f" ({dsid.split('-')[1]})" if "-" in dsid else ""))
+        text = self.describe(cd) if cd is not None else ""
+        label = f"{ASSAY_SHORT.get(a, a)}: {text}" if text else ASSAY_SHORT.get(a, a)
+        same = [d for d in self.datasets(a) if d != dsid and d in self.chrom
+                and self.describe(self.chrom[d]) == text]
+        if same:  # two datasets that read the same: number them so they can be told apart
+            label += f" #{self.datasets(a).index(dsid) + 1}"
+        return label
+
+    @staticmethod
+    def _fingerprint(data) -> tuple:
+        smp = getattr(data, "samples", None)
+        n = 0
+        for attr in ("cpg", "consensus", "counts"):
+            v = getattr(data, attr, None)
+            if v is not None and hasattr(v, "shape"):
+                n = int(v.shape[0])
+                break
+        return (getattr(data, "assay", ""), str(getattr(data, "source", "")),
+                tuple(map(str, smp.index)) if smp is not None else (), n)
+
+    def same_data(self, data) -> str | None:
+        """The dataset id that already holds the same data (same assay, source, samples and size), if any."""
+        fp = self._fingerprint(data)
+        for d, v in self.chrom.items():
+            if self._fingerprint(v) == fp:
+                return d
+        return None
+
+    def place(self, data, add: bool) -> tuple[str, bool]:
+        """Store new chromatin / methylation data: as another dataset (``add``) or in place of the shown one.
+        Loading the same data twice replaces the copy instead of adding it again. Returns (dataset id, was it
+        already loaded)."""
+        a = getattr(data, "assay", "")
+        dup = self.same_data(data)
+        if dup is not None:
+            dsid = dup
+            old = self.chrom[dup]
+            if getattr(old, "user_named", False):  # keep the name the user gave it
+                data.label, data.user_named = old.label, True
+        elif add and self.datasets(a):
+            dsid = self.new_dataset_id(a)
+        else:
+            dsid = self.dataset_id(a) if self.datasets(a) else a
+        self.set_chrom(dsid, data)
+        return dsid, dup is not None
+
+    def rename_dataset(self, dsid: str, name: str) -> None:
+        if dsid in self.chrom and name.strip():
+            self.chrom[dsid].label = name.strip()
+            self.chrom[dsid].user_named = True
 
     def chrom_data(self, dsid: str | None = None):
         return self.chrom.get(dsid or self.dataset_id())

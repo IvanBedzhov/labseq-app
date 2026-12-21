@@ -234,17 +234,39 @@ def _on_dataset() -> None:
 
 
 def dataset_switch(ws: Workspace) -> None:
-    """When an assay has several datasets (e.g. two ChIP-seq marks), choose which one the pages show."""
+    """Which dataset of the assay the pages show (when there are several), with rename / remove."""
+    dup = st.session_state.pop("_dup_note", None)
+    if dup:
+        st.toast(f"This data was already loaded ({dup}): the copy was replaced, not added a second time.",
+                 icon=":material/content_copy:")
     ids = ws.datasets()
-    if len(ids) < 2:
+    if not ids:
         return
     cur = ws.dataset_id()
-    st.session_state["_ws_for_switch"] = ws
-    if st.session_state.get("dataset_pick") != cur:
-        st.session_state["dataset_pick"] = cur
-    st.selectbox("Dataset", ids, key="dataset_pick", format_func=ws.dataset_label, on_change=_on_dataset,
-                 label_visibility="collapsed", help="This assay has several datasets loaded; pick the one to show. "
-                 "Add more on the Import page.")
+    c = st.columns([5, 1])
+    if len(ids) >= 2:
+        st.session_state["_ws_for_switch"] = ws
+        if st.session_state.get("dataset_pick") != cur:
+            st.session_state["dataset_pick"] = cur
+        c[0].selectbox("Dataset", ids, key="dataset_pick", format_func=ws.dataset_label, on_change=_on_dataset,
+                       label_visibility="collapsed", help="This assay has several datasets loaded; pick the one to "
+                       "show. Add more on the Import page.")
+    else:
+        c[0].caption(ws.dataset_label(cur))
+    with c[1].popover("", icon=":material/edit:", help="Rename or remove this dataset"):
+        cd = ws.chrom[cur]
+        st.caption(f"**{ws.dataset_label(cur)}**  \n{getattr(cd, 'source', '')}")
+        name = st.text_input("Name", value=getattr(cd, "label", "") or "", key=f"ds_name_{cur}",
+                             placeholder="e.g. H3K27ac KO vs WT")
+        b = st.columns(2)
+        if b[0].button("Rename", key=f"ds_rename_{cur}", icon=":material/check:", width="stretch"):
+            ws.rename_dataset(cur, name)
+            st.rerun()
+        if b[1].button("Remove", key=f"ds_remove_{cur}", icon=":material/delete:", width="stretch",
+                       help="Removes this dataset and its results from the session (your files are not touched)."):
+            ws.drop_chrom(cur)
+            ws.active.pop(getattr(cd, "assay", ""), None)
+            st.rerun()
 
 
 def summary_line(cd: ChromData) -> str:

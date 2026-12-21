@@ -1,5 +1,15 @@
 # What's new
 
+## 0.8.0 (December 2026)
+- **Show the code** of an analysis (for transparency and for methods sections): two small buttons on differential expression, differential peaks, differential methylation, GO enrichment, GSEA and TE expression, and under their plots. *Code* gives the Python script that reproduces the run with the exact settings and samples (it uses the same libraries as the app, so it gives the same numbers) and the R / Bioconductor equivalent (DESeq2, limma-voom, methylKit, clusterProfiler, fgsea) for comparison. *Code + comments* adds plain-language explanations of each step and setting, the tools with their versions, and the references with DOIs. Download as .py, Jupyter notebook or .R, or *Everything* as a zip with the input data of that run.
+- **Differential methylation**: *Volcano* and *Heatmap* are now separate tabs. The volcano has its own colour cut-offs and labels; the heatmap can show the top, most changed, hyper- or hypomethylated regions, the ones you selected or a gene list, as % methylation, row z-score or difference from the row mean, with group means, clustering of regions and samples, hyper / hypo blocks and row labels.
+- **Dataset names** say what is in them (for example "Methylation: WGBS, forebrain vs liver (5mC+5hmC) · example") instead of "Methylation (2)". Rename or remove a dataset with the pencil next to its name. Loading the same data twice replaces the copy and says so.
+- **Side panel order**: the pages of each data type, then *Transposable elements* and *Integrate*, then *Figures & report* always last.
+- **Plot downloads** are now small PNG, SVG and PDF buttons with tips; the *Appearance* button is a palette icon. TIFF moved to the *Figure studio* (for journals that ask for it). *Add to report* is unchanged.
+
+## 0.7.1 (December 2026)
+- **Transposable elements**: the built-in RepeatMasker table (mm10, mm39, hg38) failed to load after downloading ("Error tokenizing data"). It now loads; if a download is blocked or broken, the page says so and offers loading the file instead.
+
 ## 0.7.0 (December 2026)
 - **DNA methylation: many more views.**
   - *Quality control*: violin / density plots of methylation levels, MDS next to PCA, and a clustered heatmap of the most variable 1 kb windows.

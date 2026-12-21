@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import matplotlib
+import matplotlib.patches  # noqa: F401
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -190,41 +192,110 @@ def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=Non
     return fig
 
 
-@ST.styled("heatmap", after=P._tag)
-def meth_heatmap(beta: pd.DataFrame, groups: pd.Series, title: str = "") -> go.Figure:
-    """% methylation per region (rows, clustered) and sample (columns, by group): 0 = blue, 100 = red."""
+HEAT_SCALES = {"pct": "% methylation (0-100)", "z": "Row z-score", "centred": "Difference from the row mean"}
+
+
+def _heat_prep(beta: pd.DataFrame, groups: pd.Series, scale: str = "pct", cluster_rows: bool = True,
+               cluster_cols: bool = False, means: bool = False, row_split: pd.Series | None = None):
+    """Matrix to draw (rows x columns), the column groups and the row annotation, with the heatmap options."""
     b = beta.dropna(thresh=max(2, beta.shape[1] // 2))
     if b.empty:
         raise ValueError("No region has values in enough samples.")
-    order = P._cluster_order(b.fillna(b.mean(axis=1).mean()).to_numpy()) if len(b) > 2 else list(range(len(b)))
-    b = b.iloc[order]
-    cols = sorted(b.columns, key=lambda c: (str(groups.get(c, "")), str(c)))
+    g = groups.astype(str).reindex(b.columns)
+    if means:
+        b = b.T.groupby(g.to_numpy()).mean().T
+        g = pd.Series(b.columns.astype(str), index=b.columns)
+    cols = sorted(b.columns, key=lambda c: (str(g.get(c, "")), str(c)))
     b = b[cols]
-    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=[str(c) for c in cols], y=list(b.index.astype(str)),
-                               zmin=0, zmax=100, colorscale="RdBu_r", colorbar=dict(title="% meth"),
-                               hovertemplate="%{y}<br>%{x}: %{z:.0f} %<extra></extra>"))
-    gc = _gc(groups.astype(str).reindex(cols))
-    fig.add_trace(go.Scatter(x=[str(c) for c in cols], y=[None] * len(cols), mode="markers", showlegend=False))
+    if scale == "z":
+        sd = b.std(axis=1).replace(0, np.nan)
+        b = b.sub(b.mean(axis=1), axis=0).div(sd, axis=0)
+    elif scale == "centred":
+        b = b.sub(b.mean(axis=1), axis=0)
+    filled = b.fillna(b.mean(axis=1).mean() if scale == "pct" else 0).to_numpy()
+    rs = row_split.reindex(b.index).fillna("") if row_split is not None else None
+    if cluster_rows and len(b) > 2:
+        if rs is not None:  # cluster within each block (e.g. hyper, then hypo)
+            order = []
+            for lvl in pd.unique(rs):
+                idx = np.flatnonzero((rs == lvl).to_numpy())
+                sub = filled[idx]
+                order += list(idx[P._cluster_order(sub)] if len(idx) > 2 else idx)
+        else:
+            order = P._cluster_order(filled)
+        b = b.iloc[order]
+    elif rs is not None:
+        b = b.loc[rs.sort_values(kind="stable").index]
+    if cluster_cols and b.shape[1] > 2:
+        b = b.iloc[:, P._cluster_order(np.nan_to_num(b.to_numpy().T))]
+    rs = rs.reindex(b.index) if rs is not None else None
+    return b, g, rs
+
+
+def _heat_limits(scale: str, b: pd.DataFrame):
+    if scale == "pct":
+        return 0.0, 100.0, "% meth"
+    lim = float(np.nanquantile(np.abs(b.to_numpy()), 0.98)) if np.isfinite(b.to_numpy()).any() else 1.0
+    return -(lim or 1.0), (lim or 1.0), ("z-score" if scale == "z" else "Δ from mean (%)")
+
+
+@ST.styled("heatmap", after=P._tag)
+def meth_heatmap(beta: pd.DataFrame, groups: pd.Series, title: str = "", scale: str = "pct",
+                 cluster_rows: bool = True, cluster_cols: bool = False, means: bool = False,
+                 row_split: pd.Series | None = None, labels: bool | None = None) -> go.Figure:
+    """% methylation per region (rows) and sample or group mean (columns): 0 = blue, 100 = red. Options: row
+    z-score / centring, clustering of rows (within ``row_split`` blocks, e.g. hyper / hypo) and columns, group
+    means, row labels."""
+    b, g, rs = _heat_prep(beta, groups, scale, cluster_rows, cluster_cols, means, row_split)
+    cols = list(b.columns)
+    lo, hi, cb = _heat_limits(scale, b)
+    x = [str(c) for c in cols]
+    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=x, y=list(b.index.astype(str)), zmin=lo, zmax=hi,
+                               colorscale="RdBu_r", colorbar=dict(title=cb),
+                               hovertemplate="%{y}<br>%{x}: %{z:.1f}<extra></extra>"))
+    gc = _gc(g.reindex(cols))
+    fig.add_trace(go.Scatter(x=x, y=[None] * len(cols), mode="markers", showlegend=False))
     for i, c in enumerate(cols):
         fig.add_shape(type="rect", xref="x", yref="paper", x0=i - 0.5, x1=i + 0.5, y0=1.0, y1=1.03,
-                      fillcolor=gc.get(str(groups.get(c)), "#999999"), line=dict(width=0))
-    fig.update_yaxes(showticklabels=len(b) <= 60)
-    return P._layout(fig, title or "Methylation of the changed regions", height=min(900, 260 + 6 * len(b)))
+                      fillcolor=gc.get(str(g.get(c)), "#999999"), line=dict(width=0))
+    for lvl, col in zip(dict.fromkeys(g.reindex(cols).astype(str)), [gc[k] for k in dict.fromkeys(
+            g.reindex(cols).astype(str))], strict=True):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=lvl,
+                                 marker=dict(color=col, size=10, symbol="square")))
+    if rs is not None:
+        rc = {"hyper": UP, "hypo": DOWN}
+        ys = list(b.index.astype(str))
+        for lvl in pd.unique(rs):
+            idx = [ys[i] for i in np.flatnonzero((rs == lvl).to_numpy())]
+            fig.add_trace(go.Scatter(x=[-0.9] * len(idx), y=idx, mode="markers", name=str(lvl),
+                                     marker=dict(symbol="square", size=8, color=rc.get(str(lvl), "#999999")),
+                                     hoverinfo="skip"))
+    show = labels if labels is not None else len(b) <= 60
+    fig.update_yaxes(showticklabels=show, autorange="reversed")
+    return P._layout(fig, title or "Methylation of the changed regions", height=min(1200, 280 + 7 * len(b)))
 
 
 @ST.styled("heatmap", after=S._finish)
-def s_meth_heatmap(beta, groups, title=""):
-    b = beta.dropna(thresh=max(2, beta.shape[1] // 2))
-    order = P._cluster_order(b.fillna(b.mean(axis=1).mean()).to_numpy()) if len(b) > 2 else list(range(len(b)))
-    b = b.iloc[order]
-    cols = sorted(b.columns, key=lambda c: (str(groups.get(c, "")), str(c)))
-    b = b[cols]
-    fig, ax = S._subplots((max(3, 0.4 * len(cols) + 1.5), 4.5))
-    im = ax.imshow(b.to_numpy(), aspect="auto", cmap="RdBu_r", vmin=0, vmax=100, interpolation="nearest")
+def s_meth_heatmap(beta, groups, title="", scale="pct", cluster_rows=True, cluster_cols=False, means=False,
+                   row_split=None, labels=None):
+    b, g, rs = _heat_prep(beta, groups, scale, cluster_rows, cluster_cols, means, row_split)
+    cols = list(b.columns)
+    lo, hi, cb = _heat_limits(scale, b)
+    fig, ax = S._subplots((max(3, 0.4 * len(cols) + 1.8), 4.5))
+    im = ax.imshow(b.to_numpy(), aspect="auto", cmap="RdBu_r", vmin=lo, vmax=hi, interpolation="nearest")
+    gc = _gc(g.reindex(cols))
+    for i, c in enumerate(cols):
+        ax.add_patch(matplotlib.patches.Rectangle((i - 0.5, -0.5 - max(1, len(b) * 0.03)), 1, max(1, len(b) * 0.03),
+                                                  color=gc.get(str(g.get(c)), "#999999"), clip_on=False))
+    if rs is not None:
+        rc = {"hyper": UP, "hypo": DOWN}
+        for i, v in enumerate(rs.astype(str)):
+            ax.add_patch(matplotlib.patches.Rectangle((-0.5 - 0.6, i - 0.5), 0.5, 1, color=rc.get(v, "#999999"),
+                                                      clip_on=False))
     ax.set_xticks(range(len(cols)), [str(c) for c in cols], rotation=60, ha="right")
-    ax.set_yticks([] if len(b) > 60 else range(len(b)), [] if len(b) > 60 else list(b.index.astype(str)),
-                  fontsize="xx-small")
-    fig.colorbar(im, ax=ax, label="% methylation", shrink=0.6)
+    show = labels if labels is not None else len(b) <= 60
+    ax.set_yticks(range(len(b)) if show else [], list(b.index.astype(str)) if show else [], fontsize="xx-small")
+    fig.colorbar(im, ax=ax, label=cb, shrink=0.6)
     S._title(ax, title or "Methylation of the changed regions")
     return fig
 

@@ -3,14 +3,15 @@ between two groups with replicates."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
+from labseq import codegen, ui
 from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import static_plots as S
-from labseq import ui
 from labseq.analysis import methylation as MA
 from labseq.core import methylation as ME
 from labseq.core.registry import Module
@@ -90,6 +91,7 @@ class MethDiff(Module):
         names = list(res_store)
         name = st.selectbox("Result", names, index=len(names) - 1, key="mdiff_pick")
         self._show(ws, md, res_store[name])
+        ui.end_analysis_code()
 
     # ------------------------------------------------------------------ run
     def _run(self, ws, md: ME.MethData, groups: list[str]) -> None:
@@ -157,13 +159,16 @@ class MethDiff(Module):
                        "coverage or CpG minimum, or pick another region type.", what="Nothing tested")
             return
         key = f"mdiff_{ui.slug(res.name)[:50]}"
+        ui.analysis_code(key, lambda: codegen.methylation(res, md))
         sig = res.significant()
-        names = ["Volcano & heatmap", "Δ vs mean", "Along the genome", "Sizes", "Where they are",
+        names = ["Volcano", "Heatmap", "Δ vs mean", "Along the genome", "Sizes", "Where they are",
                  "GO near them", "Compare results"]
         tabs = dict(zip(names, ui.tabs(names, key="mdiff_tabs"), strict=True))
         picked: list[str] = []
-        with tabs["Volcano & heatmap"], ui.guarded("Volcano & heatmap"):
+        with tabs["Volcano"], ui.guarded("Volcano"):
             picked = self._volcano(ws, md, res, sig, key)
+        with tabs["Heatmap"], ui.guarded("Heatmap"):
+            self._heatmap(ws, md, res, sig, key, picked)
         with tabs["Δ vs mean"], ui.guarded("Δ vs mean"):
             ev = ui.figure(ws, f"{key}_ma", MP.delta_ma(t, s.alpha, s.lfc_threshold, res.name),
                            lambda: MP.s_delta_ma(t, s.alpha, s.lfc_threshold, res.name), section=SECTION,
@@ -187,6 +192,7 @@ class MethDiff(Module):
                               title=f"CpGs per region: {res.name}")
         with tabs["Where they are"], ui.guarded("Where they are"):
             self._features(ws, md, res, key)
+        ui.end_analysis_code()  # GO and comparisons are other analyses
         with tabs["GO near them"], ui.guarded("GO near them"):
             self._go(ws, md, res, sig, key)
         with tabs["Compare results"], ui.guarded("Compare results"):
@@ -213,40 +219,95 @@ class MethDiff(Module):
 
     def _volcano(self, ws, md, res, sig, key) -> list[str]:
         t, s = res.table, res.settings
-        c = st.columns(2)
-        with c[0]:
-            o = st.columns([1, 2])
-            n_lab = o[0].slider("Labels", 0, 40, 10, key=f"{key}_nlab")
-            with o[1]:
-                ui.label_box(f"{key}_lab", "Also label (genes)")
-            hl: dict[str, list[str]] = {}
-            with st.expander("Highlight gene lists", icon=":material/format_color_fill:"):
-                names = t["gene_name"].astype(str)
-                got = ui.gene_list_input(ws, f"{key}_hl", pd.Series(names.to_numpy(), index=names.to_numpy()),
-                                         allow_sets=False)
-                hl = {k_: [str(x) for x in v] for k_, v in got.items()}
-                dim = st.toggle("Grey out the other regions", key=f"{key}_dim", disabled=not hl)
-            labels = ui.parse_list(st.session_state.get(f"{key}_lab", ""))
-            ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab, hl, labels,
-                                                            dim),
-                           lambda: MP.s_dm_volcano(t, s.alpha, s.lfc_threshold, res.name, n_lab, hl, labels, dim),
-                           section=SECTION, title=f"Volcano: {res.name}", select=True,
-                           caption=f"Right: more methylated in {s.target}; left: less. Lasso points to save them.")
-        with c[1]:
-            top = st.slider("Regions in the heatmap", 10, 500, 100, 10, key=f"{key}_ntop")
-            b = res.normalized.loc[sig.reindex(sig["pvalue"].sort_values().index[:top].tolist()).index] \
-                if len(sig) else res.normalized.iloc[:0]
-            if len(b) >= 2:
-                b.index = [f"{t.loc[i, 'gene_name']}" if str(t.loc[i, "gene_name"]) != str(i) else str(i)
-                           for i in b.index]
-                grp = res.samples["group"].astype(str)
-                ui.figure(ws, f"{key}_heat", MP.meth_heatmap(b, grp, f"Top changed: {res.name}"),
-                          lambda: MP.s_meth_heatmap(b, grp, f"Top changed: {res.name}"), section=SECTION,
-                          title=f"Heatmap: {res.name}",
-                          caption="% methylation per sample (0 blue, 100 red), regions clustered.")
-            else:
-                st.caption("Fewer than two changed regions: no heatmap.")
+        c = st.columns([1, 1, 1, 2])
+        n_lab = c[0].slider("Labels (top regions)", 0, 60, 10, key=f"{key}_nlab")
+        alpha = c[1].select_slider("Colour if adjusted p below", [0.001, 0.01, 0.05, 0.1, 0.2],
+                                   value=s.alpha if s.alpha in (0.001, 0.01, 0.05, 0.1, 0.2) else 0.05,
+                                   key=f"{key}_valpha", help="Only changes the colours of this plot, not the result.")
+        delta = c[2].slider("and |Δ| at least (%)", 0, 50, int(s.lfc_threshold), key=f"{key}_vdelta",
+                            help="Only changes the colours of this plot, not the result.")
+        with c[3]:
+            ui.label_box(f"{key}_lab", "Also label (genes)")
+        hl: dict[str, list[str]] = {}
+        dim = False
+        with st.expander("Highlight gene lists", icon=":material/format_color_fill:"):
+            names = t["gene_name"].astype(str)
+            got = ui.gene_list_input(ws, f"{key}_hl", pd.Series(names.to_numpy(), index=names.to_numpy()),
+                                     allow_sets=False)
+            hl = {k_: [str(x) for x in v] for k_, v in got.items()}
+            dim = st.toggle("Grey out the other regions", key=f"{key}_dim", disabled=not hl)
+        labels = ui.parse_list(st.session_state.get(f"{key}_lab", ""))
+        ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim),
+                       lambda: MP.s_dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim),
+                       section=SECTION, title=f"Volcano: {res.name}", select=True,
+                       caption=f"Right: more methylated in {s.target}; left: less. Lasso or box points to save "
+                               "them or to show them in the heatmap.")
         return P.selected_gene_ids(ev) if ev is not None else []
+
+    HEAT_ROWS = {"top": "Most significant", "delta": "Largest |Δ|", "hyper": "Hypermethylated only",
+                 "hypo": "Hypomethylated only", "picked": "Points picked on the volcano", "list": "A gene list"}
+
+    def _heatmap(self, ws, md, res, sig, key, picked) -> None:
+        t = res.table
+        c = st.columns([2, 1, 2])
+        rows = c[0].selectbox("Regions", list(self.HEAT_ROWS), format_func=self.HEAT_ROWS.get, key=f"{key}_hrows")
+        top = c[1].number_input("How many", 5, 2000, 100, 10, key=f"{key}_ntop")
+        scale = c[2].radio("Values", list(MP.HEAT_SCALES), format_func=MP.HEAT_SCALES.get, horizontal=True,
+                           key=f"{key}_hscale",
+                           help="Row z-score and difference from the row mean show the pattern of change even "
+                                "where regions differ in overall level.")
+        o = st.columns(5)
+        means = o[0].toggle("Group means", key=f"{key}_hmeans", help="One column per group instead of per sample.")
+        crow = o[1].toggle("Cluster regions", True, key=f"{key}_hcrow")
+        ccol = o[2].toggle("Cluster samples", key=f"{key}_hccol", disabled=means)
+        split = o[3].toggle("Split hyper / hypo", True, key=f"{key}_hsplit",
+                            help="Hypermethylated regions on top, hypomethylated below, with a coloured bar.")
+        lab = o[4].selectbox("Row labels", ["auto", "show", "hide"], key=f"{key}_hlab")
+        pool = sig
+        if rows == "hyper":
+            pool = sig[sig["delta"] > 0]
+        elif rows == "hypo":
+            pool = sig[sig["delta"] < 0]
+        elif rows == "picked":
+            pool = t.loc[t.index.intersection(picked)]
+            if pool.empty:
+                st.info("Pick points on the volcano (box or lasso) first.")
+                return
+        elif rows == "list":
+            names = t["gene_name"].astype(str)
+            got = ui.gene_list_input(ws, f"{key}_hlist", pd.Series(names.to_numpy(), index=names.to_numpy()),
+                                     allow_sets=False)
+            want = {str(x).upper() for v in got.values() for x in v}
+            pool = t[t["gene_name"].astype(str).str.upper().isin(want)]
+            if pool.empty:
+                st.info("Choose a gene list (or paste genes) to show their regions.")
+                return
+        order = pool["delta"].abs().sort_values(ascending=False).index if rows == "delta" else \
+            pool["pvalue"].sort_values().index
+        ids = list(order[:int(top)])
+        b = res.normalized.loc[res.normalized.index.intersection(ids)]
+        if len(b) < 2:
+            st.caption("Fewer than two regions to show: no heatmap.")
+            return
+        rs = pd.Series(np.where(t.loc[b.index, "delta"] > 0, "hyper", "hypo"), index=b.index) if split else None
+        nm = [f"{t.loc[i, 'gene_name']}" if str(t.loc[i, "gene_name"]) != str(i) else str(i) for i in b.index]
+        seen: dict[str, int] = {}
+        uniq = []
+        for n in nm:  # several regions per gene: keep the row names apart
+            seen[n] = seen.get(n, 0) + 1
+            uniq.append(n if seen[n] == 1 else f"{n} ({seen[n]})")
+        ren = dict(zip(b.index, uniq, strict=True))
+        b = b.rename(index=ren)
+        rs = rs.rename(index=ren) if rs is not None else None
+        grp = res.samples["group"].astype(str)
+        labels = None if lab == "auto" else lab == "show"
+        title = f"{self.HEAT_ROWS[rows]}: {res.name}"
+        kw = dict(scale=scale, cluster_rows=crow, cluster_cols=ccol and not means, means=means, row_split=rs,
+                  labels=labels)
+        ui.figure(ws, f"{key}_heat", MP.meth_heatmap(b, grp, title, **kw),
+                  lambda: MP.s_meth_heatmap(b, grp, title, **kw), section=SECTION, title=f"Heatmap: {res.name}",
+                  caption="% methylation per sample (blue low, red high); with z-scores blue = below the region's "
+                          "own mean.")
 
     def _genome(self, ws, md, res, key) -> None:
         from labseq.modules.chrom_browser import chrom_sizes
