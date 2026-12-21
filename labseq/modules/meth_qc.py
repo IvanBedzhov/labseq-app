@@ -34,11 +34,18 @@ def _sampled_long(md: ME.MethData, min_cov: int, n: int = 20_000) -> pd.DataFram
 
 
 def _mds(mat: pd.DataFrame):
+    import inspect
+
     import numpy as np
     from sklearn.manifold import MDS
 
     d = 1 - mat.corr().to_numpy()
-    xy = MDS(n_components=2, dissimilarity="precomputed", random_state=0, n_init=4).fit_transform(np.clip(d, 0, 2))
+    d = np.clip((d + d.T) / 2, 0, 2)
+    np.fill_diagonal(d, 0)
+    # scikit-learn renamed dissimilarity= to metric= (the old metric= became metric_mds=)
+    pre = {"metric": "precomputed"} if "metric_mds" in inspect.signature(MDS).parameters else \
+        {"dissimilarity": "precomputed"}
+    xy = MDS(n_components=2, random_state=0, n_init=4, **pre).fit_transform(d)
     scores = pd.DataFrame(xy, index=mat.columns, columns=["MDS1", "MDS2"])
     return scores, pd.Series([np.nan, np.nan], index=scores.columns)
 

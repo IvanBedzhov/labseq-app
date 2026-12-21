@@ -256,7 +256,10 @@ def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step,
             if size_factors is not None:  # given from outside, e.g. spike-in reads (CUT&RUN)
                 sf = size_factors.reindex(meta.index).astype(float).to_numpy()
                 sf = sf / np.exp(np.mean(np.log(sf)))
-                dds.obsm["size_factors"] = sf
+                # PyDESeq2 >= 0.5.4 reads obs["size_factors"], older versions obsm["size_factors"]
+                dds.obs["size_factors"] = sf
+                if "size_factors" in dds.obsm:
+                    dds.obsm["size_factors"] = sf
                 dds.layers["normed_counts"] = np.asarray(dds.X) / sf[:, None]
                 log.append("Size factors from spike-in reads (not from the peak counts).")
 

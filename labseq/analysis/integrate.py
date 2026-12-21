@@ -210,7 +210,9 @@ def beta(rp: pd.Series, rna: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0
 
     r = rna_by_symbol(rna)
     score = rp.reindex(r.index).fillna(0.0)
-    rank = score.rank(ascending=False, method="first")
+    # ties (all genes without a region nearby) share one rank: the RNA table is sorted by p-value, so ranking them in
+    # table order would put changed genes first and call any random set of regions "activator and repressor"
+    rank = score.rank(ascending=False, method="average")
     c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc)
     groups = {"up": rank[c == "up"], "down": rank[c == "down"], "static": rank[c == ""]}
     n = len(rank)
@@ -265,7 +267,7 @@ def beta_permutation(rp: pd.Series, rna: pd.DataFrame, alpha: float = 0.05, lfc:
     from scipy.stats import ks_2samp
 
     r = rna_by_symbol(rna)
-    rank = rp.reindex(r.index).fillna(0.0).rank(ascending=False, method="first").to_numpy()
+    rank = rp.reindex(r.index).fillna(0.0).rank(ascending=False, method="average").to_numpy()
     c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc).to_numpy()
     rng = np.random.default_rng(seed)
     rows = []

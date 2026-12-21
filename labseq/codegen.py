@@ -228,7 +228,7 @@ def deseq(res, counts: pd.DataFrame, what: str = "genes", size_factors: pd.Serie
                    'sf = pd.read_csv("size_factors.tsv", sep="\\t", index_col=0)["size_factor"].loc[counts.columns]',
                    "dds.fit_size_factors()",
                    "sf = sf.to_numpy() / np.exp(np.mean(np.log(sf.to_numpy())))",
-                   'dds.obsm["size_factors"] = sf',
+                   'dds.obs["size_factors"] = sf',
                    'dds.layers["normed_counts"] = np.asarray(dds.X) / sf[:, None]',
                    "for step in (dds.fit_genewise_dispersions, dds.fit_dispersion_trend, dds.fit_dispersion_prior,",
                    "             dds.fit_MAP_dispersions, dds.fit_LFC, dds.calculate_cooks, dds.refit, "
