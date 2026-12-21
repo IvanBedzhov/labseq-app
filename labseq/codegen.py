@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from importlib import metadata
 
+import numpy as np
 import pandas as pd
 
 from labseq import __version__
@@ -533,3 +534,170 @@ def gsea(name: str, ranking: pd.Series, sets: dict[str, list[str]], settings: di
          'write.table(res[order(res$padj), ], "gsea_R.tsv", sep = "\\t", quote = FALSE, row.names = FALSE)']
     r.append(_refs_block(["gsea"], "r"))
     return Script(title, "\n".join(py), "\n".join(r), inputs, ["gsea", "gseapy"])
+
+
+# --------------------------------------------------------------------------- any plot: redraw from its numbers
+
+_KINDS = {"scatter": "scatter", "scattergl": "scatter", "bar": "bar", "box": "box", "violin": "box",
+          "heatmap": "heatmap", "histogram": "histogram"}
+
+
+def _layout_title(obj) -> str:
+    t = getattr(obj, "title", None)
+    txt = getattr(t, "text", None) if t is not None else None
+    return str(txt or "").replace("<br>", " ")
+
+
+def _arr(v):
+    """Plain values from a trace attribute (lists, numpy arrays or plotly's base64 typed arrays)."""
+    if isinstance(v, dict) and "bdata" in v:
+        import base64
+
+        a = np.frombuffer(base64.b64decode(v["bdata"]), dtype=np.dtype(v.get("dtype", "f8")))
+        shape = v.get("shape")
+        if shape:
+            a = a.reshape([int(x) for x in str(shape).split(",")])
+        return a
+    return v
+
+
+def figure_data(fig) -> tuple[pd.DataFrame, dict[str, pd.DataFrame], list[dict]]:
+    """The numbers a plotly figure draws: a long table (panel, trace, kind, name, x, y, label) for points, lines, bars,
+    boxes and histograms; one matrix per heatmap; and per panel its axis titles."""
+    rows, mats, panels = [], {}, {}
+    for i, t in enumerate(fig.data):
+        kind = _KINDS.get(t.type)
+        if kind is None:
+            continue
+        xa, ya = getattr(t, "xaxis", None) or "x", getattr(t, "yaxis", None) or "y"
+        key = f"{xa}{ya}"
+        if key not in panels:
+            lx = fig.layout[xa.replace("x", "xaxis", 1)] if xa != "x" else fig.layout.xaxis
+            ly = fig.layout[ya.replace("y", "yaxis", 1)] if ya != "y" else fig.layout.yaxis
+            panels[key] = {"panel": len(panels) + 1, "xlab": _layout_title(lx), "ylab": _layout_title(ly),
+                           "xlog": getattr(lx, "type", None) == "log", "ylog": getattr(ly, "type", None) == "log",
+                           "yrev": getattr(ly, "autorange", None) == "reversed"}
+        p = panels[key]["panel"]
+        name = str(t.name or "")
+        if kind == "heatmap":
+            z = np.asarray(_arr(t.z), dtype=float) if t.z is not None else np.zeros((0, 0))
+            if z.ndim != 2 or not z.size:
+                continue
+            xs = list(_arr(t.x)) if t.x is not None else list(range(z.shape[1]))
+            ys = list(_arr(t.y)) if t.y is not None else list(range(z.shape[0]))
+            mats[f"heatmap_{i + 1}.tsv"] = pd.DataFrame(z, index=[str(v) for v in ys][: z.shape[0]],
+                                                        columns=[str(v) for v in xs][: z.shape[1]])
+            rows.append({"panel": p, "trace": i + 1, "kind": "heatmap", "name": f"heatmap_{i + 1}.tsv",
+                         "x": None, "y": None, "label": None})
+            continue
+        x = list(_arr(t.x)) if t.x is not None else None
+        y = list(_arr(t.y)) if t.y is not None else None
+        if kind == "histogram":
+            vals = x if x is not None else y
+            for v in vals or []:
+                rows.append({"panel": p, "trace": i + 1, "kind": kind, "name": name, "x": v, "y": None,
+                             "label": None})
+            continue
+        if x is None and y is None:
+            continue
+        if kind == "box" and getattr(t, "orientation", None) == "h":  # horizontal boxes / violins: group on y
+            x, y = y, x
+        n = len(x if x is not None else y)
+        x = x if x is not None else [name] * n if kind == "box" else list(range(n))
+        y = y if y is not None else [None] * n
+        if kind == "bar" and getattr(t, "orientation", None) == "h":
+            kind = "barh"
+        mode = str(getattr(t, "mode", "") or "")
+        if kind == "scatter":
+            kind = "line" if "lines" in mode and "markers" not in mode else "scatter"
+        text = list(t.text) if isinstance(t.text, (list, tuple, np.ndarray)) and len(t.text) == n else [None] * n
+        for xv, yv, tx in zip(x, y, text, strict=False):
+            if xv is None and yv is None:
+                continue
+            rows.append({"panel": p, "trace": i + 1, "kind": kind, "name": name, "x": xv, "y": yv,
+                         "label": tx or None})
+    long = pd.DataFrame(rows, columns=["panel", "trace", "kind", "name", "x", "y", "label"])
+    return long, mats, sorted(panels.values(), key=lambda d: d["panel"])
+
+
+def from_figure(fig, title: str) -> Script:
+    """Python (matplotlib) and R (ggplot2) code that redraws a plot from the numbers it shows. Used for plots whose
+    analysis has no code of its own; the analysis itself is described in the app's methods text."""
+    long, mats, panels = figure_data(fig)
+    title = title or _layout_title(fig.layout) or "plot"
+    inputs = {"plot_data.tsv": _csv(long, gz=False, index=False)}
+    for n, m in mats.items():
+        inputs[n] = _csv(m, gz=False)
+    files = list(inputs)
+    labs = {d["panel"]: d for d in panels}
+    py = [_header(f"Plot: {title}", "python", files), "",
+          "#> This script redraws the plot from the numbers shown in the app (plot_data.tsv: one row per point, bar,",
+          "#> box value or line vertex; heatmap_N.tsv: the matrix of each heatmap). It does not re-run the analysis",
+          "#> that produced the numbers: see the methods text and the Code button of the analysis for that.", "",
+          "# %% Setup", f"#> matplotlib {version('matplotlib')}, pandas {version('pandas')} (as in the app).",
+          "import matplotlib.pyplot as plt", "import pandas as pd", "",
+          "# %% Data", 'd = pd.read_csv("plot_data.tsv", sep="\\t")', "",
+          "def xv(s):  #> numbers where the axis is numeric, else the category names",
+          "    n = pd.to_numeric(s, errors='coerce')",
+          "    return n if (n.notna() | s.isna()).all() else s.astype(str)", "",
+          f"panels = {({int(k): v for k, v in labs.items()})!r}",
+          "n = max(len(panels), 1)",
+          "fig, axes = plt.subplots(1, n, figsize=(4.5 * n, 4), squeeze=False)", "",
+          "# %% Draw each panel",
+          "for (p, tr), g in d.groupby(['panel', 'trace'], sort=False):",
+          "    ax = axes[0][int(p) - 1]",
+          "    kind, name = g['kind'].iloc[0], str(g['name'].iloc[0]) if pd.notna(g['name'].iloc[0]) else ''",
+          "    if kind == 'heatmap':",
+          "        m = pd.read_csv(name, sep='\\t', index_col=0)",
+          "        im = ax.imshow(m.to_numpy(), aspect='auto', cmap='RdBu_r', interpolation='nearest')",
+          "        ax.set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=6)",
+          "        ax.set_yticks(range(m.shape[0]), m.index, fontsize=6)",
+          "        fig.colorbar(im, ax=ax, shrink=0.6)",
+          "    elif kind == 'scatter':",
+          "        ax.scatter(xv(g['x']), xv(g['y']), s=8, label=name or None)",
+          "        for _, r in g.dropna(subset=['label']).iterrows():  #> text labels shown on the plot",
+          "            ax.annotate(str(r['label']), (r['x'], r['y']), fontsize=6)",
+          "    elif kind == 'line':",
+          "        ax.plot(xv(g['x']), xv(g['y']), lw=1, label=name or None)",
+          "    elif kind == 'bar':",
+          "        ax.bar(g['x'].astype(str), g['y'], label=name or None)",
+          "    elif kind == 'barh':",
+          "        ax.barh(g['y'].astype(str), g['x'], label=name or None)",
+          "    elif kind == 'box':",
+          "        groups = list(dict.fromkeys(g['x'].astype(str)))",
+          "        ax.boxplot([g.loc[g['x'].astype(str) == k, 'y'].dropna() for k in groups])",
+          "        ax.set_xticks(range(1, len(groups) + 1), groups, rotation=45, ha='right')",
+          "    elif kind == 'histogram':",
+          "        ax.hist(pd.to_numeric(g['x'], errors='coerce').dropna(), bins=50, alpha=0.7, label=name or None)",
+          "for p, info in panels.items():",
+          "    ax = axes[0][int(p) - 1]",
+          "    ax.set_xlabel(info['xlab'])",
+          "    ax.set_ylabel(info['ylab'])",
+          "    if info['xlog']:",
+          "        ax.set_xscale('log')",
+          "    if info['ylog']:",
+          "        ax.set_yscale('log')",
+          "    if ax.get_legend_handles_labels()[0]:",
+          "        ax.legend(frameon=False, fontsize=7)",
+          f"fig.suptitle({json.dumps(title)})",
+          "fig.tight_layout()",
+          f'fig.savefig("{_stem(title)}.pdf")',
+          "plt.show()"]
+    r = [_header(f"Plot: {title}", "r", files), "",
+         "#> The same plot with ggplot2, from the same numbers (one facet per panel).",
+         "library(ggplot2)",
+         'd <- read.delim("plot_data.tsv")',
+         "pts <- subset(d, kind %in% c('scatter', 'line', 'bar', 'barh', 'box'))",
+         "p <- ggplot(pts, aes(x = x, y = y, colour = name)) +",
+         "  geom_point(data = subset(pts, kind == 'scatter'), size = 0.8) +",
+         "  geom_line(data = subset(pts, kind == 'line'), aes(group = trace)) +",
+         "  geom_col(data = subset(pts, kind == 'bar'), aes(fill = name)) +",
+         "  geom_boxplot(data = subset(pts, kind == 'box'), aes(group = x)) +",
+         "  facet_wrap(~panel, scales = 'free') + theme_classic() +",
+         f"  labs(title = {json.dumps(title)}, x = {json.dumps(labs.get(1, {}).get('xlab', ''))}, "
+         f"y = {json.dumps(labs.get(1, {}).get('ylab', ''))})",
+         "print(p)"]
+    for n in mats:
+        r += [f'm <- as.matrix(read.delim("{n}", row.names = 1, check.names = FALSE))',
+              "heatmap(m, Rowv = NA, Colv = NA, scale = 'none')  #> or pheatmap::pheatmap(m)"]
+    return Script(f"Plot: {title}", "\n".join(py), "\n".join(r), inputs, [])

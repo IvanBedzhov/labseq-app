@@ -290,7 +290,13 @@ class MethDiff(Module):
             st.caption("Fewer than two regions to show: no heatmap.")
             return
         rs = pd.Series(np.where(t.loc[b.index, "delta"] > 0, "hyper", "hypo"), index=b.index) if split else None
-        nm = [f"{t.loc[i, 'gene_name']}" if str(t.loc[i, "gene_name"]) != str(i) else str(i) for i in b.index]
+        def _row_name(i) -> str:
+            gname = str(t.loc[i, "gene_name"]) if "gene_name" in t else ""
+            if gname in ("", "nan", "None", str(i)):
+                return f"{i} · no nearby gene"
+            return gname
+
+        nm = [_row_name(i) for i in b.index]
         seen: dict[str, int] = {}
         uniq = []
         for n in nm:  # several regions per gene: keep the row names apart
@@ -412,10 +418,11 @@ class MethDiff(Module):
             st.caption("No changed regions in these results.")
             return
         sets = {k: set(mem.index[mem[k]]) for k in picked}
-        inter = C.intersections(sets)
+        inter = ui.upset_controls("mdiff_up", C.intersections(sets, 1, 500))
         sizes = {k: len(v) for k, v in sets.items()}
-        ui.figure(ws, f"mdiff_upset_{ui.slug('_'.join(picked))[:60]}", P.upset(inter, sizes),
-                  lambda: S.upset(inter, sizes), section=SECTION, title="UpSet: " + ", ".join(picked),
+        tt = "Changed regions shared between results"
+        ui.figure(ws, f"mdiff_upset_{ui.slug('_'.join(picked))[:60]}", P.upset(inter, sizes, tt, "regions"),
+                  lambda: S.upset(inter, sizes, tt, "regions"), section=SECTION, title="UpSet: " + ", ".join(picked),
                   caption="Bars: changed regions found in exactly that combination of results (overlapping "
                           "regions merged).")
 

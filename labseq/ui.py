@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from labseq import settings
 from labseq.core.registry import DATA_KINDS, Module
 from labseq.core.workspace import ReportItem, Workspace
 
@@ -45,9 +46,38 @@ def open_page(module_id: str, **state: Any) -> None:
 
 FIGURE_FORMATS = (("svg", "image/svg+xml"), ("pdf", "application/pdf"), ("png", "image/png"),
                   ("tiff", "image/tiff"))  # all formats (Figure studio); TIFF only there, for journals that ask
-PLOT_FORMATS = (("png", "image/png", ":material/image:", "PNG picture (slides, documents)"),
-                ("svg", "image/svg+xml", ":material/polyline:", "SVG: editable vector (Illustrator, Inkscape)"),
-                ("pdf", "application/pdf", ":material/picture_as_pdf:", "PDF: vector, text stays editable"))
+PLOT_FORMATS = (("png", "image/png", "PNG picture (slides, documents)"),
+                ("svg", "image/svg+xml", "SVG: editable vector (Illustrator, Inkscape)"),
+                ("pdf", "application/pdf", "PDF: vector, text stays editable"))
+
+# One matching set of file icons for the export buttons (Material has none): a page with a folded corner and a
+# picture (PNG), a pen (SVG, editable vector) or the letters PDF. Drawn as CSS masks so they take the text colour.
+_FILE = ("<path d='M6 2.5h8l5.5 5.5v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5z' "
+         "fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/>"
+         "<path d='M14 2.5V8h5.5' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/>")
+FILE_ICONS = {
+    "png": _FILE + "<circle cx='9.3' cy='11.2' r='1.4'/><path d='M7 18.5l3.2-3.8 1.9 2.1 2.4-3.3 3 5z'/>",
+    "svg": _FILE + "<path d='M8.2 18.6l.7-2.9 5.6-5.6 2.2 2.2-5.6 5.6z'/><path d='M15.2 9.4l1.1-1.1 2.2 2.2-1.1 1.1z'/>",
+    "pdf": _FILE + "<text x='12' y='18.2' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' "
+                   "font-weight='700' font-size='6.4'>PDF</text>",
+}
+
+
+def _icon_url(body: str) -> str:
+    from urllib.parse import quote
+
+    return "url(\"data:image/svg+xml," + quote(f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>{body}</svg>") + "\")"
+
+
+def file_icon_css() -> str:
+    """CSS that puts the file icons on every export button (keys dl_png_*, dl_svg_*, dl_pdf_*, fs_png_*...)."""
+    rules = []
+    for fmt, body in FILE_ICONS.items():
+        rules.append(f'div[class*="st-key-dl_{fmt}_"] button::before, div[class*="st-key-fsdl_{fmt}"] button::before '
+                     f'{{ content: ""; display: inline-block; width: 1.25rem; height: 1.25rem; margin-right: .3rem; '
+                     f'flex: none; background-color: currentColor; -webkit-mask: {_icon_url(body)} center / contain '
+                     f'no-repeat; mask: {_icon_url(body)} center / contain no-repeat; }}')
+    return "\n".join(rules)
 
 
 # Main section tabs as large, button-like tabs with icons (wet-lab users missed the small default tabs)
@@ -114,6 +144,7 @@ div[data-testid="stToast"] button svg, div[data-testid="stToast"] button {{ colo
 div[class*="st-key-{STOP_KEY}"] button {{ background: #d64545 !important; border-color: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button:hover {{ background: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button * {{ color: #ffffff !important; }}
+{file_icon_css()}
 </style>""")
 
 
@@ -234,6 +265,9 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         return None
     name = slug(title or key)
     kind = kind or figure_kind(fig)
+    from labseq import plots as _P
+
+    _P.tidy_axes(fig)
     config = {"displaylogo": False, "toImageButtonOptions": {"format": "svg", "filename": name}}
     # theme=None: the figure's own colours (set from the app theme in labseq.plots), not Streamlit's
     if select:
@@ -244,13 +278,13 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 3, 1, 3])
+    cols = st.columns([1, 1, 1, 3, 1, 2])
     if static is not None:
         from labseq.static_plots import to_bytes
 
-        for col, (fmt, mime, icon, tip) in zip(cols[:3], PLOT_FORMATS, strict=True):
+        for col, (fmt, mime, tip) in zip(cols[:3], PLOT_FORMATS, strict=True):
             col.download_button(fmt.upper(), data=lambda f=fmt: to_bytes(static(), f), file_name=f"{name}.{fmt}",
-                                mime=mime, key=f"dl_{fmt}_{key}", icon=icon, width="stretch",
+                                mime=mime, key=f"dl_{fmt}_{key}", width="stretch",
                                 help=tip + ". Uses the settings in the Figure studio (TIFF is there too).")
     old = ws.report.get(key)
     if cols[3].button("Update in report" if old else "Add to report", key=f"rep_{key}",
@@ -268,24 +302,29 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     make = st.session_state.get(_CODE_KEY)
     if make is not None:
         code_buttons(f"fig_{key}", make, cols[5], labels=True)
+    elif fig is not None and getattr(fig, "data", None):
+        def make_plot(f=fig, t=title or key):  # no analysis code here: code that redraws the plot from its numbers
+            from labseq import codegen
+
+            return codegen.from_figure(f, t)
+
+        code_buttons(f"plot_{key}", make_plot, cols[5], labels=True, help=PLOT_CODE_HELP)
     return event
 
 
 # --------------------------------------------------------------------------- show code (transparency)
 
 _CODE_KEY = "_analysis_code"
-CODE_BUTTONS = ((False, ":material/code:", "Code", "The Python and R code that reproduces this analysis, with the "
-                 "exact settings and data of this run."),
-                (True, ":material/description:", "Code + comments", "The same code with plain-language explanations "
-                 "of each step and setting, the tools with their versions, and references."))
+CODE_HELP = ("The Python and R code that reproduces this analysis, with the exact settings and data of this run. "
+             "In the window, 'Explain each step' adds plain-language comments, tool versions and references.")
 
 
 def analysis_code(key: str, make: Callable[[], Any]) -> None:
-    """'Code' and 'Code + comments' buttons for the analysis shown below; plots of it get them too.
+    """A 'Code' button for the analysis shown below; plots of it get one too.
 
     ``make`` returns a :class:`labseq.codegen.Script`; it runs only when a button is pressed."""
     st.session_state[_CODE_KEY] = make
-    code_buttons(key, make, st.columns([1, 1, 4])[:2])
+    code_buttons(key, make, st.columns([1, 5])[0], labels=True)
 
 
 def end_analysis_code() -> None:
@@ -293,23 +332,22 @@ def end_analysis_code() -> None:
     st.session_state.pop(_CODE_KEY, None)
 
 
-def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None) -> None:
-    """Two icon buttons that open the code dialog; ``where`` is a column or a pair of columns."""
-    if where is None or not isinstance(where, (list, tuple)):
-        box = where if where is not None else st
-        cs = box.columns(2, gap="small")
-    else:
-        cs = where
-    for col, (comments, icon, label, tip) in zip(cs, CODE_BUTTONS, strict=True):
-        wide = isinstance(where, (list, tuple)) if labels is None else labels
-        if col.button(label if wide else "", key=f"code_{int(comments)}_{key}", icon=icon, width="stretch",
-                      help=tip):
-            st.session_state.pop(f"_cs_{key}", None)
-            _code_dialog(key, make, comments)
+PLOT_CODE_HELP = ("Python and R code that redraws this plot from the numbers it shows (the numbers come with it). "
+                  "How the numbers were computed is in the methods text of the page.")
+
+
+def code_buttons(key: str, make: Callable[[], Any], where: Any = None, labels: bool | None = None,
+                 help: str = CODE_HELP) -> None:
+    """The 'Code' button that opens the code window (comments are switched on there)."""
+    box = where if where is not None else st
+    if box.button("Code" if labels or labels is None else "", key=f"code_{key}", icon=":material/code:",
+                  width="stretch", help=help):
+        st.session_state.pop(f"_cs_{key}", None)
+        _code_dialog(key, make)
 
 
 @st.dialog("Code that reproduces this analysis", width="large")
-def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
+def _code_dialog(key: str, make: Callable[[], Any]) -> None:
     from labseq import codegen
 
     cache = f"_cs_{key}"
@@ -322,15 +360,32 @@ def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
         return
     st.session_state[cache] = script
     st.markdown(f"**{script.title}**")
-    with_comments = st.toggle("Explain each step (comments, tools, versions, references)", comments,
-                              key=f"cd_com_{key}")
+    prefs = settings.load()
+    c0 = st.columns([5, 3, 2], vertical_alignment="bottom")
+    with_comments = c0[0].toggle("Explain each step (comments, tools, versions, references)",
+                                 bool(prefs.get("code_comments", False)), key=f"cd_com_{key}",
+                                 on_change=lambda: settings.save(code_comments=bool(st.session_state[f"cd_com_{key}"])))
+    names = list(CODE_THEMES)
+    theme = prefs.get("code_theme") if prefs.get("code_theme") in CODE_THEMES else names[0]
+    c0[1].selectbox("Colours", names, names.index(theme), key=f"cd_theme_{key}",
+                    on_change=lambda: settings.save(code_theme=st.session_state[f"cd_theme_{key}"]),
+                    help="Colour scheme of the code (remembered)")
+    size = int(prefs.get("code_size", CODE_SIZE))
+    sc = c0[2].columns(2, gap="small")
+    if sc[0].button("A−", key=f"cd_smaller_{key}", width="stretch", help="Smaller text"):
+        size = settings.save(code_size=max(9, size - 1))["code_size"]
+    if sc[1].button("A+", key=f"cd_bigger_{key}", width="stretch", help="Larger text"):
+        size = settings.save(code_size=min(24, size + 1))["code_size"]
+    theme = st.session_state.get(f"cd_theme_{key}", theme)
     st.caption("Python uses the same libraries as the app and gives the same numbers. R is the usual Bioconductor "
                "way, for comparison: close, not identical. Download everything to get the input data too.")
     stem = codegen._stem(script.title)
     py, r = codegen.text(script.python, with_comments), codegen.text(script.r, with_comments)
     t = st.tabs(["Python", "R"])
-    t[0].code(py, language="python", height=420)
-    t[1].code(r, language="r", height=420)
+    with t[0]:
+        st.html(code_html(py, "python", theme, size), unsafe_allow_javascript=True)
+    with t[1]:
+        st.html(code_html(r, "r", theme, size), unsafe_allow_javascript=True)
     c = st.columns(4)
     c[0].download_button("Python", py, file_name=f"{stem}.py", mime="text/x-python", icon=":material/download:",
                          key=f"cd_py_{key}", width="stretch", on_click="ignore", help="The .py script")
@@ -344,6 +399,48 @@ def _code_dialog(key: str, make: Callable[[], Any], comments: bool) -> None:
                          width="stretch", type="primary", on_click="ignore",
                          help="Zip: Python, notebook, R and the input files of this run (" +
                          ", ".join(script.inputs) + ")")
+
+
+CODE_SIZE = 13
+# name shown -> pygments style; dark ones get light line numbers
+CODE_THEMES = {"GitHub Light": "github-light", "VS Code Light": "vs", "Solarized Light": "solarized-light",
+               "VS Code Dark+": "vscode-dark", "GitHub Dark": "github-dark", "Monokai": "monokai",
+               "Solarized Dark": "solarized-dark", "Dracula": "dracula", "One Dark": "one-dark"}
+
+
+def code_html(code: str, language: str, theme: str = "GitHub Light", size: int = CODE_SIZE,
+              height: int = 420) -> str:
+    """Code coloured with a chosen scheme and text size, in a scrolling box with a Copy button."""
+    import html
+    import uuid
+
+    from pygments import highlight
+    from pygments.formatters import HtmlFormatter
+    from pygments.lexers import get_lexer_by_name
+
+    from labseq.codestyles import GitHubLight, VSCodeDark
+
+    style = {"github-light": GitHubLight, "vscode-dark": VSCodeDark}.get(CODE_THEMES.get(theme, ""),
+                                                                         CODE_THEMES.get(theme, "default"))
+    fmt = HtmlFormatter(style=style, nowrap=True)
+    body = highlight(code, get_lexer_by_name(language), fmt)
+    bg = fmt.style.background_color or "#ffffff"
+    dark = text_on(bg) == "#ffffff"
+    ink = "#e6e6e6" if dark else "#1f2328"
+    cid = "c" + uuid.uuid4().hex[:8]
+    css = fmt.get_style_defs(f"#{cid} pre")
+    return f"""<style>{css}
+#{cid} {{ position: relative; border-radius: .5rem; border: 1px solid {"#3a3a40" if dark else "#d9d9dc"};
+  background: {bg}; }}
+#{cid} pre {{ margin: 0; padding: .8rem 1rem; max-height: {height}px; overflow: auto; background: {bg};
+  color: {ink}; font-size: {size}px; line-height: 1.45; font-family: "Source Code Pro", Menlo, Consolas, monospace;
+  white-space: pre; }}
+#{cid} button {{ position: absolute; top: .4rem; right: .9rem; font-size: 12px; padding: .15rem .6rem;
+  border-radius: .35rem; border: 1px solid {"#55555c" if dark else "#c9c9ce"}; background: {bg}; color: {ink};
+  cursor: pointer; opacity: .85; }}
+</style><div id="{cid}"><button onclick="navigator.clipboard.writeText(
+document.getElementById('{cid}-src').value);this.textContent='Copied'">Copy</button>
+<pre>{body}</pre><textarea id="{cid}-src" style="display:none">{html.escape(code)}</textarea></div>"""
 
 
 # --------------------------------------------------------------------------- appearance
@@ -457,6 +554,111 @@ def table_download(df: pd.DataFrame, name: str, key: str, index: bool = True) ->
     c2.download_button("Excel", data=_xlsx, file_name=f"{slug(name)}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        key=f"xlsx_{key}", icon=":material/download:", width="stretch")
+
+
+def scatter_toolkit(ws: Workspace, key: str, d: pd.DataFrame, x: str, y: str, *, title: str, xlab: str, ylab: str,
+                    name: str | None = None, colors: dict[str, str] | None = None,
+                    numeric: dict[str, tuple[str, bool]] | None = None, cutoffs=(), log_x: bool = False,
+                    top_by: dict[str, tuple[str, bool]] | None = None, section: str = "", caption: str = "",
+                    what: str = "genes") -> None:
+    """The full plot toolkit for a scatter: colour by a category or a number, label points (search, list, top N),
+    dot size / opacity, density contours, box plots in the margins, lasso / click to pick points (list, save, export)
+    and the whole table as CSV / Excel.
+
+    ``colors``: menu label -> category column; ``numeric``: menu label -> (number column, diverging?);
+    ``top_by``: menu label -> (column, largest first?) for 'label the top N'."""
+    from labseq import meth_plots as _MP
+
+    colors = colors or {}
+    numeric = numeric or {}
+    lab_key = f"{key}_labels"
+    with st.popover("Plot options", icon=":material/tune:"):
+        opts = list(colors) + list(numeric)
+        cb = st.selectbox("Colour by", opts or ["nothing"], key=f"{key}_cby")
+        c = st.columns(2)
+        size = c[0].slider("Dot size", 0.3, 3.0, 1.0, 0.1, key=f"{key}_size")
+        op = c[1].slider("Opacity", 0.1, 1.0, float(_opacity()), 0.05, key=f"{key}_op")
+        c = st.columns(2)
+        cont = c[0].toggle("Density contours", False, key=f"{key}_cont")
+        marg = c[1].toggle("Box plots in the margins", False, key=f"{key}_marg", disabled=cb in numeric)
+        if name:
+            st.text_area("Label these (names, one per line or comma-separated)", key=lab_key, height=80)
+            if top_by:
+                c = st.columns([1, 2])
+                n_top = c[0].number_input("Label the top", 0, 100, 0, key=f"{key}_ntop")
+                tb = c[1].selectbox("by", list(top_by), key=f"{key}_topby")
+            else:
+                n_top, tb = 0, None
+    labels = parse_list(st.session_state.get(lab_key, "")) if name else []
+    if name and n_top and tb:
+        col, desc = top_by[tb]
+        labels += list(d.sort_values(col, ascending=not desc).head(int(n_top))[name].astype(str))
+    if cb in numeric:
+        col, div = numeric[cb]
+        args = dict(color=col, numeric_color=True, color_title=cb, diverging=div)
+    elif cb in colors:
+        args = dict(color=colors[cb])
+    else:
+        args = {}
+    kw = dict(title=title, xlab=xlab, ylab=ylab, name=name, labels=labels, cutoffs=tuple(cutoffs), log_x=log_x,
+              size=size, opacity=op, contours=cont, margins=marg and cb not in numeric, **args)
+    ev = figure(ws, key, _MP.rich_scatter(d, x, y, **kw), lambda: _MP.s_rich_scatter(d, x, y, **kw),
+                section=section, title=title, caption=caption, select=True)
+    from labseq import plots as _P
+
+    picked = _P.selected_gene_ids(ev)
+    idx = d.index.astype(str)
+    sel = d[idx.isin(picked)] if picked else d.iloc[0:0]
+    if len(sel):
+        with st.container(border=True):
+            nm = sel[name].astype(str).tolist() if name else sel.index.astype(str).tolist()
+            st.write(f"**{len(sel):,} {what} picked:** " + ", ".join(nm[:30]) + ("…" if len(nm) > 30 else ""))
+            c = st.columns([2, 1, 1])
+            ln = c[0].text_input("List name", f"Selection {len(ws.store('genelists')) + 1}", key=f"{key}_selname",
+                                 label_visibility="collapsed")
+            if name and c[1].button("Save as gene list", key=f"{key}_selsave", icon=":material/bookmark_add:",
+                                    width="stretch"):
+                used = save_gene_list(ws, ln, nm, title)
+                st.toast(f"Saved '{used}' ({len(nm)} {what})")
+            if name:
+                c[2].button("Label these", key=f"{key}_sellab", icon=":material/label:", width="stretch",
+                            on_click=_add_text_labels, args=(lab_key, nm))
+            table_download(sel, f"{title} picked", f"{key}_seldl")
+    else:
+        st.caption("Tip: click a point or draw a lasso / box (toolbar of the plot) to pick points: list them, save them "
+                   "as a gene list or label them.")
+    with st.expander("Table of all points", icon=":material/table:"):
+        st.dataframe(d, height=260)
+        table_download(d, title, f"{key}_alldl")
+
+
+def _opacity() -> float:
+    from labseq import style as _ST
+
+    return max(0.1, min(1.0, float(_ST.get().opacity)))
+
+
+def _add_text_labels(key: str, names: list[str]) -> None:
+    cur = parse_list(st.session_state.get(key, ""))
+    st.session_state[key] = "\n".join(dict.fromkeys(cur + list(names)))
+
+
+def upset_controls(key: str, inter: pd.DataFrame, default_top: int = 20) -> pd.DataFrame:
+    """Smallest bar, number of bars and sort order for an UpSet plot (drops the long tail of tiny bars)."""
+    if inter.empty:
+        return inter
+    from labseq import plots as _P
+
+    c = st.columns([1, 2, 2])
+    big = int(inter["size"].max())
+    mn = c[0].number_input("Smallest bar", 1, max(1, big), 1, key=f"{key}_min",
+                           help="Hide combinations with fewer items than this.")
+    n = int((inter["size"] >= mn).sum())
+    top = c[1].slider("Bars shown", 1, max(2, n), min(default_top, max(1, n)), key=f"{key}_top",
+                      disabled=n < 2) if n >= 2 else n
+    order = c[2].segmented_control("Sort bars by", ["size", "degree"], default="size", key=f"{key}_sort",
+                                   format_func={"size": "Size", "degree": "Number of sets"}.get) or "size"
+    return _P.upset_order(inter, int(mn), int(top), order)
 
 
 def gene_set_picker(key: str, ws: Workspace | None = None) -> tuple[str, dict[str, list[str]]] | None:
@@ -1075,8 +1277,25 @@ HELP: dict[str, str] = {
 
 
 def glossary() -> None:
-    """Short explanations of the statistics shown in the app."""
-    for term, text in HELP.items():
+    """Every term and abbreviation of the app, A-Z with letter headings, a search box and a letter jump bar."""
+    from labseq import glossary as G
+
+    items = G.entries()
+    q = st.text_input("Search the glossary", key="gl_q", placeholder="e.g. DMR, entropy, NES",
+                      label_visibility="collapsed")
+    letters = list(dict.fromkeys(G.letter(t) for t, _ in items))
+    pick = st.segmented_control("Jump to", ["All", *letters], default="All", key="gl_letter",
+                                label_visibility="collapsed")
+    ql = (q or "").strip().casefold()
+    shown = [(t, x) for t, x in items if (not ql or ql in t.casefold() or ql in x.casefold())
+             and (ql or pick in (None, "All") or G.letter(t) == pick)]
+    if not shown:
+        st.caption("Nothing found.")
+    cur = None
+    for term, text in shown:
+        if G.letter(term) != cur:
+            cur = G.letter(term)
+            st.markdown(f"##### {cur}")
         st.markdown(f"**{term}**: {text}")
 
 

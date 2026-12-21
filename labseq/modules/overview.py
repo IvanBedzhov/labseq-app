@@ -72,7 +72,28 @@ def chrom_overview(ws: Workspace) -> None:
             st.markdown(f"- RNA-seq: {ws.counts.counts.shape[1]} samples, {len(ws.store('de'))} comparisons")
         for a, d in ws.chrom.items():
             if a != ws.assay:
-                st.markdown(f"- {CU.ASSAY_SHORT[a]}: {CU.summary_line(d)}")
+                st.markdown(f"- {ws.dataset_label(a)}: {len(d.samples)} samples")
+
+
+ASSAY_INTRO = {
+    "rna": "Bulk RNA-seq: QC, DESeq2 / limma, GO and GSEA, co-expression modules, genome browser",
+    "chip": "ChIP-seq: peaks, differential binding, annotation, profiles, motifs, genome browser",
+    "cutrun": "CUT&RUN / CUT&Tag: the same peak pages, tuned for low-background data",
+    "atac": "ATAC-seq: open chromatin, TSS enrichment, differential accessibility, TF footprints by motif",
+    "meth": "DNA methylation (EM-seq, E5hmC-seq, WGBS): QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view",
+}
+SHARED_INTRO = ("Transposable elements (RepeatMasker families, TE expression, peaks and methylation over TEs) and "
+                "Integrate (RNA + chromatin + methylation) are in every assay's sidebar.")
+
+
+def assays_intro() -> None:
+    """Every assay of the app, with what it does (switch with the tabs at the top)."""
+    from labseq.core.chromatin import ASSAY_SHORT
+    from labseq.core.registry import ALL_ASSAYS
+
+    st.markdown("**What you can analyse** (pick the assay in the tabs at the top):")
+    st.markdown("\n".join(f"- **{ASSAY_SHORT[a]}**: {ASSAY_INTRO[a].split(': ', 1)[1]}" for a in ALL_ASSAYS))
+    st.caption(SHARED_INTRO + " Single cell (scRNA-seq, scATAC-seq, multiome) is coming.")
 
 
 class Overview(Module):
@@ -98,6 +119,7 @@ class Overview(Module):
             st.write("Analyse bulk RNA-seq: quality control, differential expression, enrichment, co-expression "
                      "modules and publication figures. Start by importing your counts (or try the example data), "
                      "or open a saved project from **Project** in the sidebar.")
+            assays_intro()
             return
         n = ws.counts.counts.shape[1]
         ex = len(ws.excluded)

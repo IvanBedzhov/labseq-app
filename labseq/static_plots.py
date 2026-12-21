@@ -428,23 +428,31 @@ def gene_expression(normalized, gene_id, gene_name, samples, group_by, kind="Box
 # --------------------------------------------------------------------------- comparisons
 
 @ST.styled("compare", after=_finish)
-def upset(inter, set_sizes, title=""):
+def upset(inter, set_sizes, title="", unit="genes", set_colors=None):
     names = list(set_sizes)
+    if inter.empty:
+        fig, ax = _subplots((4, 2))
+        ax.axis("off")
+        ax.text(0.5, 0.5, f"No {unit} shared by these sets with the current settings.", ha="center", va="center")
+        return fig
     nb = len(inter)
-    fig = _figure((max(4.5, 0.28 * nb + 2.2), 2.6 + 0.22 * len(names)))
+    cols = P._upset_colors(names, set_colors)
+    name_w = max(len(n) for n in names) * 0.06
+    fig = _figure((max(4.5, 0.28 * nb + 2.2 + name_w), 2.6 + 0.22 * len(names)))
     gs = fig.add_gridspec(2, 2, width_ratios=[1.3, max(nb * 0.28, 2)], height_ratios=[2.2, 0.22 * len(names) + 0.2],
-                          wspace=0.02, hspace=0.04)
+                          wspace=0.02 + name_w / 4, hspace=0.04)
     axb = fig.add_subplot(gs[0, 1])
     axm = fig.add_subplot(gs[1, 1], sharex=axb)
     axs = fig.add_subplot(gs[1, 0], sharey=axm)
     xs = np.arange(nb)
     bars = axb.bar(xs, inter["size"], color="#333", width=0.6)
-    axb.bar_label(bars, fontsize=_label_fs(), padding=1)
-    axb.set_ylabel("Genes in intersection")
+    axb.bar_label(bars, labels=[f"{v:,}" for v in inter["size"]], fontsize=_label_fs(), padding=1)
+    axb.set_ylabel(f"{unit.capitalize()} in intersection")
+    axb.set_ylim(0, float(inter["size"].max()) * 1.15)
     axb.tick_params(axis="x", bottom=False, labelbottom=False)
     for j, n in enumerate(names):
         on = inter[n].values.astype(bool)
-        axm.scatter(xs, [j] * nb, s=_ps(28), c=np.where(on, "#222", "#dddddd"), zorder=3)
+        axm.scatter(xs, [j] * nb, s=_ps(28), c=np.where(on, cols[j], "#dddddd"), zorder=3)
     for i, r in inter.iterrows():
         ys = [j for j, n in enumerate(names) if r[n]]
         if len(ys) > 1:
@@ -454,16 +462,16 @@ def upset(inter, set_sizes, title=""):
     axm.set_xticks([])
     for sp in axm.spines.values():
         sp.set_visible(False)
-    cols = ST.get().colors
-    axs.barh(range(len(names)), [set_sizes[n] for n in names], color=[cols[i % len(cols)] for i in range(len(names))])
-    axs.invert_xaxis()
+    hb = axs.barh(range(len(names)), [set_sizes[n] for n in names], color=cols)
+    axs.bar_label(hb, labels=[f"{set_sizes[n]:,}" for n in names], fontsize=_label_fs(), padding=1)
+    axs.set_xlim(max(set_sizes.values()) * 1.45, 0)
     axs.set_yticks(range(len(names)), names)
     axs.yaxis.tick_right()
     axs.set_xlabel("Set size")
     axs.spines["left"].set_visible(False)
     axs.spines["right"].set_visible(True)
     axm.set_ylim(-0.6, len(names) - 0.4)
-    _title(axb, title or "Overlap between comparisons")
+    _title(axb, title or "Overlap between sets")
     return fig
 
 
@@ -492,7 +500,7 @@ def venn(counts, names, title=""):
 
 
 @ST.styled("compare", after=_finish)
-def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", ylab=""):
+def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", ylab="", diagonal=None):
     s = ST.get()
     colors = {"Neither": P.ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
               "Both": s.colors[3 % len(s.colors)]}
@@ -503,8 +511,9 @@ def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", y
         ax.scatter(sub["lfc_a"], sub["lfc_b"], s=_ps(3 if cat == "Neither" else 7), c=colors[cat],
                    alpha=_op(0.5 if cat == "Neither" else 0.85), **_edge(), label=f"{names[cat]} ({len(sub)})",
                    rasterized=True)
-    lim = float(np.nanmax(np.abs(m[["lfc_a", "lfc_b"]].values))) if len(m) else 1
-    ax.plot([-lim, lim], [-lim, lim], color="#aaa", ls=":", lw=0.8)
+    if (not (xlab or ylab) if diagonal is None else diagonal) and len(m):
+        lim = float(min(np.nanmax(np.abs(m["lfc_a"])), np.nanmax(np.abs(m["lfc_b"]))))
+        ax.plot([-lim, lim], [-lim, lim], color="#aaa", ls=":", lw=0.8)
     ax.axhline(0, color="#ccc", lw=0.6)
     ax.axvline(0, color="#ccc", lw=0.6)
     sig = m[m["category"] != "Neither"]
@@ -537,13 +546,13 @@ def _cmap_scatter(ax, fig, x, y, size, color, cmap, label):
 
 @ST.styled("ora", after=_finish)
 def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale=1.0):
-    d = P._ora_prepare(table).head(top).iloc[::-1]
+    d = P._ora_prepare(table).head(top).sort_values(x, kind="stable")
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
     _cmap_scatter(ax, fig, d[x], range(len(d)), (P.dot_sizes(d["n_overlap"], dot_scale) * 0.75) ** 2,
                   d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, title or "Enriched terms")
+    _title(ax, P.titled("Enriched terms", title))
     return fig
 
 
@@ -561,7 +570,7 @@ def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
         ax.text(0, i, f" {n}", va="center", fontsize=_label_fs(), color="white")
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, title or "Enriched terms")
+    _title(ax, P.titled("Enriched terms", title))
     return fig
 
 
@@ -627,7 +636,7 @@ def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_l
     ax.set_xlim(-1.3, 1.3)
     ax.set_ylim(-1.25, 1.3)
     ax.axis("off")
-    _title(ax, title or "Enrichment map")
+    _title(ax, P.titled("Enrichment map", title))
     return fig
 
 
@@ -641,7 +650,7 @@ def gene_concept_heatmap(m, title="", label_len=50):
     ax.set_xticks(range(m.shape[1]), list(m.columns), rotation=90, fontsize=5.5, style="italic")
     ax.set_yticks(range(m.shape[0]), [P._short(t, label_len) for t in m.index])
     fig.colorbar(im, ax=ax, label="log2FC", shrink=0.6)
-    _title(ax, title or "Genes in top terms")
+    _title(ax, P.titled("Genes in top terms", title))
     return fig
 
 
@@ -658,7 +667,7 @@ def gsea_bar(table, top=10, title="", label_len=60):
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.axvline(0, color="#333", lw=0.8)
     ax.set_xlabel("NES (faded: FDR ≥ 0.25)")
-    _title(ax, title or "GSEA")
+    _title(ax, P.titled("GSEA", title))
     return fig
 
 
@@ -674,7 +683,7 @@ def gsea_dotplot(table, top=10, title="", label_len=60):
     ax.axvline(0, color="#999", lw=0.8)
     ax.set_yticks(range(len(d)), [P._short(t, label_len) for t in d["term"]])
     ax.set_xlabel("NES")
-    _title(ax, title or "GSEA")
+    _title(ax, P.titled("GSEA", title))
     return fig
 
 
@@ -1075,7 +1084,7 @@ def activity_bar(table, top=15, title="", value="score"):
     ax.set_yticks(range(len(d)), d["source"])
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t)")
-    _title(ax, title or "Activity")
+    _title(ax, P.titled("Strongest activities", title))
     return fig
 
 
@@ -1112,7 +1121,7 @@ def activity_volcano(table, labels=12, title=""):
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t)")
     ax.set_ylabel("−log10 adjusted p")
-    _title(ax, title or "Activity volcano")
+    _title(ax, P.titled("Activity volcano", title))
     return fig
 
 
@@ -1129,7 +1138,7 @@ def activity_dots(table, top=15, title=""):
     ax.set_yticks(yy, d["source"])
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Activity score (t); size = targets")
-    _title(ax, title or "Activity")
+    _title(ax, P.titled("Strongest activities (dots)", title))
     return fig
 
 
@@ -1158,7 +1167,7 @@ def activity_groups(smp, sources, groups, title=""):
         ax.axhline(0, color="#ccc", lw=0.5)
         ax.set_title(src, fontsize="small")
     axes[0][0].set_ylabel("Activity (per sample)")
-    fig.suptitle(title or "Activity per group", x=0.02, ha="left",
+    fig.suptitle(P.titled("Activity per group", title), x=0.02, ha="left",
                  fontsize=ST.get().export_font_size * ST.get().title_scale)
     return fig
 

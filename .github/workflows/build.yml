@@ -195,9 +195,46 @@ jobs:
           files: ${{ env.OUT }}.*
           body_path: labseq/data/CHANGELOG.md
 
+  plotcheck:
+    # Every new version: draw every plot of the app on the example data, check it automatically (overlapping or cut
+    # off titles / legends / colour bars, colliding tick labels, empty plots, tiny dots or fonts) and publish a
+    # gallery of all plots. A plot with an error blocks the wheel and the release.
+    if: inputs.add_launchers_to == ''
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          uv sync --extra dev
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright@1
+          npx playwright install --with-deps chromium
+      - name: Draw every plot on the example data
+        run: LABSEQ_HOME=$(mktemp -d) uv run python tools/plotcheck/collect.py plotcheck-out
+      - name: Check the plots and make the gallery
+        if: always()
+        run: |
+          PLOTLY_JS=$(uv run python -c "import os, plotly; print(os.path.join(os.path.dirname(plotly.__file__), 'package_data', 'plotly.min.js'))")
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node tools/plotcheck/render.cjs plotcheck-out "$PLOTLY_JS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plot-gallery
+          path: |
+            plotcheck-out/gallery
+            plotcheck-out/report.json
+            plotcheck-out/pages.jsonl
+          retention-days: 30
+
   wheel:
     # What the launcher installs: the app as a wheel (example data left out) + the example data on its own
     if: inputs.add_launchers_to == ''
+    needs: plotcheck
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4

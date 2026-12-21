@@ -195,7 +195,7 @@ class ChromDiff(Module):
         fi, fs = (P.volcano, S.volcano) if kind == "volcano" else (P.ma_plot, S.ma_plot)
         with plot_area:
             ev = ui.figure(ws, kk, fi(d, **args), lambda: fs(d, **args), section=SECTION, title=f"{tab}: {title}",
-                           select=True)
+                           select=True, caption=P.extreme_fc_note(d[args["column"]]))
         sel = P.selected_gene_ids(ev)
         if sel:
             with st.container(border=True):
