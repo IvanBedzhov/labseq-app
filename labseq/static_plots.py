@@ -492,7 +492,7 @@ def venn(counts, names, title=""):
 
 
 @ST.styled("compare", after=_finish)
-def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title=""):
+def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", ylab=""):
     s = ST.get()
     colors = {"Neither": P.ns(), "First only": s.colors[0], "Second only": s.colors[1 % len(s.colors)],
               "Both": s.colors[3 % len(s.colors)]}
@@ -520,8 +520,8 @@ def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title=""):
             ax.annotate(r["gene_name"], (r["lfc_a"], r["lfc_b"]), xytext=(tx, ty), textcoords="data",
                         fontsize=_label_fs(), ha="center", va="center",
                         arrowprops=dict(arrowstyle="-", lw=0.4, color="#555", shrinkA=0, shrinkB=1))
-    ax.set_xlabel(f"log2FC {name_a}")
-    ax.set_ylabel(f"log2FC {name_b}")
+    ax.set_xlabel(xlab or f"log2FC {name_a}")
+    ax.set_ylabel(ylab or f"log2FC {name_b}")
     _title(ax, title or "Fold change vs fold change")
     _legend_below(ax)
     return fig

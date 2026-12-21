@@ -22,7 +22,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-LAUNCHER_VERSION = "1.0"
+LAUNCHER_VERSION = "1.1"
 REPO = "IvanBedzhov/labseq-app"
 PYTHON = "3.13"
 YELLOW = "#F5C518"
@@ -639,6 +639,13 @@ def open_window(url: str, app: bool = False) -> bool:
     if os.environ.get("LABSEQ_NO_OPEN") or not url.startswith("http://127.0.0.1:") and \
             not url.startswith("http://localhost:"):
         return False
+    if app and sys.platform == "darwin":  # IBlabSeq 0.6+ opens its own window (Dock and Cmd-Tab icon)
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/open-window", timeout=15) as r:  # noqa: S310
+                if json.load(r).get("opened"):
+                    return True
+        except Exception:  # noqa: BLE001 - older versions: a browser app window as before
+            pass
     browser = _app_browser()
     if browser:
         size = ["--start-maximized", "--window-position=0,0", "--window-size=3840,2160"] if app else \

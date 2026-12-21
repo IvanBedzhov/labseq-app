@@ -1,0 +1,5 @@
+sample,group,replicate,mark,pair,encode
+liver_1,liver,1,total,liver_1,ENCSR129SBE
+liver_2,liver,2,total,liver_2,ENCSR129SBE
+forebrain_1,forebrain,1,total,forebrain_1,ENCSR430SAY
+forebrain_2,forebrain,2,total,forebrain_2,ENCSR430SAY

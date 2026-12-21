@@ -1042,5 +1042,5 @@ MODULE = ChromBrowser(
     icon=":material/genetics:",
     requires=("chrom",),
     order=60,
-    assays=CHROM_ASSAYS,
+    assays=(*CHROM_ASSAYS, "meth"),
 )

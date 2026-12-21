@@ -26,7 +26,7 @@ from labseq.core.registry import ALL_ASSAYS, Module
 from labseq.core.workspace import Workspace
 
 SECTION = "Integration"
-MAX_PICKS = 3
+MAX_PICKS = 4  # e.g. RNA-seq + ATAC-seq + a ChIP-seq mark + DNA methylation
 
 
 # --------------------------------------------------------------------------- data sources
@@ -81,7 +81,7 @@ def _anonymous(name: str) -> bool:
 
 def load_example(ws: Workspace, progress=None) -> list[str]:
     """Load the bundled ENCODE mouse example (embryonic liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
-    mm10 chromosome 11) and run the three comparisons (liver vs forebrain)."""
+    whole-genome bisulfite methylation, mm10 chromosome 11) and run the comparisons (liver vs forebrain)."""
     from labseq import examples
     from labseq.analysis.deseq import DESettings, run_de
     from labseq.core import chromatin as C
@@ -123,6 +123,13 @@ def load_example(ws: Workspace, progress=None) -> list[str]:
                    cd.peak_labels())
         r.label = "liver vs forebrain"
         ws.results.setdefault(f"cde@{dsid}", {})[r.name] = r
+        picks.append(dsid)
+        comps[dsid] = r.name
+    step(0.9, "DNA methylation")
+    if (root / "methylation").is_dir():
+        from labseq.modules import meth_import as MI
+
+        dsid, r = MI.load_example_into(ws, root / "methylation")
         picks.append(dsid)
         comps[dsid] = r.name
     # the setup starts with the example's three datasets and comparisons (not ones loaded earlier)
@@ -173,11 +180,17 @@ class Combined:
         return next((p for p in self.picks if p.kind == "rna"), None)
 
 
+def _unit(p) -> str:
+    """Axis title of a dataset's change."""
+    return f"Δ methylation (%) {p.label}" if p.kind == "meth" else f"log2FC {p.label}"
+
+
 def _short_labels(srcs: dict[str, Source], keys: list[str]) -> dict[str, str]:
     out = {}
     for k in keys:
         s = srcs[k]
-        lab = "RNA" if s.kind == "rna" else (s.cd.label or ASSAY_SHORT.get(s.kind, s.kind)) if s.cd else s.label
+        lab = "RNA" if s.kind == "rna" else (s.cd.label or ("Methylation" if s.kind == "meth" else
+                                                            ASSAY_SHORT.get(s.kind, s.kind))) if s.cd else s.label
         while lab in out.values():
             lab += "'"
         out[k] = lab
@@ -256,8 +269,9 @@ class Integrate(Module):
         if len(usable) < 2 or not any(s.kind != "rna" for s in usable.values()):
             self._example_button(ws)
             ui.problem("Integration combines 2 or 3 datasets of one experiment, at least one of them chromatin "
-                       "(ATAC-seq, ChIP-seq or CUT&RUN), e.g. RNA-seq + ATAC-seq + H3K27ac ChIP-seq. Load each "
-                       "dataset and run a comparison (Differential expression / Differential peaks) on each. "
+                       "(ATAC-seq, ChIP-seq or CUT&RUN) or DNA methylation, e.g. RNA-seq + ATAC-seq + H3K27ac "
+                       "ChIP-seq + methylation. Load each dataset and run a comparison (Differential expression / "
+                       "Differential peaks / Differential methylation) on each. "
                        f"Ready now: {', '.join(s.label for s in usable.values()) or 'none'}.",
                        what="Not enough datasets yet")
             return
@@ -356,7 +370,7 @@ class Integrate(Module):
                            f"{s.genome or 'genome unknown'} · {s.n_samples} samples")
                 uk, ck = f"ig_use_{gen}_{k}", f"ig_cmp_{gen}_{k}"
                 if uk not in st.session_state:
-                    st.session_state[uk] = k in prev if prev else i < 3
+                    st.session_state[uk] = k in prev if prev else i < MAX_PICKS
                 st.checkbox("Use", key=uk)
                 comps = list(s.results)
                 if st.session_state.get(ck) not in comps:
@@ -371,7 +385,7 @@ class Integrate(Module):
             ui.problem(f"Choose at most {MAX_PICKS} datasets: more makes the plots unreadable.", what="Too many")
             return
         if not any(srcs[k].kind != "rna" for k in picks):
-            ui.problem("Choose at least one chromatin dataset.", what="Not ready")
+            ui.problem("Choose at least one chromatin or methylation dataset.", what="Not ready")
             return
         comps = {k: st.session_state[f"ig_cmp_{gen}_{k}"] for k in picks}
         res = {k: srcs[k].results[comps[k]] for k in picks}
@@ -439,12 +453,15 @@ class Integrate(Module):
                 c.markdown(f"**{srcs[k].label}**")
                 a0, l0 = saved.get("cuts", {}).get(k, (r.settings.alpha, r.settings.lfc_threshold))
                 a = c.number_input("Adjusted p below", 0.0001, 0.5, float(a0), format="%.4f", key=f"ig_a_{k}")
-                lf = c.number_input("|log2FC| at least", 0.0, 10.0, float(l0), 0.25, key=f"ig_l_{k}")
+                if srcs[k].kind == "meth":  # methylation changes are in percentage points
+                    lf = c.number_input("|Δ methylation| at least (%)", 0.0, 100.0, float(l0), 5.0, key=f"ig_l_{k}")
+                else:
+                    lf = c.number_input("|log2FC| at least", 0.0, 10.0, float(l0), 0.25, key=f"ig_l_{k}")
                 cuts[k] = (a, lf)
                 if srcs[k].kind != "rna":
                     cd = srcs[k].cd
-                    g = IG.MARKS[0] if cd.assay == "atac" else IG.guess_mark(f"{cd.label} {ws.dataset_label(k)} "
-                                                                              + " ".join(map(str, cd.samples.index)))
+                    g = IG.MARKS[0] if cd.assay == "atac" else "DNA methylation" if cd.assay == "meth" else \
+                        IG.guess_mark(f"{cd.label} {ws.dataset_label(k)} " + " ".join(map(str, cd.samples.index)))
                     m0 = saved.get("marks", {}).get(k, g)
                     marks[k] = c.selectbox("What it measures", IG.MARKS, index=IG.MARKS.index(m0) if m0 in IG.MARKS
                                            else len(IG.MARKS) - 1, key=f"ig_m_{k}",
@@ -600,8 +617,9 @@ class Integrate(Module):
         c[2].metric("Same direction", f"{int(((m['category'] == 'Both') & (np.sign(m['lfc_a']) == np.sign(m['lfc_b']))).sum()):,}")
         c[3].metric("Correlation", f"{r_all:.2f}")
         n_lab = st.slider("Labels", 0, 40, 10, key="ig_fc_lab")
-        ev = ui.figure(ws, "ig_fc", P.fc_scatter(m, a.label, b.label, n_lab),
-                       lambda: S.fc_scatter(m, a.label, b.label, n_lab), section=SECTION,
+        ax = {"xlab": _unit(a), "ylab": _unit(b)}
+        ev = ui.figure(ws, "ig_fc", P.fc_scatter(m, a.label, b.label, n_lab, **ax),
+                       lambda: S.fc_scatter(m, a.label, b.label, n_lab, **ax), section=SECTION,
                        title=f"{a.label} vs {b.label}", select=True,
                        caption="Lasso or click points to save them; or save a whole quadrant below.")
         picked = P.selected_gene_ids(ev)
@@ -689,6 +707,8 @@ class Integrate(Module):
         rows = []
         for p in comb.picks:
             col = f"{p.label} log2FC"
+            if p.kind == "meth":  # percentage points, not log2FC: in the summary line and the region table
+                continue
             if col in t.columns and pd.notna(t.loc[sym, col]):
                 rows.append({"dataset": p.label, "lfc": float(t.loc[sym, col]),
                              "padj": float(t.loc[sym, f"{p.label} padj"]) if pd.notna(t.loc[sym, f"{p.label} padj"])
@@ -728,8 +748,10 @@ class Integrate(Module):
                 if r_.peak in tt.index:
                     v, q = tt.loc[r_.peak, "log2FoldChange"], tt.loc[r_.peak, "padj"]
                     arrow = "▲" if (q < p.alpha and v >= p.lfc) else "▼" if (q < p.alpha and v <= -p.lfc) else "·"
+                    chg = (f"{arrow} {tt.loc[r_.peak, 'meth_ref']:.0f} → {tt.loc[r_.peak, 'meth_test']:.0f} % "
+                           f"({v:+.0f})") if p.kind == "meth" else f"{arrow} {v:+.2f}"
                     peaks_rows.append({"dataset": p.label, "peak": r_.peak, "distance to TSS": int(r_.distance),
-                                       "change": f"{arrow} {v:+.2f}", "padj": q})
+                                       "change": chg, "padj": q})
         st.markdown("**Nearby regions**")
         if peaks_rows:
             pr = pd.DataFrame(peaks_rows)
@@ -786,12 +808,27 @@ class Integrate(Module):
             v = t.loc[sym, f"{p.label} log2FC"]
             if pd.isna(v):
                 bits.append(f"{p.label}: no data")
+            elif call and p.kind == "meth":
+                bits.append(f"{p.label}: {'hyper' if call == 'up' else 'hypo'}methylated nearby ({v:+.0f} percentage "
+                            "points)")
             elif call:
                 what = "expression" if p.kind == "rna" else "nearby signal"
                 bits.append(f"{p.label} {what} {'up' if call == 'up' else 'down'} {2 ** abs(v):.1f}×")
             else:
                 bits.append(f"{p.label} unchanged")
-        calls = [t.loc[sym, f"{p.label} call"] for p in comb.picks if f"{p.label} call" in t.columns]
+        calls = [t.loc[sym, f"{p.label} call"] for p in comb.picks if f"{p.label} call" in t.columns
+                 and p.kind != "meth"]
+        meth = [t.loc[sym, f"{p.label} call"] for p in comb.picks if p.kind == "meth" and f"{p.label} call" in t.columns]
+        rna_call = t.loc[sym, f"{comb.rna.label} call"] if comb.rna is not None and \
+            f"{comb.rna.label} call" in t.columns else ""
+        if meth and meth[0] and rna_call and meth[0] != rna_call:
+            meth_end = (" Methylation and expression move in opposite directions, as expected when methylation "
+                        "silences a gene" + (" (hypermethylated and down)." if meth[0] == "up" else
+                                             " (hypomethylated and up)."))
+        elif meth and meth[0] and rna_call:
+            meth_end = " Methylation and expression change in the same direction (common in gene bodies)."
+        else:
+            meth_end = ""
         if calls and all(c == "up" for c in calls):
             end = "All changes point the same way: likely activated through more accessible / active chromatin."
         elif calls and all(c == "down" for c in calls):
@@ -800,7 +837,7 @@ class Integrate(Module):
             end = "The changes disagree: chromatin and expression move in opposite directions here."
         else:
             end = ""
-        return f"**{name}:** " + "; ".join(bits) + ". " + end
+        return f"**{name}:** " + "; ".join(bits) + ". " + end + meth_end
 
     def _card_motifs(self, ws, comb: Combined, pr: pd.DataFrame) -> None:
         from labseq.analysis import motifs as MO
@@ -904,7 +941,12 @@ class Integrate(Module):
         lfc_cols = [f"{p.label} log2FC" for p in comb.picks if f"{p.label} log2FC" in t.columns]
         top = t[t["changed in"] >= 1].head(k)
         m = top[lfc_cols].copy()
-        m.columns = [c_.replace(" log2FC", "") for c_ in lfc_cols]
+        meth_labels = {p.label for p in comb.picks if p.kind == "meth"}
+        for c_ in lfc_cols:  # Δ methylation (percentage points) / 10 sits on a log2FC-like scale
+            if c_.replace(" log2FC", "") in meth_labels:
+                m[c_] = m[c_] / 10
+        m.columns = [c_.replace(" log2FC", "") + (" (Δ%/10)" if c_.replace(" log2FC", "") in meth_labels else "")
+                     for c_ in lfc_cols]
         m.index = top["gene_name"].astype(str)
         m = m[~m.index.duplicated()]
         c = st.columns([2, 1, 1, 1])
@@ -1555,7 +1597,8 @@ class Integrate(Module):
             st.info(self._summary_line(comb, sym, name), icon=":material/lightbulb:")
             rows = [{"dataset": p.label, "lfc": float(t.loc[sym, f"{p.label} log2FC"]),
                      "padj": t.loc[sym, f"{p.label} padj"]}
-                    for p in comb.picks if f"{p.label} log2FC" in t.columns and pd.notna(t.loc[sym, f"{p.label} log2FC"])]
+                    for p in comb.picks if p.kind != "meth" and f"{p.label} log2FC" in t.columns
+                    and pd.notna(t.loc[sym, f"{p.label} log2FC"])]
             if rows:
                 rows = pd.DataFrame(rows)
                 ui.figure(ws, fig_key, IP.gene_arrows(rows, name), lambda: IP.s_gene_arrows(rows, name),
@@ -1824,10 +1867,9 @@ class Integrate(Module):
         from labseq.paths import cache_dir
 
         out = cache_dir("tracks")
-        cols = {n: c_ for n, c_ in IG.STATE_COLORS.items()}
         for cond in conds:
-            rgb = [",".join(str(int(cols.get(s_, "#999999")[i:i + 2], 16)) for i in (1, 3, 5))
-                   for s_ in states[f"state {cond}"]]
+            rgb = [",".join(str(int(IP._state_color(s_, 0)[i:i + 2], 16)) for i in (1, 3, 5))
+                   if (s_.split(",")[0] in IG.STATE_COLORS) else "153,153,153" for s_ in states[f"state {cond}"]]
             bed = pd.DataFrame({"chrom": states["chrom"], "start": states["start"], "end": states["end"],
                                 "name": states[f"state {cond}"], "score": 0, "strand": ".",
                                 "ts": states["start"], "te": states["end"], "rgb": rgb})

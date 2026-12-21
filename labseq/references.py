@@ -132,6 +132,20 @@ REFS.update({
                   "in the human and mouse genomes. Nature 583, 699-710 (2020).", "10.1038/s41586-020-2493-4"),
     "pybigtools": Ref("bigWig reading (pybigtools)", "Huey JD, Abdennur N. Bigtools: a high-performance BigWig and "
                       "BigBed library in Rust. Bioinformatics 40, btae350 (2024).", "10.1093/bioinformatics/btae350"),
+    "methylkit": Ref("methylKit (overdispersion, DMR testing)", "Akalin A et al. methylKit: a comprehensive R package "
+                     "for the analysis of genome-wide DNA methylation profiles. Genome Biol 13, R87 (2012).",
+                     "10.1186/gb-2012-13-10-r87"),
+    "dss": Ref("DSS (DMLs and DMRs)", "Feng H, Conneely KN, Wu H. A Bayesian hierarchical model to detect "
+               "differentially methylated loci from single nucleotide resolution sequencing data. Nucleic Acids Res "
+               "42, e69 (2014).", "10.1093/nar/gku154"),
+    "bismark": Ref("Bismark", "Krueger F, Andrews SR. Bismark: a flexible aligner and methylation caller for "
+                   "Bisulfite-Seq applications. Bioinformatics 27, 1571-1572 (2011).", "10.1093/bioinformatics/btr167"),
+    "emseq": Ref("EM-seq", "Vaisvila R et al. Enzymatic methyl sequencing detects DNA methylation at single-base "
+                 "resolution from picograms of DNA. Genome Res 31, 1280-1289 (2021).", "10.1101/gr.266551.120"),
+    "methyldackel": Ref("MethylDackel", "Ryan DP. MethylDackel: methylation extractor for BS-seq and EM-seq.",
+                        url="https://github.com/dpryan79/MethylDackel"),
+    "cgi": Ref("CpG islands", "Gardiner-Garden M, Frommer M. CpG islands in vertebrate genomes. J Mol Biol 196, "
+               "261-282 (1987).", "10.1016/0022-2836(87)90689-9"),
 })
 
 PAGE_REFS: dict[str, list[str]] = {
@@ -144,6 +158,12 @@ PAGE_REFS: dict[str, list[str]] = {
     "chrom_browser": ["igv", "pybigtools"],
     "chrom_motifs": ["jaspar", "homer", "chromvar"],
     "chrom_great": ["great"],
+    "meth_import": ["bismark", "methyldackel", "emseq", "encode"],
+    "meth_qc": ["emseq", "bismark"],
+    "meth_diff": ["methylkit", "dss", "bh"],
+    "meth_joint": ["emseq", "methylkit"],
+    "meth_regions": ["cgi", "deeptools"],
+    "meth_expression": ["methylkit"],
     "import": ["nfcore", "deseq2"],
     "overview": ["pydeseq2", "deseq2", "limma"],
     "gene_lists": ["hcop"],

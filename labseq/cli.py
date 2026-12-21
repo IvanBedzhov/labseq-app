@@ -68,6 +68,14 @@ def _setup_log():
     return path
 
 
+def _open(url: str) -> None:
+    """IBlabSeq's own window on macOS (Dock + Cmd-Tab icon, see labseq.window), else the default browser."""
+    from labseq import window
+
+    if not window.open_native(url):
+        webbrowser.open(url)
+
+
 def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
     """Open the browser once the server answers (first start of a frozen app can take a while)."""
     deadline = time.time() + timeout
@@ -76,7 +84,7 @@ def _open_browser_when_ready(url: str, timeout: float = 180) -> None:
             with urllib.request.urlopen(url + "/_stcore/health", timeout=2) as r:
                 if r.status == 200:
                     print(f"IBlabSeq is ready: {url}")
-                    webbrowser.open(url)
+                    _open(url)
                     return
         except Exception:  # noqa: BLE001
             time.sleep(0.5)
@@ -92,7 +100,7 @@ def _show_loading_page():
         _srv, lurl = loading.serve(startup, int(os.environ.get("LABSEQ_LOADING_PORT", "0")))
         startup.finish("Starting IBlabSeq")
         if not os.environ.get("LABSEQ_NO_OPEN"):  # the launcher shows this page in its own window
-            webbrowser.open(lurl)
+            _open(lurl)
         return startup
     except Exception:  # noqa: BLE001 - the app still starts, only without the loading page
         traceback.print_exc()
@@ -366,7 +374,7 @@ def _main(argv: list[str] | None = None) -> None:
         running = _already_running()
         if running:  # a second double-click: show the running app instead of starting another copy
             print(f"IBlabSeq is already running: {running}")
-            webbrowser.open(running)
+            _open(running)
             return
     port = _free_port(args.port)
     url = f"http://localhost:{port}"

@@ -77,6 +77,11 @@ def chrom_overview(ws: Workspace) -> None:
 
 class Overview(Module):
     def render(self, ws: Workspace) -> None:
+        if ws.assay == "meth":
+            from labseq.modules import meth_import
+
+            meth_import.overview(ws)
+            return
         if ws.assay != "rna":
             chrom_overview(ws)
             return

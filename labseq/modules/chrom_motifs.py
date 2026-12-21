@@ -476,5 +476,5 @@ MODULE = ChromMotifs(
     icon=":material/pattern:",
     requires=("chrom",),
     order=70,
-    assays=CHROM_ASSAYS,
+    assays=(*CHROM_ASSAYS, "meth"),
 )

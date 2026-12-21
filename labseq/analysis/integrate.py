@@ -367,7 +367,7 @@ def link_correlation(links: pd.DataFrame, peak_values: pd.DataFrame, expr: pd.Da
 # --------------------------------------------------------------------------- chromatin states
 
 MARKS = ["ATAC / DNase (open chromatin)", "H3K4me3", "H3K27ac", "H3K4me1", "H3K27me3", "H3K36me3", "H3K9me3",
-         "Transcription factor", "Other"]
+         "Transcription factor", "DNA methylation", "Other"]
 STATE_COLORS = {"Active promoter": "#d7191c", "Bivalent promoter": "#a05195", "Active enhancer": "#fdae61",
                 "Primed enhancer": "#fee08b", "Open, unmarked": "#abd9e9", "Polycomb repressed": "#5e7fb1",
                 "Heterochromatin": "#6a6a6a", "Transcribed": "#1a9641", "TF bound": "#66c2a5",
@@ -383,6 +383,8 @@ def mark_key(mark: str) -> str:
         return "OPEN"
     if "TRANSCRIPTION" in m or "TF" == m:
         return "TF"
+    if "METHYL" in m:
+        return "METH"
     return m
 
 
@@ -425,8 +427,10 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
                      learned: bool = False) -> pd.DataFrame:
     """``present``: mark -> condition -> regions where the mark is present. Returns union regions with one
     ``state <condition>`` column per condition (standard names, or the plain combination when ``learned``)."""
-    allr = pd.concat([r[["chrom", "start", "end"]] for c in present.values() for r in c.values() if len(r)],
-                     ignore_index=True)
+    # DNA methylation is a layer on the other marks' regions (methylated / unmethylated), not regions of its own
+    layer = {m for m in present if mark_key(m) == "METH"}
+    allr = pd.concat([r[["chrom", "start", "end"]] for m, c in present.items() if m not in layer for r in c.values()
+                      if len(r)], ignore_index=True)
     union = merge_intervals(allr)
     conds = sorted({c for v in present.values() for c in v})
     prom = pd.Series(False, index=union.index)
@@ -442,11 +446,14 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
             union[f"{mark} {c}"] = have[mark]
         labels = []
         for i in range(len(union)):
-            on = {mark_key(m) for m, v in have.items() if v[i]}
+            on = {mark_key(m) for m, v in have.items() if v[i] and m not in layer}
             if learned:
                 labels.append(" + ".join(sorted(m for m, v in have.items() if v[i])) or "none")
             else:
-                labels.append(state_label(on, bool(prom.iloc[i])))
+                lab = state_label(on, bool(prom.iloc[i]))
+                if layer and lab != "Quiet":
+                    lab += ", methylated" if any(have[m][i] for m in layer) else ", unmethylated"
+                labels.append(lab)
         union[f"state {c}"] = labels
     union["promoter"] = prom.to_numpy()
     return union

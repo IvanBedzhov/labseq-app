@@ -145,7 +145,11 @@ def s_beta_gene_peaks(links, gene, distance, title=""):
 
 
 def _state_color(name: str, i: int) -> str:
-    return STATE_COLORS.get(name) or ST.get().colors[i % len(ST.get().colors)]
+    base = STATE_COLORS.get(name) or STATE_COLORS.get(str(name).split(",")[0])
+    if base and str(name).endswith(", methylated"):  # the same state with DNA methylation: a darker shade
+        r, g, b = (int(base[k:k + 2], 16) for k in (1, 3, 5))
+        return "#{:02x}{:02x}{:02x}".format(*(int(v * 0.6) for v in (r, g, b)))
+    return base or ST.get().colors[i % len(ST.get().colors)]
 
 
 @ST.styled("compare", after=P._tag)

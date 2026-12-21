@@ -58,9 +58,16 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "chrom_import": "Data", "chrom_qc": "Quality control", "chrom_peaks": "Peaks",
             "chrom_diff": "Peaks", "chrom_annot": "Annotation & signal", "chrom_signal": "Annotation & signal",
             "chrom_browser": "Annotation & signal", "chrom_motifs": "Motifs & GO", "chrom_great": "Motifs & GO",
-            "integrate": "Integration"}
+            "integrate": "Integration",
+            # DNA methylation
+            "meth_import": "Data", "meth_qc": "Quality control", "meth_diff": "Differential methylation",
+            "meth_joint": "Differential methylation", "meth_regions": "Regions & signal",
+            "meth_expression": "Integration"}
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
+METH_GROUPS = ["Home", "Data", "Quality control", "Differential methylation", "Regions & signal", "Motifs & GO",
+               "Integration", "Figures & report"]
+METH_GROUP_OF = {"chrom_browser": "Regions & signal", "chrom_motifs": "Motifs & GO"}
 SHARED = {"overview", "gene_lists", "figure_studio", "report", "history"}  # pages shown for every assay
 NO_WORKFLOW = {"modules"}
 
@@ -395,11 +402,12 @@ def main() -> None:
 
     rna = ws.assay == "rna"
     ui.PAGES.clear()
-    sections: dict[str, list] = {g: [] for g in (GROUPS if rna else CHROM_GROUPS)}
+    meth = ws.assay == "meth"
+    sections: dict[str, list] = {g: [] for g in (GROUPS if rna else METH_GROUPS if meth else CHROM_GROUPS)}
     for m in mods:
         if not (ws.assay in m.assays or m.id in SHARED):
             continue
-        group = GROUP_OF.get(m.id, m.category)
+        group = (METH_GROUP_OF.get(m.id) if meth else None) or GROUP_OF.get(m.id, m.category)
         if rna and m.id == "integrate":
             group = "Comparisons & modules"
         sections.setdefault(group, []).append(page_for(m))
@@ -415,7 +423,9 @@ def main() -> None:
     st.logo(themed_logo(logo_acc if logo_acc and not p["accent"] else primary), icon_image=str(paths_data("logo_icon.svg")), size="large")
     with st.sidebar:
         cd = ws.chrom_data()
-        if not rna and cd is not None:
+        if meth and cd is not None and getattr(cd, "cpg", None) is not None:
+            st.caption(f"**Data:** {len(cd.samples)} samples · {len(cd.cpg):,} CpGs")
+        elif not rna and cd is not None:
             st.caption(f"**Data:** {chromui.summary_line(cd)}")
         if rna and ws.counts is not None:
             n = ws.counts.counts.shape[1]
@@ -453,7 +463,7 @@ def main() -> None:
     ws.ui["page_id"] = page_id
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True
-    if page_id.startswith("chrom_") and ws.assay != "rna":
+    if page_id.startswith(("chrom_", "meth_")) and ws.assay != "rna":
         ws.ui[f"visited_{page_id}_{ws.assay}"] = True
     if page_id not in NO_WORKFLOW:
         ui.workflow_bar(ws, page_id)

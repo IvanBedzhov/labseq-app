@@ -267,8 +267,12 @@ def _chromatin_methods(ws: Workspace, refs: list[str]) -> list[str]:
 
     if not ws.chrom:
         return []
-    out = ["### Chromatin data (ChIP-seq, CUT&RUN, ATAC-seq)", ""]
+    out = []
+    if any(getattr(cd, "assay", "") != "meth" for cd in ws.chrom.values()):
+        out = ["### Chromatin data (ChIP-seq, CUT&RUN, ATAC-seq)", ""]
     for dsid, cd in ws.chrom.items():
+        if getattr(cd, "assay", "") == "meth":
+            continue
         name = f"{ASSAYS.get(cd.assay, cd.assay)}" + (f" ({cd.label})" if getattr(cd, "label", "") else "")
         n_peaks = len(cd.consensus) if cd.consensus is not None else 0
         line = (f"**{name}.** {len(cd.samples)} samples; {cd.source or 'peaks and bigWig signal'}. "
@@ -304,9 +308,45 @@ def _chromatin_methods(ws: Workspace, refs: list[str]) -> list[str]:
             refs += ["deeptools", "pybigtools"]
             line += "Signal profiles and heatmaps were computed from the bigWig files in bins around regions."
         out += [line.strip(), ""]
+    out += _methylation_methods(ws, refs)
     if ws.store("integration"):
         out += ["Datasets were integrated by linking regions to genes (promoter ± 2 kb, nearest gene or within "
                 "50 kb, as chosen) and comparing fold changes across assays.", ""]
+    return out
+
+
+def _methylation_methods(ws: Workspace, refs: list[str]) -> list[str]:
+    mds = {k: v for k, v in ws.chrom.items() if getattr(v, "assay", "") == "meth"}
+    if not mds:
+        return []
+    out = ["### DNA methylation (EM-seq, E5hmC-seq)", ""]
+    for dsid, md in mds.items():
+        refs += ["bismark", "emseq"]
+        marks = md.marks() if hasattr(md, "marks") else []
+        n_cpg = len(md.cpg) if getattr(md, "cpg", None) is not None else 0
+        line = (f"**{md.label or 'Methylation'}.** {len(md.samples)} samples ({', '.join(marks) or 'total'}); "
+                f"{md.source or 'CpG methylation calls'}; {n_cpg:,} CpGs, both strands merged. "
+                f"Genome: {md.genome_name or md.genome_build or 'from the input files'}. ")
+        if "5hmC" in marks:
+            line += ("5mC was derived per CpG as total (EM-seq, 5mC + 5hmC) minus 5hmC (E5hmC-seq) of the paired "
+                     "sample, floored at zero. ")
+        cde = ws.results.get(f"cde@{dsid}", {})
+        if cde:
+            refs += ["methylkit", "dss", "bh"]
+            meta = next(iter(cde.values())).diagnostics.get("methylation", {}) if hasattr(
+                next(iter(cde.values())), "diagnostics") else {}
+            s_ = next(iter(cde.values())).settings
+            line += (f"Differential methylation ({', '.join(cde)}) was tested per CpG or region on pooled "
+                     "methylated and total read counts with a quasi-binomial Wald test (overdispersion from the "
+                     "Pearson statistic of the replicates, as in methylKit; floored at 1) and Benjamini-Hochberg "
+                     f"adjustment (adjusted p < {s_.alpha:g}, |Δ methylation| ≥ {s_.lfc_threshold:g} percentage "
+                     f"points, at least {meta.get('min_cov', 5)} reads per sample). Differentially methylated "
+                     "regions (DMRs) were merged from neighbouring significant CpGs changing in the same direction "
+                     "and tested again as regions, as in DSS. ")
+        line += ("CpG islands were called from sequence (CpG density, after Gardiner-Garden and Frommer), shores as "
+                 "the 2 kb on each side, promoters as −1 kb to +0.5 kb of the TSS.")
+        refs.append("cgi")
+        out += [line.strip(), ""]
     return out
 
 
@@ -325,13 +365,31 @@ h1{font-size:26px;margin-bottom:4px} h2{font-size:20px;margin-top:40px;border-bo
 h3{font-size:16px;margin-top:28px} .meta{color:#6f7782;font-size:13px}
 table{border-collapse:collapse;font-size:12px;margin:8px 0} th,td{border-bottom:1px solid #eceef1;padding:4px 8px;text-align:left}
 th{background:#f6f7f9} .methods{background:#f6f7f9;border-radius:8px;padding:4px 20px 12px;font-size:13px}
+img.fig-static{max-width:100%;height:auto;display:block;margin:8px 0}
+html.js img.fig-static{display:none} html:not(.js) .fig-live.has-static{display:none}
 """
+
+
+def _figure_picture(item) -> str:
+    """The report item as a base64 PNG (from its publication export), or "" when it has none."""
+    import base64
+
+    if item.static is None:
+        return ""
+    try:
+        from labseq.static_plots import to_bytes
+
+        return base64.b64encode(to_bytes(item.static(), "png", dpi=144)).decode()
+    except Exception:  # noqa: BLE001 - the interactive figure (if any) is still shown
+        return ""
 
 
 def build_html(ws: Workspace, title: str | None = None) -> str:
     title = title or ws.project_name
     parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
-             f"<style>{CSS}</style></head><body>",
+             f"<style>{CSS}</style>"
+             # where scripts run, interactive figures replace their pictures; elsewhere the pictures stay
+             "<script>document.documentElement.classList.add('js')</script></head><body>",
              f"<h1>{html.escape(title)}</h1><div class='meta'>IBlabSeq {__version__} · {datetime.now():%d %b %Y %H:%M}</div>"]
 
     de = ws.store("de")
@@ -350,9 +408,14 @@ def build_html(ws: Workspace, title: str | None = None) -> str:
             section = item.section
             parts.append(f"<h2>{html.escape(section or 'Figures')}</h2>")
         parts.append(f"<h3>{html.escape(item.title)}</h3>")
+        picture = _figure_picture(item)
+        if picture:  # shown everywhere, also where scripts don't run (Quick Look, mail, Word, some viewers)
+            parts.append(f"<img class='fig-static' alt='{html.escape(item.title)}' src='data:image/png;base64,"
+                         f"{picture}'>")
         if item.figure is not None:
-            parts.append(item.figure.to_html(full_html=False, include_plotlyjs=True if first else False,
-                                             config={"displaylogo": False}))
+            live = item.figure.to_html(full_html=False, include_plotlyjs=True if first else False,
+                                       config={"displaylogo": False})
+            parts.append(f"<div class='fig-live{' has-static' if picture else ''}'>{live}</div>")
             first = False
         if item.text:
             parts.append(f"<p class='meta'>{html.escape(item.text)}</p>")

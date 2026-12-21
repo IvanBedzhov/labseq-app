@@ -356,7 +356,7 @@ def test_integration_example_loads():
 
     ws = Workspace()
     load_example(ws)
-    assert ws.counts is not None and set(ws.chrom) == {"atac", "chip"}
+    assert ws.counts is not None and set(ws.chrom) == {"atac", "chip", "meth"}
     assert ws.chrom["chip"].label == "H3K27ac" and ws.chrom["atac"].genome_build == "mm10"
     for k in ("cde@atac", "cde@chip"):
         r = next(iter(ws.results[k].values()))
