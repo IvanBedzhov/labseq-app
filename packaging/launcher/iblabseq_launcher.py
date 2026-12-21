@@ -35,14 +35,15 @@ HERE = Path(__file__).resolve().parent
 MODULES = [
     ("rna", "Bulk RNA-seq", "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules"),
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
-    ("integrate", "Integrate datasets", "RNA + chromatin: overlaps, TF networks, BETA, enhancer-gene links"),
+    ("methylation", "DNA methylation", "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC states, regions, profiles"),
+    ("integrate", "Integrate datasets", "RNA + chromatin + methylation: overlaps, TF networks, BETA, chromatin states"),
 ]
 COMING = [("Single-cell", "scRNA-seq, scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out
 ADDONS = [
     ("scvi", "scVI batch integration", "for single-cell data (large data sets need a GPU)", False),
 ]
-SIZES = {"python_mb": 20.0, "core_mb": 149.5, "modules": {"rna": 39.8, "chromatin": 8.9, "integrate": 0.1},
-         "examples_mb": 17.7}
+SIZES = {"python_mb": 20.0, "core_mb": 149.5,
+         "modules": {"rna": 39.8, "chromatin": 8.9, "methylation": 0.3, "integrate": 0.1}, "examples_mb": 23.4}
 PLATFORMS = {"macos-arm64": "macOS M1", "macos-intel": "Mac Intel", "windows-x64": "Windows", "linux-x64": "Linux"}
 
 
@@ -478,7 +479,7 @@ li.now .m:after{content:"";display:inline-block;width:9px;height:9px;border-radi
 <div id="running" class="running" style="display:none"><span>IBlabSeq is already running.</span>
 <span class="racts"><a id="runlink" href="#">Open</a><button id="rrestart">Restart</button><button id="rquit">Quit</button></span></div>
 <div class="box"><h3>Included</h3><div id="mods"></div>
-<div class="row"><div><div class="t">Include example data</div><div class="d">Mouse RNA-seq, ATAC-seq and H3K27ac examples</div></div>
+<div class="row"><div><div class="t">Include example data</div><div class="d">Mouse RNA-seq, ATAC-seq, H3K27ac and DNA methylation examples</div></div>
 <div style="display:flex;align-items:center;gap:10px"><span class="mb" id="exmb"></span>
 <label class="sw"><input type="checkbox" id="ex"><span></span></label></div></div></div>
 <div class="box"><h3>Optional add-ons</h3><div id="addons"></div></div>
