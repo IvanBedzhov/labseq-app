@@ -1381,3 +1381,160 @@ def s_line_groups(d, x, y, series, title="", xlab="", ylab="", dash=None):
     ax.legend(frameon=False, fontsize="xx-small", bbox_to_anchor=(1, 1), loc="upper left")
     S._title(ax, title)
     return fig
+
+
+# --------------------------------------------------------------------------- full plot toolkit scatter
+
+GREY_LEVELS = ("neither", "not changed", "ns", "unchanged", "other", "no DMR")
+
+
+@ST.styled("compare", after=P._tag)
+def rich_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, title: str = "", xlab: str = "",
+                 ylab: str = "", name: str | None = None, labels: list[str] | tuple = (),
+                 cutoffs: list[tuple[str, float, str]] | tuple = (), log_x: bool = False, size: float = 1.0,
+                 opacity: float | None = None, contours: bool = False, margins: bool = False,
+                 numeric_color: bool = False, color_title: str = "", diverging: bool = False) -> go.Figure:
+    """The full scatter toolkit (as the RNA-seq volcano): colour by a category (legend with counts) or a number
+    (colour bar), named points on hover, labelled points (kept apart), labelled cut-off lines, dot size and
+    opacity, density contours, box plots of each category in the margins, lasso / click picking (ids = index)."""
+    from plotly.subplots import make_subplots
+
+    d = d.dropna(subset=[x, y])
+    if d.empty:
+        return P.placeholder(ValueError("No points to draw."))
+    if margins:
+        fig = make_subplots(rows=2, cols=2, shared_xaxes="columns", shared_yaxes="rows", row_heights=[0.18, 0.82],
+                            column_widths=[0.84, 0.16], horizontal_spacing=0.01, vertical_spacing=0.01)
+        rc = dict(row=2, col=1)
+    else:
+        fig = go.Figure()
+        rc = {}
+    pal = ST.get().colors
+    op = opacity if opacity is not None else ST.get().opacity
+    ms = P.dot_size(len(d)) * float(size)
+    txt = d[name].astype(str) if name else pd.Series(d.index.astype(str), index=d.index)
+    hov = "<b>%{text}</b><br>" + (xlab or x) + " %{x:.3g}<br>" + (ylab or y) + " %{y:.3g}"
+    groups: list[tuple[str, pd.DataFrame, str]] = []
+    if color and not numeric_color:
+        cats = list(dict.fromkeys(d[color].astype(str)))
+        cats = [c for c in cats if c not in GREY_LEVELS] + [c for c in cats if c in GREY_LEVELS]
+        k = 0
+        for c in cats:
+            col = P.ns() if c in GREY_LEVELS else pal[k % len(pal)]
+            k += c not in GREY_LEVELS
+            groups.append((c, d[d[color].astype(str) == c], col))
+        for c, g, col in groups:
+            fig.add_trace(go.Scattergl(x=g[x], y=g[y], mode="markers", name=f"{c} ({len(g):,})",
+                                       ids=list(g.index.astype(str)), customdata=list(g.index.astype(str)),
+                                       text=txt.loc[g.index], legendgroup=c,
+                                       marker=dict(size=ms, opacity=op, color=col, line=dict(width=0)),
+                                       hovertemplate=hov + f"<br>{c}<extra></extra>"), **rc)
+    else:
+        cv = d[color] if color else None
+        lim = float(np.nanpercentile(np.abs(cv), 98)) if (cv is not None and diverging) else None
+        fig.add_trace(go.Scattergl(
+            x=d[x], y=d[y], mode="markers", ids=list(d.index.astype(str)), customdata=list(d.index.astype(str)),
+            text=txt, showlegend=False,
+            marker=dict(size=ms, opacity=op, line=dict(width=0),
+                        color=cv if cv is not None else ST.ink(),
+                        colorscale=("RdBu_r" if diverging else ST.get().seq_scale) if cv is not None else None,
+                        cmin=-lim if lim else None, cmax=lim if lim else None,
+                        colorbar=dict(title=color_title or color) if cv is not None else None),
+            hovertemplate=hov + (f"<br>{color_title or color} %{{marker.color:.3g}}" if cv is not None else "")
+                          + "<extra></extra>"), **rc)
+        groups = [("all", d, ST.ink())]
+    if contours and len(d) >= 20:
+        xs = np.log10(d[x].clip(lower=1e-9)) if log_x else d[x]
+        fig.add_trace(go.Histogram2dContour(x=10 ** xs if log_x else xs, y=d[y], ncontours=8, showscale=False,
+                                            contours=dict(coloring="none"), line=dict(color=ST.faint(), width=1),
+                                            hoverinfo="skip", showlegend=False, name="density"), **rc)
+    for axis, v, label in cutoffs:
+        line = dict(color=ST.faint(), dash="dot", width=1)
+        kw = dict(annotation_text=label, annotation_font=dict(size=10, color=ST.faint()))
+        if axis == "x":
+            fig.add_vline(x=v, line=line, **rc)
+            # own annotation: on a log axis it takes log10(x), which add_vline's annotation gets wrong
+            fig.add_annotation(x=float(np.log10(v)) if log_x else v, xref="x3" if margins else "x",
+                               yref="y3 domain" if margins else "y domain", y=1, yanchor="bottom",
+                               showarrow=False, text=label, font=kw["annotation_font"])
+        else:
+            fig.add_hline(y=v, line=line, annotation_position="top left", **kw, **rc)
+    want = {str(s).upper() for s in labels}
+    if want and name:
+        top = d[d[name].astype(str).str.upper().isin(want)]
+        if len(top):
+            xx = np.log10(d[x].clip(lower=1e-9)) if log_x else d[x]
+            tx = np.log10(top[x].clip(lower=1e-9)) if log_x else top[x]
+            texts = [str(s)[:24] for s in top[name]]
+            pos = P.scatter_labels(tx, top[y], texts, xx, d[y], headroom=0.1)
+            xr, yr = "x", "y"
+            if margins:
+                xr, yr = "x3", "y3"
+            # annotations on a log axis take log10 positions, as scatter_labels returns them
+            for (_, r), t_, (ax_, ay_), tv in zip(top.iterrows(), texts, pos, tx, strict=True):
+                fig.add_annotation(x=float(tv), y=r[y], ax=float(ax_), ay=ay_, axref=xr, ayref=yr, xref=xr,
+                                   yref=yr, text=t_, showarrow=True, arrowhead=0, arrowwidth=0.8,
+                                   arrowcolor=ST.faint(), font=dict(size=10 * ST.get().label_size))
+            fig.add_trace(go.Scattergl(x=top[x], y=top[y], mode="markers", showlegend=False, hoverinfo="skip",
+                                       marker=dict(size=ms + 4, color="rgba(0,0,0,0)",
+                                                   line=dict(width=1.4, color=ST.ink()))), **rc)
+    if margins:
+        for c, g, col in groups:
+            fig.add_trace(go.Box(x=g[x], name=c, marker_color=col, showlegend=False, boxpoints=False,
+                                 orientation="h", legendgroup=c, hoverinfo="x"), row=1, col=1)
+            fig.add_trace(go.Box(y=g[y], name=c, marker_color=col, showlegend=False, boxpoints=False,
+                                 legendgroup=c, hoverinfo="y"), row=2, col=2)
+        fig.update_yaxes(showticklabels=False, row=1, col=1)
+        fig.update_xaxes(showticklabels=False, row=2, col=2)
+        fig.update_xaxes(type="log" if log_x else None, row=1, col=1)
+        fig.update_xaxes(title=xlab or x, type="log" if log_x else None, row=2, col=1)
+        fig.update_yaxes(title=ylab or y, row=2, col=1)
+    else:
+        fig.update_xaxes(title=xlab or x, type="log" if log_x else None)
+        fig.update_yaxes(title=ylab or y)
+    fig = P._layout(fig, title, height=560 if margins else 500, dragmode="lasso",
+                    showlegend=bool(color) and not numeric_color)
+    return P.heat_side(fig) if numeric_color and color else fig
+
+
+@ST.styled("compare", after=S._finish)
+def s_rich_scatter(d, x, y, color=None, title="", xlab="", ylab="", name=None, labels=(), cutoffs=(), log_x=False,
+                   size=1.0, opacity=None, contours=False, margins=False, numeric_color=False, color_title="",
+                   diverging=False):
+    d = d.dropna(subset=[x, y])
+    fig, ax = S._subplots((4.6, 3.8))
+    pal = ST.get().colors
+    op = opacity if opacity is not None else ST.get().opacity
+    s = max(2.0, 4 * ST.get().point_size * float(size))
+    if color and not numeric_color:
+        cats = list(dict.fromkeys(d[color].astype(str)))
+        cats = [c for c in cats if c not in GREY_LEVELS] + [c for c in cats if c in GREY_LEVELS]
+        k = 0
+        for c in cats:
+            g = d[d[color].astype(str) == c]
+            col = P.ns() if c in GREY_LEVELS else pal[k % len(pal)]
+            k += c not in GREY_LEVELS
+            ax.scatter(g[x], g[y], s=s, lw=0, alpha=op, c=col, label=f"{c} ({len(g):,})", rasterized=len(g) > 5000)
+        ax.legend(frameon=False, fontsize="xx-small", bbox_to_anchor=(1, 1), loc="upper left")
+    else:
+        sc = ax.scatter(d[x], d[y], s=s, lw=0, alpha=op, c=d[color] if color else "#333333",
+                        cmap="RdBu_r" if diverging else ST.get().seq_cmap, rasterized=len(d) > 5000)
+        if color:
+            fig.colorbar(sc, ax=ax, label=color_title or color, shrink=0.7)
+    for axis, v, label in cutoffs:
+        if axis == "x":
+            ax.axvline(v, color="#999999", ls=":", lw=0.8)
+            ax.text(v, ax.get_ylim()[1], label, fontsize="xx-small", color="#777777", ha="center", va="bottom")
+        else:
+            ax.axhline(v, color="#999999", ls=":", lw=0.8)
+            ax.text(ax.get_xlim()[1], v, label, fontsize="xx-small", color="#777777", ha="left", va="center")
+    want = {str(v).upper() for v in labels}
+    if want and name:
+        for _, r in d[d[name].astype(str).str.upper().isin(want)].iterrows():
+            ax.annotate(str(r[name]), (r[x], r[y]), fontsize="xx-small", xytext=(3, 3), textcoords="offset points")
+    if log_x:
+        ax.set_xscale("log")
+    ax.set_xlabel(xlab or x)
+    ax.set_ylabel(ylab or y)
+    S._title(ax, title)
+    return fig

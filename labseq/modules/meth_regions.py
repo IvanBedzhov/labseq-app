@@ -415,20 +415,52 @@ class MethRegions(Module):
                       caption="HCP: high-CpG promoters (CpG o/e > 0.75, GC > 55 %), ICP: intermediate, LCP: low "
                               "(o/e < 0.48), after Weber et al. 2007. HCPs stay unmethylated even when silent; LCPs "
                               "are methylated unless active.")
-        d2 = pc.assign(meth=pc[gcols].mean(axis=1)).dropna(subset=["meth"])
-        ui.figure(ws, f"mreg_oe_{mark}", MP.xy_scatter(d2, "cpg_oe", "meth", "cls", "CpG o/e and methylation of "
-                                                      "promoters", "CpG observed / expected (TSS −700 to +500)",
-                                                      "% methylation (mean of groups)", "gene_name", vlines=(0.48, 0.75)),
-                  lambda: MP.s_xy_scatter(d2, "cpg_oe", "meth", "cls", "CpG o/e and methylation of promoters",
-                                          "CpG observed / expected", "% methylation", "gene_name",
-                                          vlines=(0.48, 0.75)),
-                  section=SECTION, title="Promoter CpG o/e vs methylation")
+        self._oe_scatter(ws, md, pc, gcols, mark)
         st.caption(("CpG o/e and GC from the genome sequence." if how == "sequence" else
                     ":orange[●] No genome sequence: CpG o/e estimated from the CpGs in the data with a mouse-average "
                     "GC of 42 %; add the genome FASTA on the Import page for exact classes.")
                    + f" {len(pc):,} promoters: " + ", ".join(f"{k} {int((pc['cls'] == k).sum()):,}"
                                                             for k in ("HCP", "ICP", "LCP")))
         ui.table_download(pc, "promoter classes", "mreg_pcls_tbl")
+
+
+    @staticmethod
+    def _oe_scatter(ws, md: ME.MethData, pc: pd.DataFrame, gcols: list[str], mark: str) -> None:
+        groups = [g[2:] for g in gcols]
+        d = pc.assign(meth=pc[gcols].mean(axis=1)).dropna(subset=["meth"]).copy()
+        d["gene_name"] = d["gene_name"].astype(str)
+        if len(groups) >= 2:
+            d["delta"] = d[f"% {groups[-1]}"] - d[f"% {groups[0]}"]
+        de = ws.store("de")
+        numeric = {f"% methylation, {g}": (f"% {g}", False) for g in groups}
+        if "delta" in d:
+            numeric = {f"Δ methylation ({groups[-1]} − {groups[0]})": ("delta", True), **numeric}
+        if de:
+            t = de[list(de)[-1]].table
+            sym = t.assign(s=t["gene_name"].astype(str).str.upper()).drop_duplicates("s").set_index("s")
+            up = d["gene_name"].str.upper()
+            d["RNA log2FC"] = up.map(sym["log2FoldChange"])
+            if "baseMean" in sym:
+                d["expression (log10 mean)"] = np.log10(up.map(sym["baseMean"]).astype(float) + 1)
+                numeric["Expression (log10 mean counts)"] = ("expression (log10 mean)", False)
+            numeric["RNA log2FC"] = ("RNA log2FC", True)
+        ys = {"Mean of the groups": "meth", **{f"{g} only": f"% {g}" for g in groups}}
+        if "delta" in d:
+            ys[f"Δ ({groups[-1]} − {groups[0]})"] = "delta"
+        yk = st.radio("Y axis", list(ys), horizontal=True, key="mreg_oe_y")
+        yc = ys[yk]
+        top_by = {"most methylated": ("meth", True), "least methylated": ("meth", False)}
+        if "delta" in d:
+            top_by.update({"largest gain": ("delta", True), "largest loss": ("delta", False)})
+        ui.scatter_toolkit(
+            ws, f"mreg_oe_{mark}", d, "cpg_oe", yc, title="CpG o/e and methylation of promoters",
+            xlab="CpG observed / expected (TSS −700 to +500)",
+            ylab="Δ methylation (percentage points)" if yc == "delta" else f"% methylation ({yk.lower()})",
+            name="gene_name", colors={"Promoter class": "cls"}, numeric=numeric,
+            cutoffs=[("x", 0.48, "LCP | ICP (0.48)"), ("x", 0.75, "ICP | HCP (0.75)")]
+            + ([("y", 0.0, "no change")] if yc == "delta" else []),
+            top_by=top_by, section=SECTION, what="promoters",
+            caption="One dot per promoter; hover for the gene. Classes after Weber et al. 2007.")
 
 
 MODULE = MethRegions(

@@ -3,7 +3,6 @@ and the imprinting control regions."""
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -72,17 +71,20 @@ class MethTools(Module):
                                                 "segments"), section=SECTION, title="Segments per group")
         g = st.selectbox("Group", list(seg), key="mtool_seg_g")
         d = seg[g]
-        with c[1]:
-            if len(d):
-                dd = d.assign(lcpg=np.log10(d["n_cpg"]))
-                ui.figure(ws, f"mtool_seg_sc_{mark}_{ui.slug(g)}",
-                          MP.xy_scatter(dd, "n_cpg", "meth", "type", f"Segments: {g}", "CpGs in the segment",
-                                        "mean % methylation", log_x=True, vlines=(umr,)),
-                          lambda: MP.s_xy_scatter(dd, "n_cpg", "meth", "type", f"Segments: {g}", "CpGs in the segment",
-                                                  "mean % methylation", log_x=True, vlines=(umr,)),
-                          section=SECTION, title=f"Segments: {g}",
-                          caption="As MethylSeekR's plot: LMRs (few CpGs, intermediate) and UMRs (many CpGs, near "
-                                  "0 %) form two clouds.")
+        if len(d):
+            dd = d.copy()
+            dd["region"] = (dd["chrom"].astype(str) + ":" + dd["start"].astype(int).map("{:,}".format) + "-"
+                            + dd["end"].astype(int).map("{:,}".format))
+            dd["length (kb)"] = (dd["end"] - dd["start"]) / 1000
+            ui.scatter_toolkit(
+                ws, f"mtool_seg_sc_{mark}_{ui.slug(g)}", dd, "n_cpg", "meth", title=f"Segments: {g}",
+                xlab="CpGs in the segment", ylab="mean % methylation", name="region",
+                colors={"Segment type": "type"}, numeric={"Length (kb)": ("length (kb)", False)},
+                cutoffs=[("x", umr, f"UMR | LMR ({umr} CpGs)")], log_x=True,
+                top_by={"most CpGs": ("n_cpg", True), "longest": ("length (kb)", True)}, section=SECTION,
+                what="segments",
+                caption="As MethylSeekR's plot: LMRs (few CpGs, intermediate) and UMRs (many CpGs, near 0 %) "
+                        "form two clouds.")
         if len(groups) >= 2:
             st.markdown("**Gained and lost LMRs / UMRs** (segments in one group with no overlapping segment of the "
                         "same type in the other)")

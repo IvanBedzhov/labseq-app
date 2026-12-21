@@ -556,6 +556,93 @@ def table_download(df: pd.DataFrame, name: str, key: str, index: bool = True) ->
                        key=f"xlsx_{key}", icon=":material/download:", width="stretch")
 
 
+def scatter_toolkit(ws: Workspace, key: str, d: pd.DataFrame, x: str, y: str, *, title: str, xlab: str, ylab: str,
+                    name: str | None = None, colors: dict[str, str] | None = None,
+                    numeric: dict[str, tuple[str, bool]] | None = None, cutoffs=(), log_x: bool = False,
+                    top_by: dict[str, tuple[str, bool]] | None = None, section: str = "", caption: str = "",
+                    what: str = "genes") -> None:
+    """The full plot toolkit for a scatter: colour by a category or a number, label points (search, list, top N),
+    dot size / opacity, density contours, box plots in the margins, lasso / click to pick points (list, save, export)
+    and the whole table as CSV / Excel.
+
+    ``colors``: menu label -> category column; ``numeric``: menu label -> (number column, diverging?);
+    ``top_by``: menu label -> (column, largest first?) for 'label the top N'."""
+    from labseq import meth_plots as _MP
+
+    colors = colors or {}
+    numeric = numeric or {}
+    lab_key = f"{key}_labels"
+    with st.popover("Plot options", icon=":material/tune:"):
+        opts = list(colors) + list(numeric)
+        cb = st.selectbox("Colour by", opts or ["nothing"], key=f"{key}_cby")
+        c = st.columns(2)
+        size = c[0].slider("Dot size", 0.3, 3.0, 1.0, 0.1, key=f"{key}_size")
+        op = c[1].slider("Opacity", 0.1, 1.0, float(_opacity()), 0.05, key=f"{key}_op")
+        c = st.columns(2)
+        cont = c[0].toggle("Density contours", False, key=f"{key}_cont")
+        marg = c[1].toggle("Box plots in the margins", False, key=f"{key}_marg", disabled=cb in numeric)
+        if name:
+            st.text_area("Label these (names, one per line or comma-separated)", key=lab_key, height=80)
+            if top_by:
+                c = st.columns([1, 2])
+                n_top = c[0].number_input("Label the top", 0, 100, 0, key=f"{key}_ntop")
+                tb = c[1].selectbox("by", list(top_by), key=f"{key}_topby")
+            else:
+                n_top, tb = 0, None
+    labels = parse_list(st.session_state.get(lab_key, "")) if name else []
+    if name and n_top and tb:
+        col, desc = top_by[tb]
+        labels += list(d.sort_values(col, ascending=not desc).head(int(n_top))[name].astype(str))
+    if cb in numeric:
+        col, div = numeric[cb]
+        args = dict(color=col, numeric_color=True, color_title=cb, diverging=div)
+    elif cb in colors:
+        args = dict(color=colors[cb])
+    else:
+        args = {}
+    kw = dict(title=title, xlab=xlab, ylab=ylab, name=name, labels=labels, cutoffs=tuple(cutoffs), log_x=log_x,
+              size=size, opacity=op, contours=cont, margins=marg and cb not in numeric, **args)
+    ev = figure(ws, key, _MP.rich_scatter(d, x, y, **kw), lambda: _MP.s_rich_scatter(d, x, y, **kw),
+                section=section, title=title, caption=caption, select=True)
+    from labseq import plots as _P
+
+    picked = _P.selected_gene_ids(ev)
+    idx = d.index.astype(str)
+    sel = d[idx.isin(picked)] if picked else d.iloc[0:0]
+    if len(sel):
+        with st.container(border=True):
+            nm = sel[name].astype(str).tolist() if name else sel.index.astype(str).tolist()
+            st.write(f"**{len(sel):,} {what} picked:** " + ", ".join(nm[:30]) + ("…" if len(nm) > 30 else ""))
+            c = st.columns([2, 1, 1])
+            ln = c[0].text_input("List name", f"Selection {len(ws.store('genelists')) + 1}", key=f"{key}_selname",
+                                 label_visibility="collapsed")
+            if name and c[1].button("Save as gene list", key=f"{key}_selsave", icon=":material/bookmark_add:",
+                                    width="stretch"):
+                used = save_gene_list(ws, ln, nm, title)
+                st.toast(f"Saved '{used}' ({len(nm)} {what})")
+            if name:
+                c[2].button("Label these", key=f"{key}_sellab", icon=":material/label:", width="stretch",
+                            on_click=_add_text_labels, args=(lab_key, nm))
+            table_download(sel, f"{title} picked", f"{key}_seldl")
+    else:
+        st.caption("Tip: click a point or draw a lasso / box (toolbar of the plot) to pick points: list them, save them "
+                   "as a gene list or label them.")
+    with st.expander("Table of all points", icon=":material/table:"):
+        st.dataframe(d, height=260)
+        table_download(d, title, f"{key}_alldl")
+
+
+def _opacity() -> float:
+    from labseq import style as _ST
+
+    return max(0.1, min(1.0, float(_ST.get().opacity)))
+
+
+def _add_text_labels(key: str, names: list[str]) -> None:
+    cur = parse_list(st.session_state.get(key, ""))
+    st.session_state[key] = "\n".join(dict.fromkeys(cur + list(names)))
+
+
 def upset_controls(key: str, inter: pd.DataFrame, default_top: int = 20) -> pd.DataFrame:
     """Smallest bar, number of bars and sort order for an UpSet plot (drops the long tail of tiny bars)."""
     if inter.empty:
