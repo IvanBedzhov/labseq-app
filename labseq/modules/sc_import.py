@@ -31,11 +31,14 @@ def load_example(ws: Workspace, progress=None) -> str:
     return ws.place(sd, True)[0]
 
 
-def show_checks(checks: list[A.Check]) -> None:
+def show_checks(checks: list[A.Check], link: bool = False) -> None:
+    """``link``: a way to the sample table, for the other pages, when a check asks to add something there."""
     for level, fn in (("poor", st.error), ("care", st.warning), ("good", st.success)):
         t = [c.text for c in checks if c.level == level]
         if t:
             fn("\n".join(f"- {x}" for x in t) if len(t) > 1 else t[0], icon=ICON[level])
+    if link and "sc_import" in ui.PAGES and any("'Samples & conditions'" in c.text for c in checks):
+        st.page_link(ui.PAGES["sc_import"], label="Samples & conditions", icon=":material/group:")
 
 
 class ScImport(Module):
@@ -44,18 +47,25 @@ class ScImport(Module):
         st.write("Start from the processed **.h5ad** of your facility. Cell types, UMAP, samples and values are used exactly as they are in the "
                  "file: nothing is filtered, corrected or clustered again, and the file itself is never changed. Nothing leaves this computer.")
         st.info(SU.NEW, icon=":material/new_releases:")
-        t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
+        sd = SU.data(ws)
+        if sd is None:
+            t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
+        else:  # a new key after every opening, so that the file just opened is in front
+            t_open, t_file, t_ex = ui.tabs(["Open now", "Another .h5ad", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
+            with t_open, ui.guarded("The open file"):
+                self._loaded(ws, sd)
         with t_file:
             self._file(ws)
         with t_ex:
             st.markdown(EXAMPLE)
             if st.button("Load example data", key="sci_ex", icon=":material/play_arrow:", type="primary"):
                 ui.long_task("Making the single-cell example", load_example, ws, estimate=12)
-                st.rerun()
-        sd = SU.data(ws)
-        if sd is not None:
-            st.divider()
-            self._loaded(ws, sd)
+                self._opened()
+
+    @staticmethod
+    def _opened() -> None:
+        st.session_state["_sci_n"] = st.session_state.get("_sci_n", 0) + 1
+        st.rerun()
 
     # ----------------------------------------------------------------- a new file
     def _file(self, ws: Workspace) -> None:
@@ -101,7 +111,8 @@ class ScImport(Module):
         c = st.columns(2)
         proj = c[0].segmented_control("What is this project about?", list(C.PROJECTS), format_func=C.PROJECTS.get, default="embryo",
                                       key=f"{k}_project", help="Decides which checks and which scores come first. You can change it later.")
-        ko = c[1].text_input("Which gene is knocked out? (optional)", key=f"{k}_ko", placeholder="e.g. Eomes",
+        kc = C.guess_ko(C.text(sc.obs[roles["condition"]]).unique(), sc.slots[sc.values].genes) if roles["condition"] else ""
+        ko = c[1].text_input("Which gene is knocked out? (optional)", kc, key=f"{k}_ko", placeholder="e.g. Eomes",
                              help="The app then checks first whether its RNA is really lost.")
         with st.expander("More: values and species", icon=":material/tune:"):
             ok = [s for s in sc.slots.values() if s.kind != "scaled" and s.maximum > 0]
@@ -122,7 +133,7 @@ class ScImport(Module):
                 return
             sd.organism, sd.ko_gene = org or sd.organism, ko.strip()
             ws.place(sd, True)
-            st.rerun()
+            self._opened()
 
     @staticmethod
     def _found(sc: C.Scan) -> None:
@@ -158,6 +169,8 @@ class ScImport(Module):
         c[2].metric("Cell types", len(sd.levels("celltype")))
         c[3].metric("Replicates", len(sd.samples) or "unknown")
         c[4].metric("Raw counts", "yes" if sd.counts_key else "no")
+        if "sc_umap" in ui.PAGES:
+            st.page_link(ui.PAGES["sc_umap"], label="Next: look at the UMAP", icon=":material/arrow_forward:")
         st.markdown("#### Can the conditions be compared?")
         show_checks(A.check_design(sd))
         self._samples(ws, sd)

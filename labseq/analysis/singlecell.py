@@ -166,14 +166,14 @@ def check_design(sd: SCData) -> list[Check]:
     if sd.project in ("embryo", "diapause"):
         if lit is None:
             out.append(Check("care", "The litter of each embryo is not in the file. Embryos of one litter resemble each other: if "
-                                     "all WT come from one litter and all KO from another, that alone can look like an effect. "
+                                     f"all {sd.reference} come from one litter and all {sd.target} from another, that alone can look like an effect. "
                                      "Add a 'litter' column under 'Samples & conditions'."))
         elif (k := 1 if lit in same else two[lit].astype(str).nunique()) < max(2, low) and low >= 2:
             out.append(Check("care", f"The embryos come from {k} litter(s). Embryos of one litter are "
                                      "not fully independent."))
         if not any(_STAGE.search(c) for c in known):
-            out.append(Check("care", "The stage is not in the file. A KO that develops more slowly looks different in many "
-                                     "genes: check that WT and KO have the same stage."))
+            out.append(Check("care", "The stage is not in the file. Embryos that develop more slowly look different in many "
+                                     f"genes: check that {sd.reference} and {sd.target} have the same stage."))
     if sd.project == "ageing" and not any(_AGE.search(c) for c in known) and sd.roles.get("condition") and not _AGE.search(
             sd.roles["condition"]):
         out.append(Check("care", "The age of the animals is not in the file. Add an 'age' column under 'Samples & conditions'."))

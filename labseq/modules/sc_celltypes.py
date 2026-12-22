@@ -63,9 +63,12 @@ class ScCelltypes(Module):
                           "Genes that are on in most other cells too come last.")
         t = st.selectbox("Markers of", types, key="scm_type")
         d = mk[mk["celltype"] == t]
-        near = d.head(30)["next_best"].value_counts()
-        if len(d):
-            st.caption(f"Most of the top genes of **{t}** are next highest in **{near.index[0]}**, its closest relative in this file.")
+        d = d.loc[A.top_markers(mk, t, len(d))]  # the same order as in the plot
+        others = [x for x in types if x != t and x not in few]
+        if len(d) and others:  # rare types are left out: their averages jump by chance
+            near = m.per_type("mean").loc[d.index[:30], others].idxmax(axis=1).value_counts()
+            st.caption(f"Most of the top genes of **{t}** are next highest in **{near.index[0]}**, its closest relative in this file"
+                       + (" (types with few cells not counted)" if few else "") + ".")
         cfg = {"auc": st.column_config.NumberColumn("AUC", format="%.2f", help="Chance that a cell of this type has more of the gene than a cell of "
                                                     "another type. 1 = perfect marker, 0.5 = no difference."),
                "mean": st.column_config.NumberColumn("mean", format="%.2f"), "mean_rest": st.column_config.NumberColumn("mean, other types", format="%.2f"),

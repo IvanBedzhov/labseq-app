@@ -93,6 +93,9 @@ class Workspace:
         groups = []
         if smp is not None and "group" in getattr(smp, "columns", []):
             groups = list(dict.fromkeys(smp["group"].astype(str)))
+        ref, tgt = getattr(cd, "reference", None), getattr(cd, "target", None)
+        if a == "scrna" and ref in groups and tgt in groups:  # as everywhere on the pages: the changed one first
+            groups = [tgt, ref, *[g for g in groups if g not in (ref, tgt)]]
         what = " vs ".join(groups[:3]) + (f" + {len(groups) - 3} more" if len(groups) > 3 else "") if groups else ""
         if a == "meth" and smp is not None and "mark" in smp:
             marks = {"total": "5mC+5hmC", "5hmC": "5hmC", "5mC": "5mC"}

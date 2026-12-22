@@ -150,6 +150,7 @@ def file_icon_css() -> str:
                      f'{{ content: ""; display: inline-block; width: 1.25rem; height: 1.25rem; margin-right: .3rem; '
                      f'flex: none; background-color: currentColor; -webkit-mask: {_icon_url(body)} center / contain '
                      f'no-repeat; mask: {_icon_url(body)} center / contain no-repeat; }}')
+    rules.append('div[class*="st-key-dl_"] button { padding-left: .4rem; padding-right: .4rem; }')
     return "\n".join(rules)
 
 
@@ -162,7 +163,7 @@ TAB_ICONS = {
     "Fold change vs fold change": "compare_arrows", "Across comparisons": "view_column",
     "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
     "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
-    "Your .h5ad": "upload_file", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
+    "Your .h5ad": "upload_file", "Another .h5ad": "upload_file", "Open now": "check_circle", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
     "Is the gene lost?": "rule", "Which genes change?": "scatter_plot", "One cell type": "category", "Across cell types": "grid_on",
     "All tables": "table_rows", "Cell cycle": "cached", "Ready-made scores": "menu_book", "My genes": "edit_note",
     "My bulk result": "science", "Folder on this computer": "folder_open", "Example data": "science",
@@ -356,7 +357,7 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1, 1, 1, 3, 1, 2])
+    cols = st.columns([1.25, 1.2, 1.25, 2.7, 1, 1.8], gap="xsmall")
     if static is not None:
         from labseq.static_plots import to_bytes
 

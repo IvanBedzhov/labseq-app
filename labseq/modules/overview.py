@@ -114,7 +114,7 @@ def sc_overview(ws: Workspace) -> None:
     left, right = st.columns(2, gap="large")
     with left:
         st.subheader("Can the conditions be compared?")
-        show_checks(check_design(sd))
+        show_checks(check_design(sd), link=True)
     with right:
         st.subheader("Samples")
         if sd.samples.empty:
@@ -123,7 +123,7 @@ def sc_overview(ws: Workspace) -> None:
             st.dataframe(sd.samples.rename(columns={"group": "condition"}), width="stretch")
     rows = [{"Test": n, "Cell types tested": len(r.results), "Up": r.summary()["up"], "Down": r.summary()["down"]} for n, r in SU.store(ws, "scde").items()]
     if rows:
-        st.subheader("Genes, WT vs KO")
+        st.subheader(f"Genes, {SU.versus(sd)}")
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 

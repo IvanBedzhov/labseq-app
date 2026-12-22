@@ -691,6 +691,20 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     return out
 
 
+_KO = r"(?:c?ko|null|mutant|mut|knock-?out|del|-/-)"
+
+
+def guess_ko(conditions, gene_names) -> str:
+    """The knocked-out gene, when a condition is named after it (Eomes_KO, KO Eomes, Eomes-/-) and the file has that gene."""
+    have = {str(g).upper(): str(g) for g in gene_names}
+    for c in conditions:
+        c = str(c).strip()
+        m = re.fullmatch(rf"(.+?)[\s_.-]*{_KO}", c, re.I) or re.fullmatch(rf"{_KO}[\s_.-]+(.+)", c, re.I)
+        if m and m.group(1).upper() in have:
+            return have[m.group(1).upper()]
+    return ""
+
+
 def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
     """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     from labseq.modules.rnaseq_de import guess_reference

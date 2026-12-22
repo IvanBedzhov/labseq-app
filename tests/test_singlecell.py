@@ -421,3 +421,36 @@ def test_markers_shown_are_specific(sd, m):
     mk = A.markers(sd, m)
     top = A.top_markers(mk, "Nascent mesoderm", 4)
     assert (mk[mk["celltype"] == "Nascent mesoderm"].loc[top, "pct_rest"] < 50).all() and len(top) == 4
+
+
+def test_marker_table_has_the_order_of_the_plot(ws, sd):
+    at = run("sc_celltypes")
+    t = at.selectbox(key="scm_type").value
+    top = A.top_markers(A.markers(sd, A.type_means(sd)), t, 4)
+    tables = [d.value for d in at.dataframe if "gene_name" in d.value]
+    assert list(tables[0]["gene_name"][:4]) == [sd.gene_names[i] for i in top]
+
+
+@pytest.mark.parametrize("name,gene", [("Eomes_KO", "Eomes"), ("eomes-/-", "Eomes"), ("KO Eomes", "Eomes"), ("Eomes cKO", "Eomes"), ("KO", ""),
+                                       ("Nosuchgene_KO", ""), ("Eomes", ""), ("Control", "")])
+def test_knocked_out_gene_from_the_condition_name(name, gene):
+    assert C.guess_ko(["WT", name], ["Eomes", "T"]) == gene
+
+
+def test_names_of_the_conditions_are_used(ws):
+    d = ws.chrom["scrna"]
+    assert "KO vs WT" in ws.dataset_label("scrna")
+    old = d.samples, d.reference, d.target
+    try:
+        d.samples = d.samples.drop(columns=["litter"], errors="ignore").assign(group=lambda t: t["group"].map({"WT": "Control", "KO": "Eomes_KO"}))
+        d.reference, d.target = "Control", "Eomes_KO"
+        assert "Eomes_KO vs Control" in ws.dataset_label("scrna")
+        text = " ".join(c.text for c in A.check_design(d))
+        assert "all Control come" in text and " WT " not in text
+    finally:
+        d.samples, d.reference, d.target = old
+
+
+def test_opened_file_comes_first(ws):
+    at = run("sc_import")
+    assert [t.label.split(": ")[-1] for t in at.tabs][:3] == ["Open now", "Another .h5ad", "Example data"]

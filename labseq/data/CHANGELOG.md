@@ -1,5 +1,15 @@
 # What's new
 
+## Next version (in preparation)
+**Single cell, first round of improvements**
+- **Open .h5ad**: the file you opened comes first, in its own tab; another file or the example is one tab away. Before, everything about the file was shown twice.
+- The **knocked-out gene** is filled in when a condition is named after it (for example *Eomes_KO*). You can still change it.
+- Titles, warnings and the dataset name use **the names of your conditions**, always as "changed against control" (*Eomes_KO vs Control*).
+- Warnings about litter or stage have a link to the table where you can add it.
+- The **marker table** has the same order as the marker plot, and the "closest relative" of a cell type is no longer a type with only a few cells.
+- p-values in the tables are easier to read (0.728 instead of 7.28e-1), and *Main findings* is called the same everywhere.
+- Fixed on every page: the letters on the PNG, SVG and PDF buttons were cut off beside a settings panel.
+
 ## 0.12.0 (December 2026)
 **New: single-cell RNA-seq** (switch *Bulk / Single cell* at the top). For processed files from your facility.
 **This part is new, please check your results.** So far it was tested on made-up and simulated data, not on a real facility file. Compare a few genes and cell numbers with what you already know.

@@ -16,6 +16,7 @@ from labseq.analysis.deseq import DESettings
 from labseq.core import singlecell as C
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
+from labseq.modules.sc_import import show_checks
 
 SECTION = "Single cell: WT vs KO"
 
@@ -35,7 +36,7 @@ def run_and_store(ws: Workspace, sd, s: DESettings, types: list[str], min_cells:
 
 class ScDE(Module):
     def render(self, ws: Workspace) -> None:
-        st.title("Genes: WT vs KO")
+        st.title(f"Genes: {SU.versus(SU.data(ws))}")
         sd = SU.needs(ws)
         if sd is None or not SU.can_compare(sd):
             return
@@ -85,8 +86,7 @@ class ScDE(Module):
             return
         checks = [c for c in A.check_design(sd) if c.level != "good"]
         poor = [c for c in checks if c.level == "poor"]
-        for c in checks:
-            (st.error if c.level == "poor" else st.warning)(c.text, icon=":material/warning:")
+        show_checks(checks, link=True)
         if any("cannot be tested" in c.text or "nothing can be tested" in c.text for c in poor):
             return
         if C.decimals(sd.slots, sd.counts_key):
@@ -165,7 +165,7 @@ class ScDE(Module):
         ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), section=SECTION, title=f"{kind}: {title}", select=True)
         ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
         tb = de_table(res, notes=True).assign(agree=A.agree(res))
-        ui.gene_table(tb, tk, title="Genes", column_config=NUM | {"agree": st.column_config.CheckboxColumn(
+        ui.gene_table(tb, tk, title="Genes", column_config=NUM | {"pvalue": SU.p_col("p-value", help=ui.HELP["pvalue"]), "padj": SU.p_col("adjusted p", help=ui.HELP["padj"]), "agree": st.column_config.CheckboxColumn(
             "replicates apart", help="Every replicate of one condition lies above every replicate of the other. A gene that is significant without this "
             "rests on some of the replicates.")}, download_name=title)
         show = picks or list(res.significant().sort_values("pvalue").index[:4])

@@ -51,6 +51,19 @@ def dsid(ws: Workspace) -> str:
     return ws.dataset_id("scrna")
 
 
+def versus(sd: C.SCData | None) -> str:
+    """'KO vs WT' with the names the file uses."""
+    return f"{sd.target} vs {sd.reference}" if sd is not None and sd.target and sd.reference else "WT vs KO"
+
+
+def p_col(label: str | None = None, **kw):
+    """A p-value column with three digits that count: 0.728 instead of 7.28e-1."""
+    return st.column_config.NumberColumn(label, format="%.3g", **kw)
+
+
+TYPE_COL = {"_index": st.column_config.Column("Cell type")}
+
+
 def key(ws: Workspace, *parts) -> str:
     return "_".join(["chrom", dsid(ws), *[ui.slug(str(p)) for p in parts]])
 
@@ -100,9 +113,9 @@ def can_compare(sd: C.SCData, what: str = "This comparison") -> bool:
     """Two conditions with replicates? Otherwise a note that says what is missing."""
     if not has_samples(sd):
         ui.note(f"{what} needs to know which animal or embryo each cell comes from. The file has no such column yet: pick or make one "
-                "on the Import page.")
+                "on the Open .h5ad page.")
     elif not (sd.reference and sd.target):
-        ui.note(f"{what} needs two conditions (for example WT and KO). Fill in the condition of each replicate on the Import page.")
+        ui.note(f"{what} needs two conditions (for example WT and KO). Fill in the condition of each replicate on the Open .h5ad page.")
     else:
         return True
     if "sc_import" in ui.PAGES:
