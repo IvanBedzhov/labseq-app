@@ -427,3 +427,55 @@ def test_example_replicates_differ_and_have_fragment_lengths():
     sizes = cd.insert_sizes["liver_rep1"]
     # ATAC: a nucleosome-free peak below 100 bp and a mononucleosome bump near 200 bp
     assert sizes.loc[:100].idxmax() < 100 and sizes.loc[180:220].mean() > sizes.loc[125:145].mean() * 0.5
+
+
+def _meth_counts(k: int, rho: float, n: int = 4000, changed: float = 0.2, seed: int = 0):
+    """Simulated regions: beta-binomial replicates, a share of regions 20 points higher or lower in the test group."""
+    r = np.random.default_rng(seed)
+    mu = np.clip(r.beta(1.2, 1, n), 0.03, 0.97)
+    a = 1 / rho - 1
+    ch = r.random(n) < changed
+    mu2 = np.where(ch, np.where(mu > 0.5, mu - 0.2, mu + 0.2), mu)
+    N = r.negative_binomial(3, 3 / 153, (n, 2 * k)) + 5
+    P = np.column_stack([r.beta(m * a, (1 - m) * a) for m in [mu] * k + [mu2] * k])
+    return r.binomial(N, P), N, np.arange(2 * k) >= k, ch
+
+
+def test_region_methylation_keeps_its_fdr_with_few_replicates():
+    from labseq.analysis import methylation as MA
+
+    for k in (2, 3):
+        M, N, t, ch = _meth_counts(k, 0.02)
+        new, old = (MA.diff_test(M, N, t, share=s)["padj"].to_numpy() < 0.05 for s in (True, False))
+        assert (old & ~ch).sum() / old.sum() > 0.2  # each region on its own: a fifth and more of the hits are wrong
+        assert (new & ~ch).sum() / max(new.sum(), 1) < 0.1
+    assert (new & ch).sum() / ch.sum() > 0.25  # and real changes are still found (3 replicates)
+    # nothing changes: no more than 5 % of the p-values below 0.05 (some slack), hardly any after adjustment
+    M, N, t, _ = _meth_counts(3, 0.02, changed=0)
+    o = MA.diff_test(M, N, t)
+    assert (o["pvalue"] < 0.05).mean() < 0.08 and (o["padj"] < 0.05).sum() < 20
+
+
+def test_dmrs_at_moderate_coverage():
+    """12 reads per CpG and 3 replicates: neighbours support each other (0.9.0 found next to none of these)."""
+    import pandas as pd
+
+    from labseq.analysis import methylation as MA
+    from labseq.core import methylation as ME
+
+    r = np.random.default_rng(1)
+    pos = np.concatenate([10_000 * b + np.arange(12) * 40 for b in range(600)])
+    block = np.repeat(np.arange(600), 12)
+    base = np.repeat(r.uniform(0.35, 0.9, 600), 12)
+    N = r.poisson(12, (len(pos), 6))
+    M = np.column_stack([r.binomial(N[:, j], base - (0.3 * (block < 60) if j >= 3 else 0)) for j in range(6)])
+    smp = pd.DataFrame({"group": ["WT"] * 3 + ["KO"] * 3, "mark": "total"}, index=list("abcdef"))
+    md = ME.MethData(assay="meth", samples=smp, cpg=pd.DataFrame({"chrom": pd.Categorical(["chr1"] * len(pos)),
+                                                                  "pos": pos}),
+                     meth=M.astype(np.int32), cov=N.astype(np.int32))
+    found = {}
+    for span in (0, 500):
+        _, res = MA.dmc_dmr(md, "total", "group", "WT", "KO", span=span)
+        b = (res.table["start"] // 10_000).to_numpy()
+        found[span] = len(set(b[b < 60])), int((b >= 60).sum())
+    assert found[0][0] < 15 and found[500][0] > 50 and found[500][1] <= 4, found

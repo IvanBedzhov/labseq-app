@@ -918,7 +918,9 @@ def profile_heatmap(mats: dict[str, pd.DataFrame], scaled: bool, title: str = ""
     lev = list(dict.fromkeys(split.tolist())) if split is not None else ["all regions"]
     pal = P.cluster_colors(max(1, len(lev))) if split is not None else [ST.ink()]
     nr = 2 if profile else 1
-    fig = make_subplots(rows=nr, cols=len(panels), subplot_titles=panels, shared_xaxes=True,
+    heads = [_two_lines(p_, width=max(9, 72 // len(panels))) for p_ in panels]  # headings must not meet
+    lines = max(h.count("<br>") + 1 for h in heads)
+    fig = make_subplots(rows=nr, cols=len(panels), subplot_titles=heads, shared_xaxes=True,
                         row_heights=[0.22, 0.78] if profile else None, vertical_spacing=0.03,
                         horizontal_spacing=0.025)
     hr = nr  # heatmap row
@@ -985,7 +987,7 @@ def profile_heatmap(mats: dict[str, pd.DataFrame], scaled: bool, title: str = ""
                        text=f"{n:,} regions (rows)")
     fig = P._layout(fig, title or "Methylation across the regions", height=640 if profile else 560)
     lm = 40 + (max(len(str(v)) for v in lev) * 7 if split is not None else 0)
-    fig.update_layout(margin=dict(l=lm, r=150, t=80, b=60),
+    fig.update_layout(margin=dict(l=lm, r=150, t=66 + 16 * lines, b=60),
                       legend=dict(xref="container", x=0.995, xanchor="right", yref="paper", y=0.27, yanchor="top"))
     return fig
 
@@ -1038,11 +1040,11 @@ def s_profile_heatmap(mats, scaled, title="", start="start", end="end", split=No
                 axp.tick_params(labelright=i == len(panels) - 1 or panels[i + 1] not in delta)
             elif i:
                 axp.tick_params(labelleft=False)
-            axp.set_title(g, fontsize="small")
+            axp.set_title(_two_lines(g, "\n", max(9, 72 // len(panels))), fontsize="small")
             if i == 0:
                 axp.set_ylabel("mean %", fontsize="x-small")
         else:
-            ax.set_title(g, fontsize="small")
+            ax.set_title(_two_lines(g, "\n", max(9, 72 // len(panels))), fontsize="small")
     if im is not None:
         fig.colorbar(im, ax=fig.axes, label="% methylation", shrink=0.45, anchor=(0, 1))
     if imd is not None:
