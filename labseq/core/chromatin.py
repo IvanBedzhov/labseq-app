@@ -31,9 +31,9 @@ ASSAY_SHORT = {"rna": "RNA-seq", "chip": "ChIP-seq", "cutrun": "CUT&RUN", "atac"
 PEAK_COLS = ["chrom", "start", "end", "name", "score", "strand", "signal", "pvalue", "qvalue", "summit"]
 BIGWIG_EXT = (".bigwig", ".bw")
 PEAK_EXT = (".narrowpeak", ".broadpeak", ".bed", ".narrowpeak.gz", ".broadpeak.gz", ".bed.gz")
-# suffixes nf-core and peak callers add to sample names
+# suffixes nf-core and peak callers add to sample names (_R1 stays: nf-core/cutandrun numbers replicates GROUP_R1)
 _SUFFIXES = re.compile(
-    r"(\.bam|\.mLb\.clN|\.mRp\.clN|\.mLb|\.clN|_R1|_peaks|\.peaks|\.seacr|\.stringent|\.relaxed|\.target|\.sorted|"
+    r"(\.bam|\.mLb\.clN|\.mRp\.clN|\.mLb|\.clN|_peaks|\.peaks|\.seacr|[._]macs[23]?|\.stringent|\.relaxed|\.target|\.spikein|\.sorted|"
     r"\.bigWig|\.bigwig|\.bw|\.narrowPeak|\.broadPeak|\.bed|\.gz|\.markdup|\.filtered|\.dedup|\.FRiP_mqc|"
     r"\.CollectMultipleMetrics|\.insert_size_metrics|\.insert_sizes|_mqc|\.tsv|\.txt)+$", re.I)
 
@@ -92,7 +92,8 @@ class ChromData:
     extra_tracks: list[dict] = field(default_factory=list)  # browser tracks added from files or URLs
     library: pd.Series | None = None  # sample -> aligned reads of the target genome (for spike-in scaling)
     peak_variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent/relaxed: file}
-    peak_variant: str = ""  # which SEACR peak set is loaded
+    peak_variant: str = ""  # which peak set is loaded (PEAK_KINDS)
+    fragment: int = 200  # fragment length for counts estimated from bigWigs
     bams: dict[str, str] = field(default_factory=dict)  # sample -> indexed BAM (optional: TF footprints, sashimi)
 
     def __setstate__(self, state):  # projects saved by older versions lack the newer fields
@@ -365,7 +366,8 @@ class FolderScan:
     fasta: str = ""
     spikein: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the spike-in alignment
     target_logs: dict[str, str] = field(default_factory=dict)  # sample -> bowtie2 log of the target alignment
-    variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {stringent / relaxed: peaks}
+    variants: dict[str, dict[str, str]] = field(default_factory=dict)  # sample -> {kind (PEAK_KINDS): peaks}
+    peak_kind: str = ""  # the kind that is loaded
     bams: dict[str, str] = field(default_factory=dict)  # sample -> indexed BAM
 
     def summary(self) -> list[str]:
@@ -381,9 +383,16 @@ class FolderScan:
         if self.spikein:
             out.append(f"Spike-in alignment reports for {len(self.spikein)} samples (for spike-in scaling).")
         if any(len(v) > 1 for v in self.variants.values()):
-            out.append("SEACR stringent and relaxed peaks found: stringent are loaded, switch on the Import page.")
+            kinds = [KIND_NAMES[k] for k in PEAK_KINDS if any(k in v for v in self.variants.values())]
+            out.append(f"Several peak sets per sample ({', '.join(kinds)}): {KIND_NAMES[self.peak_kind]} peaks are "
+                       "loaded, switch on the Import page.")
         return out
 
+
+# peak sets of one sample, the one to load first
+PEAK_KINDS = ("stringent", "MACS", "MACS broad", "relaxed", "other")
+KIND_NAMES = {"stringent": "SEACR stringent", "relaxed": "SEACR relaxed", "MACS": "MACS", "MACS broad": "MACS broad",
+              "other": "Other"}
 
 _SKIP_DIRS = ("work", ".nextflow", "pipeline_info", "multiqc_data", "fastqc", "trimgalore", "igv", "deeptools")
 
@@ -395,7 +404,7 @@ def scan_folder(folder: str | Path, max_files: int = 20000) -> FolderScan:
         raise InputError(f"Folder not found: {root}")
     scan = FolderScan(str(root))
     files = []
-    for i, p in enumerate(root.rglob("*")):
+    for i, p in enumerate(sorted(root.rglob("*"))):  # the same order on every computer
         if i > max_files:
             break
         if any(part in _SKIP_DIRS for part in p.relative_to(root).parts[:-1]):
@@ -431,11 +440,9 @@ def scan_folder(folder: str | Path, max_files: int = 20000) -> FolderScan:
             if "consensus" in n:
                 continue
             s = sample_from_file(p.name)
-            if "seacr" in low or "stringent" in n or "relaxed" in n:
-                scan.variants.setdefault(s, {})["relaxed" if "relaxed" in n else "stringent"] = str(p)
-            # prefer stringent SEACR and MACS narrow peaks when a sample has several
-            if s not in scan.peaks or "stringent" in n or "narrowpeak" in n:
-                scan.peaks[s] = str(p)
+            kind = ("relaxed" if "relaxed" in n else "stringent") if "seacr" in n or "stringent" in n or "relaxed" in n \
+                else "MACS broad" if "broadpeak" in n else "MACS" if "narrowpeak" in n or "macs" in low else "other"
+            scan.variants.setdefault(s, {}).setdefault(kind, str(p))
         elif "consensus" in low and "featurecounts" in n and n.endswith(".txt") and not n.endswith("summary"):
             scan.counts = scan.counts or str(p)
         elif n.endswith(".bowtie2.log") or (n.endswith(".log") and "bowtie2" in low):
@@ -452,6 +459,11 @@ def scan_folder(folder: str | Path, max_files: int = 20000) -> FolderScan:
         elif n in ("samplesheet.csv", "samplesheet.valid.csv", "design.csv") or (
                 n.endswith(".csv") and "samplesheet" in n):
             scan.samplesheet = scan.samplesheet or str(p)
+    if scan.variants:  # one kind of peaks for all samples: the first that most samples have
+        have = {k: sum(k in v for v in scan.variants.values()) for k in PEAK_KINDS}
+        order = sorted(PEAK_KINDS, key=lambda k: (-have[k], PEAK_KINDS.index(k)))
+        scan.peaks = {s: next(v[k] for k in order if k in v) for s, v in scan.variants.items()}
+        scan.peak_kind = order[0]
     if not scan.peaks and not scan.bigwigs and not scan.counts:
         raise InputError("No peak files, bigWig files or consensus count table found in this folder.")
     return scan
@@ -494,7 +506,13 @@ def load_scan(scan: FolderScan, assay: str, samples: pd.DataFrame | None = None)
         cd.counts_source = Path(scan.counts).name
         cd.library = read_count_summary(scan.counts + ".summary", keep)
     cd.peak_variants = {k: v for k, v in scan.variants.items() if k in peaks}
-    cd.peak_variant = "stringent" if cd.peak_variants else ""
+    cd.peak_variant = scan.peak_kind if cd.peak_variants else ""
+    if not any(len(v) > 1 for v in cd.peak_variants.values()):
+        cd.peak_variants, cd.peak_variant = {}, ""
+    extra = [b for b in cd.bigwigs if b not in samples.index]
+    if extra:
+        cd.log.append(f"bigWig files that belong to no sample (controls such as IgG?): {', '.join(extra)}. They are "
+                      "shown as tracks and left out of the tests.")
     if scan.spikein:
         sp = {s: bowtie2_aligned(f) for s, f in scan.spikein.items()}
         sp = {s: v for s, v in sp.items() if v and s in samples.index}
@@ -609,23 +627,27 @@ def signal_scale(cd: ChromData) -> dict[str, float]:
 
 
 def use_peak_variant(cd: ChromData, variant: str) -> None:
-    """Switch every sample to its SEACR stringent or relaxed peaks and rebuild the consensus peaks."""
+    """Switch every sample to another of its peak sets (SEACR stringent / relaxed, MACS) and rebuild the consensus
+    peaks. A sample without that set keeps the peaks it has."""
     peaks, fmts = {}, {}
     for s, v in cd.peak_variants.items():
-        f = v.get(variant) or next(iter(v.values()))
-        peaks[s], fmts[s] = read_peaks(f)
+        if variant in v:
+            peaks[s], fmts[s] = read_peaks(v[variant])
     cd.peaks.update(peaks)
     cd.peak_format.update(fmts)
     cd.peak_variant = variant
     prepare(cd, rebuild=True)
-    cd.log.append(f"SEACR {variant} peaks loaded; consensus peaks rebuilt.")
+    cd.log.append(f"{KIND_NAMES.get(variant, variant)} peaks loaded; consensus peaks rebuilt.")
 
 
 def _match_sheet(sheet: pd.DataFrame | None, names: list[str]) -> pd.DataFrame:
     """nf-core names samples GROUP_REP1; sheets may use other spellings. Fall back to guessed groups."""
     if sheet is not None:
-        norm = {re.sub(r"[^a-z0-9]", "", s.lower()): s for s in sheet.index}
-        hit = {n: norm.get(re.sub(r"[^a-z0-9]", "", n.lower())) for n in names}
+        def key(s):  # KO_REP1, KO-rep1 and KO_R1 are the same sample
+            return re.sub(r"rep(licate)?(?=\d+$)", "r", re.sub(r"[^a-z0-9]", "", s.lower()))
+
+        norm = {key(s): s for s in sheet.index}
+        hit = {n: norm.get(key(n)) for n in names}
         if all(hit.values()):
             out = sheet.loc[[hit[n] for n in names]].copy()
             out.index = names
@@ -706,17 +728,39 @@ def use_builtin_genome(cd: ChromData, gid: str, genes: bool = True) -> None:
         cd.log.append(f"Gene models: {g.source}.")
 
 
-def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment: int = 200) -> ChromData:
+def drop_broken_bigwigs(cd: ChromData) -> None:
+    """Leave out bigWig files that can't be opened (empty or cut off while copying) and say which."""
+    from labseq.analysis.signal import chroms
+
+    bad = []
+    for s, p in list(cd.bigwigs.items()):
+        if not Path(p).exists():  # moved or an unplugged drive: the pages say so, and it may come back
+            continue
+        try:
+            chroms(p)
+        except Exception:  # noqa: BLE001 - whatever the reader raises: the file is not usable
+            bad.append(Path(p).name)
+            del cd.bigwigs[s]
+    if bad:
+        cd.log.append(f"Could not read these bigWig files, so they are left out: {', '.join(bad)}. They may be empty "
+                      "or not fully copied: copy them again from the server.")
+
+
+def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment: int | None = None
+            ) -> ChromData:
     """Make sure there are consensus peaks (merged from the samples' peaks when no count table was given),
     counts on them (estimated from bigWigs when needed) and an annotation (nearest gene) when genes are known."""
     from labseq.analysis import peaks as PK
     from labseq.analysis import signal as SG
 
+    cd.fragment = fragment = fragment or cd.fragment
+    drop_broken_bigwigs(cd)
     if (cd.consensus is None or rebuild) and cd.peaks:
         cd.consensus = PK.consensus_peaks(cd.peaks, cd.samples, min_samples=min_samples)
         cd.log.append(f"{len(cd.consensus):,} consensus peaks merged from {len(cd.peaks)} peak files "
                       f"(found in >= {min_samples} sample(s)).")
-        if cd.counts is not None and not set(cd.consensus.index) <= set(cd.counts.index):
+        # rebuilt peaks are numbered anew: counts of the old ones would sit on the wrong peaks
+        if cd.counts is not None and (rebuild or not set(cd.consensus.index) <= set(cd.counts.index)):
             cd.counts = None
     if cd.consensus is not None and cd.peaks and "n_samples" not in cd.consensus.columns:
         pres = PK.presence(cd.consensus, cd.peaks)

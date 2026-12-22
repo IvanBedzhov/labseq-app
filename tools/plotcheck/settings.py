@@ -30,6 +30,27 @@ def rec(ws, key, fig, static=None, section="", title="", caption="", select=Fals
     return ev
 ui.figure = rec
 ''' + K.HEAD[K.HEAD.index('ws = workspace(); ws.assay'):]
+OPTIONS: dict[str, list] = {}  # key -> the real option values (AppTest only knows their labels)
+
+
+def _record_options() -> None:
+    import streamlit as st
+    from streamlit.delta_generator import DeltaGenerator as DG
+
+    for name in ("selectbox", "radio", "select_slider", "segmented_control", "pills", "multiselect"):
+        def wrap(f):
+            def g(*a, **k):
+                opts = k.get("options", next((x for x in a[1:] if isinstance(x, (list, tuple, range)) or hasattr(x, "tolist")
+                                              or type(x).__name__.startswith("dict")), None))
+                if k.get("key") and opts is not None:
+                    OPTIONS[k["key"]] = list(opts)
+                return f(*a, **k)
+            return g
+        setattr(DG, name, wrap(getattr(DG, name)))
+        plain = getattr(st, name)
+        setattr(st, name, lambda *a, _f=wrap(lambda _s, *a, _p=plain, **k: _p(*a, **k)), **k: _f(None, *a, **k))
+
+
 RUN = re.compile(r"^(Run\b.*|Find .*|Combine|Compute.*|Calculate.*|Build.*|Test .*|Score.*|Compare$|Count.*|Search.*)", re.I)
 # ap_: the "Appearance" panel is the same code for every plot; SWEEP_LOOKS=1 tries it too
 SKIP = re.compile(r"(" + ("" if os.environ.get("SWEEP_LOOKS") else "^ap_|") + r"_dl_|download|_save|_path|_folder|_name$|_title$|_src$|_file)")
@@ -58,13 +79,14 @@ def other(w):
     kind, v = w.type, w.value
     if kind in ("checkbox", "toggle"):
         return [not v]
-    if kind in ("selectbox", "radio", "select_slider"):
-        opts = list(w.options)
-        shown = w.format_func(v) if getattr(w, "format_func", None) and v is not None else v
-        rest = [o for o in opts if str(o) not in (str(v), str(shown))]
-        return rest if kind != "select_slider" else rest[-1:] + rest[:1]
+    if kind in ("selectbox", "radio", "select_slider", "button_group"):
+        many = isinstance(v, (list, tuple))  # pills / segmented control with several choices, a range slider
+        rest = [o for o in OPTIONS.get(w.key, []) if o != v and not (many and o in v)]
+        if kind == "select_slider":
+            return [] if many else rest[-1:] + rest[:1]
+        return [[o] for o in rest] if many else rest
     if kind == "multiselect":
-        opts, v = list(w.options), list(v)
+        opts, v = OPTIONS.get(w.key, []), list(v)
         return [v[:-1]] if len(v) > 1 else [opts[: min(len(opts), 3)]] if opts and len(v) == 0 else []
     if kind == "number_input":
         lo, hi, st = w.min, w.max, w.step or 1
@@ -77,8 +99,6 @@ def other(w):
         if isinstance(v, (list, tuple)):
             return [(v[0], type(v[1])(v[0] + (v[1] - v[0]) / 2))]
         return [x for x in (hi, lo) if x != v]
-    if kind == "button_group":
-        return [[o] for o in [getattr(x, "content", x) for x in w.options] if o not in (v if isinstance(v, list) else [v])]
     return []
 
 
@@ -189,6 +209,7 @@ def sweep(ws, mod: str, assay: str, name: str, before=None) -> list[dict]:
 
 def main() -> None:
     K.HEAD = HEAD
+    _record_options()
     ws, _ = K.setup()
     OUT.write_text("")
     for assay in ("rna", "chip", "atac", "meth"):

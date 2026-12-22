@@ -283,3 +283,56 @@ def test_shared_changes_and_agreement():
     same = CP.fc_correlation(CP.fc_table(tab(x), tab(x + r.normal(0, 0.2, 2000))))
     none = CP.fc_correlation(CP.fc_table(tab(x), tab(pd.Series(r.permutation(x), index=ix))))
     assert same[0] > 0.95 and abs(none[0]) < 0.1
+
+
+BT2 = """{t} reads; of these:
+  {t} (100.00%) were paired; of these:
+    0 (0.00%) aligned concordantly 0 times
+    {a} (90.00%) aligned concordantly exactly 1 time
+    {b} (10.00%) aligned concordantly >1 times
+"""
+
+
+def test_cutandrun_folder(tmp_path):
+    """The file names of nf-core/cutandrun: replicates GROUP_R1, GROUP_R2, SEACR and MACS2 peaks, spike-in logs, IgG."""
+    from labseq.core import chromatin as C
+
+    def write(path, text):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+
+    pk = "03_peak_calling/04_called_peaks"
+    names = ["ko_R1", "ko_R2", "wt_R1", "wt_R2"]
+    for i, n in enumerate(names):
+        write(f"{pk}/seacr/{n}.seacr.peaks.stringent.bed", "chr1\t100\t500\t90\t9\tchr1:200-210\n")
+        write(f"{pk}/seacr/{n}.seacr.peaks.relaxed.bed", "chr1\t100\t500\t90\t9\tchr1:200-210\nchr1\t900\t990\t9\t1\tx\n")
+        write(f"{pk}/macs2/{n}.macs2_peaks.narrowPeak", "chr1\t100\t500\tp\t9\t.\t5\t9\t9\t50\n" "chr1\t3000\t3300\tq\t9\t.\t5\t9\t9\t50\n")
+        write(f"02_alignment/bowtie2/target/log/{n}.bowtie2.log", BT2.format(t=1000, a=900, b=100))
+        write(f"02_alignment/bowtie2/spikein/log/{n}.spikein.bowtie2.log", BT2.format(t=1000, a=90 * (1 + i // 2), b=10))
+        write(f"03_peak_calling/03_bed_to_bigwig/{n}.bigWig", "")
+    write("03_peak_calling/03_bed_to_bigwig/igg_R1.bigWig", "")
+    write("samplesheet.csv", "group,replicate,fastq_1,control\nko,1,a,igg\nko,2,a,igg\nwt,1,a,igg\nwt,2,a,igg\nigg,1,a,\n")
+    scan = C.scan_folder(tmp_path)
+    assert scan.assay == "cutrun" and sorted(scan.peaks) == names and scan.peak_kind == "stringent"
+    cd = C.load_scan(scan, "cutrun")
+    assert list(cd.samples["group"]) == ["ko", "ko", "wt", "wt"]
+    assert cd.spikein.reindex(names).tolist() == [100, 100, 190, 190] and cd.library.reindex(names).tolist() == [1000] * 4
+    assert any("igg_R1" in x for x in cd.log)
+    C.prepare(cd)
+    assert not cd.bigwigs and any(x.startswith("Could not read these bigWig") for x in cd.log)  # empty files here
+    sizes = {k: (C.use_peak_variant(cd, k), len(cd.consensus))[1] for k in ("relaxed", "MACS", "stringent")}
+    assert sizes == {"relaxed": 2, "MACS": 2, "stringent": 1} and set(cd.peak_format.values()) == {"SEACR"}
+
+
+def test_rebuilt_peaks_get_new_counts():
+    """0.9.0 kept the counts of the old peaks under the new numbers when fewer peaks were left."""
+    from labseq.analysis import signal as SG
+    from labseq.core import chromatin as C
+
+    cd = C.prepare(C.example_chromatin("atac"))
+    n = len(cd.consensus)
+    C.prepare(cd, min_samples=3, rebuild=True)
+    assert len(cd.consensus) < n and list(cd.counts.index) == list(cd.consensus.index)
+    want = SG.counts_from_bigwig({s: cd.bigwigs[s] for s in cd.samples.index}, cd.consensus.tail(50),
+                                 fragment=cd.fragment, scale_to={s: 1.0 for s in cd.samples.index})
+    assert (cd.counts.tail(50) == want).all().all()

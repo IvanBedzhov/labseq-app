@@ -151,6 +151,9 @@ class ChromImport(Module):
                 pk, fmt = {}, {}
                 for f in peaks or []:
                     s = C.sample_from_file(f.name)
+                    if s in pk:
+                        raise InputError(f"Two of the peak files belong to sample “{s}” ({f.name} is the second): "
+                                         "upload one per sample, e.g. only the stringent ones.")
                     pk[s], fmt[s] = C.read_peaks(f.getvalue(), f.name)
                 bigwigs = {}
                 for f in bws or []:  # bigWigs are read from disk: keep a copy in the app's folder
@@ -261,20 +264,22 @@ class ChromImport(Module):
             missing.append("counts: needed for differential peaks (load the consensus count table or bigWigs)")
         for m in missing:
             st.caption(f":material/info: Without {m}.")
-        for line in cd.log[-4:]:
-            st.caption(line)
+        for line in cd.log[-6:]:
+            (st.warning if line.startswith("Could not") else st.caption)(line)
 
         self._genome(ws, cd)
         self._spikein(ws, cd)
         if any(len(v) > 1 for v in cd.peak_variants.values()):
-            opts = ["stringent", "relaxed"]
-            v = st.segmented_control("SEACR peaks", opts, default=cd.peak_variant or "stringent",
-                                     key=f"cimp_seacr_{CU.dsid(ws)}",
-                                     help="SEACR calls a stringent set (the strongest enriched regions, fewer false "
-                                          "positives) and a relaxed set (more regions, including weaker ones). "
-                                          "Stringent is the usual choice; relaxed helps with weak or broad marks.")
+            opts = [k for k in C.PEAK_KINDS if any(k in v for v in cd.peak_variants.values())]
+            v = st.segmented_control("Peak set", opts, default=cd.peak_variant if cd.peak_variant in opts else opts[0],
+                                     format_func=C.KIND_NAMES.get, key=f"cimp_seacr_{CU.dsid(ws)}",
+                                     help="Your folder has several peak sets per sample. SEACR calls a stringent set "
+                                          "(the strongest enriched regions, fewer false positives) and a relaxed set "
+                                          "(more regions, including weaker ones); MACS2 / MACS3 is the other common "
+                                          "peak caller. Stringent is the usual choice; relaxed helps with weak or "
+                                          "broad marks.")
             if v and v != cd.peak_variant:
-                with st.spinner(f"Loading SEACR {v} peaks…"):
+                with st.spinner(f"Loading {C.KIND_NAMES[v]} peaks…"):
                     C.use_peak_variant(cd, v)
                 for k in [k for k in ws.results if k.endswith(f"@{CU.dsid(ws)}") and not k.startswith("peaksets")]:
                     del ws.results[k]

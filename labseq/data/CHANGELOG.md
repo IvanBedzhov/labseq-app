@@ -1,5 +1,37 @@
 # What's new
 
+## 0.10.0 (December 2026)
+**Results that change.** Please re-run these comparisons if you used 0.9.0:
+- **Spike-in normalisation** had no effect on differential peaks and TE tests. It does now.
+- **Differential methylation**: regions share their variability across the genome, so 2-3 replicates give far fewer false hits; DMRs use neighbouring CpGs and are now found at usual coverage (about 12 reads per CpG). A CpG needs two covered samples per group.
+- **modkit files** read as "total" counted 5mC only. They now count 5mC + 5hmC.
+- **Integrate**: "Activator or repressor" gave confident answers for random peaks; methylation profiles counted positions without a CpG as 0 %; regions without methylation data were called unmethylated.
+- **Co-expression**: some genes landed in the module next to theirs, and the automatic soft-threshold power could be picked from a bad fit.
+- **Consensus peaks** rebuilt with a higher minimum number of samples kept the counts of the old peaks.
+- **Peak counts estimated from bigWigs** were too high, and samples whose peaks have several summits showed too many peaks.
+- **After batch correction (ComBat-seq)**, tests use the original counts with the batch in the design.
+- **CUT&RUN folders** (nf-core/cutandrun): replicates named `_R1` / `_R2`, spike-in reports and MACS2 peaks are matched to the right sample.
+
+**New**
+- **"Can I trust this?"**: a green, amber or red label with the reasons on every comparison (replicates, depth, quality, batches), and notes on single genes and peaks that rest on few reads.
+- **Automatic saving**: your work is saved while you use the app and offered again after a crash or a closed window. *Recent work* on the start page opens your last projects.
+- **Make samples comparable by** reads in peaks, all mapped reads or spike-in reads (differential peaks), with a warning when the signal changes everywhere.
+- **Changes across datasets**: choose genes (typed, saved list, pathway, pattern), filters, order and colours; significance stars; a colour range for each dataset; grey for no data. *Transposable elements > Across assays* has the same heatmap, with subfamilies and a minimum number of copies.
+- **Explain this gene**: names the peak and its distance, shows the values of each sample and says why data are missing.
+- **TF network**: only expressed TFs, similar motifs grouped, clearer TF × target heatmap; the view is a drop-down.
+- **Motifs**: a background with the same GC content. **ATAC quality limits** for mouse. A note on Tn5 bias at footprints.
+- **Peak sets**: switch between SEACR stringent, SEACR relaxed and MACS peaks of one folder.
+- **Whole-genome methylation**: files with 20 million CpGs load in seconds and fit in memory. Crowded plots draw a part of the dots and say so.
+- **Excel and ZIP exports** include every result table (peaks, chromatin, methylation, TEs, modules).
+- **Example data**: liver and forebrain are now of the same age (E16.5) in all datasets, each replicate has its own peaks, and ATAC has fragment sizes.
+
+**Fixed**
+- Crashes: MDS in methylation QC, Undo after a button, the same comparison on both axes, motif positions around a sample's peaks.
+- Plots: names no longer cover each other in exported figures, notes no longer sit on bars, heatmaps keep rows with the same name, groups keep their colour everywhere.
+- Messages say when a problem is in the app and not in your data. Damaged bigWig files are named and left out.
+
+**Checked**: results are tested on simulated data with a known answer and on data in which nothing changes, every setting is tried, and the results of the example data are compared with the previous version at each release.
+
 ## 0.9.0 (December 2026)
 - **New top bar**: *Bulk* / *Single cell* on the left (single cell is coming), the appearance button on the right, then the data types as full-width tabs (RNA-seq, ChIP-seq, CUT&RUN, ATAC-seq and Methylation; none is cut off any more), and a *Dataset* chip below: which data is open, with switching, renaming, removing and loading another. The welcome page lists every data type, Methylation and Transposable elements included.
 - **One Code button** on each analysis and under every plot. In the code window, *Explain each step* switches the comments on, *Colours* picks a code colour scheme (GitHub Light / Dark, VS Code Light / Dark+, Monokai, Solarized, Dracula, One Dark) and A− / A+ change the text size; your choice is remembered. Plots of pages without an analysis script (QC, TF activity, scores, motifs, GREAT, Integrate…) get code that redraws the plot from the numbers it shows, in Python and R.
