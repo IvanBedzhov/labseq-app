@@ -1005,39 +1005,214 @@ class Integrate(Module):
             calls = t[f"{p.label} call"] if f"{p.label} call" in t.columns else pd.Series(dtype=str)
             col.metric(p.label, f"{int((calls == 'up').sum())} ↑ / {int((calls == 'down').sum())} ↓")
         c[-1].metric("Changed in all", f"{int((t['changed in'] >= n).sum()):,}")
-        k = st.slider("Genes in the heatmap (changed in most datasets first)", 10, 150, 40, key="ig_sum_n")
-        lfc_cols = [f"{p.label} log2FC" for p in comb.picks if f"{p.label} log2FC" in t.columns]
-        top = t[t["changed in"] >= 1].head(k)
-        m = top[lfc_cols].copy()
-        meth_labels = {p.label for p in comb.picks if p.kind == "meth"}
-        for c_ in lfc_cols:  # Δ methylation (percentage points) / 10 sits on a log2FC-like scale
-            if c_.replace(" log2FC", "") in meth_labels:
-                m[c_] = m[c_] / 10
-        m.columns = [c_.replace(" log2FC", "") + (" (Δ%/10)" if c_.replace(" log2FC", "") in meth_labels else "")
-                     for c_ in lfc_cols]
-        m.index = top["gene_name"].astype(str)
-        m = m[~m.index.duplicated()]
-        c = st.columns([2, 1, 1, 1])
-        cl = c[0].selectbox("Cluster", list(IP.CLUSTER_CHOICES), format_func=IP.CLUSTER_CHOICES.get, index=3,
-                            key="ig_sum_cluster", help="Group genes with similar changes, and datasets that change "
-                                                       "alike (hierarchical clustering).")
-        method = c[1].selectbox("Linkage", ["average", "complete", "ward", "single"], key="ig_sum_link",
-                                disabled=cl == "none")
-        metric = c[2].selectbox("Distance", ["euclidean", "correlation"], key="ig_sum_metric",
-                                disabled=cl == "none" or method == "ward",
-                                help="Correlation groups genes by the pattern of change, euclidean also by its size.")
-        if method == "ward":
-            metric = "euclidean"
-        dend = c[3].toggle("Dendrograms", True, key="ig_sum_dend", disabled=cl == "none")
-        args = dict(cluster=cl, dendrograms=dend, method=method, metric=metric)
-        ui.figure(ws, "ig_sum_heat", IP.clustered_lfc_heatmap(m, "Changes across datasets", **args),
-                  lambda: IP.s_clustered_lfc_heatmap(m, "Changes across datasets", **args), section=SECTION,
-                  title="Changes across datasets", caption="Chromatin columns: the linked peak with the largest "
-                  "change. Missing values count as 0 for the clustering.")
+        with ui.guarded("Changes across datasets"):
+            self._change_heat(ws, comb)
         st.dataframe(t, width="stretch", height=320)
         ui.table_download(t, "integrated genes", "ig_sum_tbl")
         st.markdown("**Motifs in regions changing in all chromatin datasets**")
         self._both_motifs(ws, comb)
+
+    # ---------------------------------------------------------- heatmap of the changes across datasets
+    HEAT_GENES = {"top": "Changed in most datasets", "own": "My genes (type or paste)", "list": "A saved gene list",
+                  "set": "A pathway / GO term", "pattern": "A pattern of change"}
+    HEAT_GROUPS = {"none": "None", "agree": "Datasets agree / disagree", "pattern": "Pattern of change"}
+    WANT = {"any": "any", "up": "up", "down": "down", "changed": "changed", "same": "not changed"}
+
+    @staticmethod
+    def _word(p: Pick, d: str) -> str:
+        return {"up": "more", "down": "less"}.get(d, d) + " methylated" if p.kind == "meth" and d in ("up", "down") \
+            else d
+
+    def _gene_changes(self, comb: Combined, how: str) -> dict[str, pd.DataFrame]:
+        """Per dataset: lfc, padj and a line about the peak behind it, by upper-case symbol."""
+        out = {}
+        for p in comb.picks:
+            if p.kind == "rna":
+                r = IG.rna_by_symbol(p.res.table)
+                base = r["baseMean"] if "baseMean" in r else pd.Series(np.nan, index=r.index)
+                out[p.label] = pd.DataFrame({"lfc": r["log2FoldChange"], "padj": r["padj"],
+                                             "note": [f"mean count {b:,.0f}" if pd.notna(b) else "" for b in base]})
+                continue
+            links = comb.links.get(p.key)
+            if links is None or links.empty:
+                continue
+            g = comb.gene_tables[p.key] if how == "strongest" else IG.gene_changes(p.res.table, links, p.alpha, p.lfc,
+                                                                                   how)
+            reg = p.cd.consensus
+            what = "region" if p.kind == "meth" else "peak"
+            notes = []
+            for pk, dist, k in zip(g["peak"], g["distance"], g["n_peaks"], strict=True):
+                if how == "mean":
+                    notes.append(f"mean of {int(k)} {what}{'s' if k != 1 else ''}")
+                    continue
+                at = f"{reg.at[pk, 'chrom']}:{int(reg.at[pk, 'start']):,}-{int(reg.at[pk, 'end']):,}" \
+                    if pk in reg.index else str(pk)
+                notes.append(f"{what} {at}, {abs(dist) / 1000:.1f} kb from the TSS"
+                             + (f" (1 of {int(k)})" if k > 1 else ""))
+            out[p.label] = pd.DataFrame({"lfc": g["lfc"], "padj": g["padj"], "note": notes}, index=g.index)
+        return out
+
+    def _heat_symbols(self, ws, comb: Combined, calls: pd.DataFrame, mode: str) -> tuple[list[str], str] | None:
+        """The genes the person asked for (upper-case symbols) and a name for them; None after a message."""
+        by = {p.label: p for p in comb.picks}
+        if mode == "own":
+            txt = st.text_area("Genes", key="ig_sum_own", height=80, placeholder="Alb, Snap47, Neurod1 …",
+                               help="Symbols separated by commas, spaces or new lines.")
+            syms = [g.upper() for g in ui.parse_list(txt)]
+            if not syms:
+                st.info("Type or paste gene symbols above.", icon=":material/edit:")
+                return None
+            return syms, "my genes"
+        if mode == "list":
+            store = ws.store("genelists")
+            if not store:
+                st.info("No saved gene lists yet. Save one from a plot, a table or the Gene lists page.",
+                        icon=":material/bookmark:")
+                return None
+            from labseq.analysis.genelists import to_symbols
+
+            nm = st.selectbox("Gene list", list(store), key="ig_sum_list")
+            names = ws.counts.gene_names if ws.counts is not None else pd.Series(dtype=str)
+            return [g.upper() for g in to_symbols(store[nm].genes, names)], nm
+        if mode == "set":
+            got = ui.gene_set_picker("ig_sum_gs", ws)
+            if got is None:
+                return None
+            sets = got[1]
+            here = {n: sum(str(g).upper() in calls.index for g in v) for n, v in sets.items()}
+            opts = sorted((n for n in sets if here[n]), key=str.casefold)
+            if not opts:
+                ui.problem("None of these gene sets has a gene in your data. Check the organism.")
+                return None
+            nm = st.selectbox("Pathway / term", opts, key="ig_sum_term",
+                              format_func=lambda n: f"{n} ({here[n]} of {len(sets[n])} genes in the data)")
+            return [str(g).upper() for g in sets[nm]], nm
+        if mode == "pattern":
+            c = st.columns(max(2, len(calls.columns)))
+            ok = pd.Series(True, index=calls.index)
+            said = []
+            for col, lab in zip(c, calls.columns, strict=False):
+                w = col.selectbox(lab, list(self.WANT), key=f"ig_sum_pat_{by[lab].key}",
+                                  format_func=lambda d, p_=by[lab]: self._word(p_, self.WANT[d]))
+                if w == "any":
+                    continue
+                ok &= {"up": calls[lab] == "up", "down": calls[lab] == "down", "changed": calls[lab] != "",
+                       "same": calls[lab] == ""}[w]
+                said.append(f"{lab} {self._word(by[lab], self.WANT[w])}")
+            if not said:
+                st.info("Choose what each dataset should do, for example RNA-seq up and methylation less methylated.",
+                        icon=":material/tune:")
+                return None
+            return list(calls.index[ok]), ", ".join(said)
+        return list(calls.index), "changed genes"
+
+    def _change_heat(self, ws, comb: Combined) -> None:
+        by = {p.label: p for p in comb.picks if p.kind == "rna" or p.key in comb.gene_tables}
+        meth = [p for p in by.values() if p.kind == "meth"]
+        first = next((p for p in by.values() if p.kind != "meth"), next(iter(by.values())))
+        c = st.columns([2.2, 1.6, 1.8, 1.2])
+        mode = c[0].selectbox("Genes", list(self.HEAT_GENES), format_func=self.HEAT_GENES.get, key="ig_sum_mode")
+        show = c[1].selectbox("In the cells", ["stars", "values", "none"], key="ig_sum_show",
+                              format_func={"stars": "Stars (adjusted p)", "values": "Values and stars",
+                                           "none": "Nothing"}.get,
+                              help="* p < 0.05, ** p < 0.01, *** p < 0.001, all adjusted for multiple testing.")
+        group = c[2].selectbox("Group genes by", list(self.HEAT_GROUPS), format_func=self.HEAT_GROUPS.get,
+                               key="ig_sum_group", help="Agree: every changed dataset points the same way. Less "
+                                                        "methylation counts as pointing up, because it usually goes "
+                                                        "with a more active gene.")
+        k = c[3].number_input("At most genes", 5, 300, 40, 5, key="ig_sum_n")
+        with st.expander("More settings", icon=":material/tune:"):
+            c = st.columns([3, 2.4, 1.4])
+            use = c[0].multiselect("Datasets, in this order", list(by), default=list(by), key="ig_sum_sets")
+            how = c[1].selectbox("For ATAC, ChIP and methylation use", list(IG.PEAK_CHOICES),
+                                 format_func=IG.PEAK_CHOICES.get, key="ig_sum_peak",
+                                 help="A gene can have several linked peaks or regions. Hover a cell to see which one "
+                                      "is shown and how far it is from the gene.")
+            own = c[2].selectbox("Colour range", ["own", "same"], key="ig_sum_range",
+                                 format_func={"own": "Own for each dataset", "same": "Same for all log2FC"}.get)
+            c = st.columns(5)
+            alpha = c[0].number_input("Adjusted p below", 0.0001, 1.0, float(first.alpha), 0.01, format="%.4g",
+                                      key="ig_sum_alpha")
+            cut = c[1].number_input("log2FC at least", 0.0, 10.0, float(first.lfc), 0.25, key="ig_sum_lfc")
+            mcut = c[2].number_input("Δ methylation at least (%)", 0.0, 100.0, float(meth[0].lfc), 5.0,
+                                     key="ig_sum_mcut") if meth else 0.0
+            cap = c[3].number_input("Strongest colour at log2FC", 1.0, 15.0, 5.0, 0.5, key="ig_sum_cap",
+                                    help="Larger changes get the same end colour. Hover shows the real value.")
+            least = c[4].number_input("Changed in at least", 0, max(1, len(use)), min(1, len(use)), key="ig_sum_least",
+                                      help="Number of datasets. Used for 'Changed in most datasets' and 'A pattern'.")
+            c = st.columns([2, 1, 1, 1])
+            cl = c[0].selectbox("Cluster", list(IP.CLUSTER_CHOICES), format_func=IP.CLUSTER_CHOICES.get, index=3,
+                                key="ig_sum_cluster", help="Group genes with similar changes, and datasets that "
+                                                           "change alike (hierarchical clustering).")
+            method = c[1].selectbox("Linkage", ["average", "complete", "ward", "single"], key="ig_sum_link",
+                                    disabled=cl == "none")
+            metric = c[2].selectbox("Distance", ["euclidean", "correlation"], key="ig_sum_metric",
+                                    disabled=cl == "none" or method == "ward",
+                                    help="Correlation groups genes by the pattern of change, euclidean also by its "
+                                         "size.")
+            dend = c[3].toggle("Dendrograms", True, key="ig_sum_dend", disabled=cl == "none")
+        if not use:
+            st.info("Choose at least one dataset under 'More settings'.", icon=":material/tune:")
+            return
+        ch = {n: g for n, g in self._gene_changes(comb, how).items() if n in use}
+        use = [n for n in use if n in ch]
+        lfc = pd.DataFrame({n: ch[n]["lfc"] for n in use})
+        padj = pd.DataFrame({n: ch[n]["padj"] for n in use}).reindex(lfc.index)
+        note = pd.DataFrame({n: ch[n]["note"] for n in use}).reindex(lfc.index)
+        calls = pd.DataFrame({n: IG.call(lfc[n], padj[n].fillna(1), alpha, mcut if by[n].kind == "meth" else cut)
+                              for n in use})
+        n_ch = (calls != "").sum(axis=1)
+        got = self._heat_symbols(ws, comb, calls, mode)
+        if got is None:
+            return
+        syms, label = got
+        sel = lfc.index[lfc.index.isin(set(syms))]
+        if mode in ("own", "list", "set"):
+            gone = [g for g in dict.fromkeys(syms) if g not in lfc.index]
+            if gone and mode != "set":
+                st.caption(f"Not in any of these datasets: {', '.join(gone[:15])}{' …' if len(gone) > 15 else ''}.")
+        else:
+            sel = sel[n_ch[sel] >= int(least)]
+        if not len(sel):
+            ui.problem("No gene fits these settings. Loosen the cut-offs or 'Changed in at least' (More settings), or "
+                       "choose other genes.", what="Nothing to show")
+            return
+        # most datasets first, then the smallest adjusted p
+        rank = pd.DataFrame({"n": -n_ch[sel], "p": padj.loc[sel].min(axis=1).fillna(1)}).sort_values(["n", "p"])
+        sel = rank.index[: int(k)]
+        if len(rank) > len(sel):
+            st.caption(f"Showing {len(sel)} of {len(rank):,} genes: changed in most datasets first, then the smallest "
+                       "adjusted p.")
+        names = comb.table["gene_name"].reindex(sel).fillna(pd.Series(sel, index=sel)).astype(str)
+        parts = [d.loc[sel].set_axis(names.to_numpy()) for d in (lfc, padj, note, calls)]
+        m, pv, hv, cv = parts
+        groups = None
+        if group != "none":
+            groups = IG.change_groups(cv, [n for n in use if by[n].kind == "meth"], group)
+        args = dict(units={n: "% methylation" if by[n].kind == "meth" else "log2FC" for n in use}, padj=pv,
+                    own=own == "own", cap=float(cap), show=show, groups=groups, cluster=cl, dendrograms=dend,
+                    method=method, metric="euclidean" if method == "ward" else metric, hover=hv,
+                    title=f"Changes across datasets: {label}"[:90])
+        ev = ui.figure(ws, "ig_sum_heat", IP.change_heatmap(m, **args), lambda: IP.s_change_heatmap(m, **args),
+                       section=SECTION, title="Changes across datasets", select=True,
+                       caption=f"{comb.conds[0]} vs {comb.conds[1]}: red = more in {comb.conds[0]}. Each column has its "
+                               "own colour range (under its name); larger changes get the end colour. Grey: the gene "
+                               "has no linked peak or no data there. Stars: adjusted p. Hover a cell for the peak "
+                               "behind it, click it for the gene's card.")
+        ids = P.selected_gene_ids(ev) if ev is not None else []
+        if ids and st.session_state.get("ig_sum_last") != tuple(ids):
+            st.session_state["ig_sum_last"] = tuple(ids)
+            st.session_state["ig_sum_gene"] = ids[0]
+            st.session_state["ig_gene_next"] = ids[0].upper()
+        c = st.columns([2, 2, 1.4], vertical_alignment="bottom")
+        nm = c[0].text_input("Name for this gene list", f"Changes: {label}"[:60], key=f"ig_sum_name_{mode}")
+        if c[1].button(f"Save these {len(sel)} genes as a list", key="ig_sum_save", icon=":material/playlist_add:"):
+            self._save_genes(ws, nm, list(sel), comb, "sum")
+        tab = pd.concat({"change": m, "adjusted p": pv, "from": hv}, axis=1)
+        tab.columns = [f"{b} {a}" for a, b in tab.columns]
+        with c[2]:
+            ui.table_download(tab.rename_axis("gene").reset_index(), "changes across datasets", "ig_sum_htbl")
+        self._quick_card(ws, comb, "ig_sum_gene", "ig_sum_card")
 
     def _both_motifs(self, ws, comb: Combined) -> None:
         from labseq.analysis import motifs as MO

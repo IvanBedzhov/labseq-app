@@ -244,3 +244,98 @@ def test_similar_tfs_are_grouped_under_the_expressed_one():
     assert set(out["tf"]) == {"Elk3 +2", "Hnf4a", "Zfp395"}  # another family with the same targets stays apart
     assert (out.loc[out["tf"] == "Elk3 +2", "n_peaks"] == 3).all() and len(out) == 7
     assert nodes.set_index("tf").loc["Elk3 +2", "similar"] == "Erg, Fev"
+
+
+def test_gene_changes_peak_choice():
+    import pandas as pd
+
+    from labseq.analysis import integrate as IG
+
+    table = pd.DataFrame({"log2FoldChange": [1.0, -4.0, 2.0], "padj": [0.01, 0.2, 0.04]}, index=["p1", "p2", "p3"])
+    links = pd.DataFrame({"peak": ["p1", "p2", "p3"], "sym": "ALB", "gene_name": "Alb",
+                          "distance": [500, -30_000, 1_800]})
+    got = {h: IG.gene_changes(table, links, how=h).loc["ALB", "lfc"] for h in IG.PEAK_CHOICES}
+    assert got["strongest"] == -4 and got["nearest"] == 1 and got["promoter"] == 2
+    assert abs(got["mean"] - (-1 / 3)) < 1e-9
+    assert abs(IG.gene_changes(table, links, how="mean").loc["ALB", "padj"] - 0.03) < 1e-9  # Simes: 3 x 0.01 / 1
+    far = links[links["peak"] == "p2"]
+    assert IG.gene_changes(table, far, how="promoter").empty
+
+
+def test_change_heatmap_scales_groups_and_missing():
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+
+    from labseq import integrate_plots as IP
+    from labseq.analysis import integrate as IG
+
+    m = pd.DataFrame({"RNA": [1.0, -2.0, 9.6, 0.2], "ATAC": [2.0, 1.5, np.nan, 0.1], "WGBS": [-40.0, 30.0, -20.0, 1.0]},
+                     index=list("abcd"))
+    p = pd.DataFrame({"RNA": [1e-5, 0.004, 0.03, 0.9], "ATAC": [1e-4] * 4, "WGBS": [0.2] * 4}, index=list("abcd"))
+    units = {"WGBS": "% methylation"}
+    caps = IP.column_caps(m, units)
+    assert caps["RNA"] == 5 and caps["WGBS"] > 25  # an extreme fold change does not set the range
+    calls = pd.DataFrame({"RNA": ["up", "down", "up", ""], "ATAC": ["up", "up", "", ""],
+                          "WGBS": ["down", "", "down", ""]}, index=list("abcd"))
+    g = IG.change_groups(calls, ["WGBS"])
+    assert g.to_dict() == {"a": "Datasets agree", "c": "Datasets agree", "b": "Datasets disagree",
+                           "d": "No significant change"}
+    assert IG.change_groups(calls, ["WGBS"], "pattern")["a"] == "RNA↑ ATAC↑ WGBS↓"
+    fig = IP.change_heatmap(m, units, p, groups=g)
+    names = [t.name for t in fig.data if t.name]
+    assert "no data" in names and "Datasets agree (2)" in names
+    text = [x for t in fig.data if t.type == "scatter" and t.mode == "text" for x in t.text]
+    assert sorted(set(text)) == ["*", "**", "***"] and len(text) == 6  # none on the missing cell
+    for kw in ({}, {"show": "values", "groups": g}, {"own": False, "cluster": "none"}):
+        IP.change_heatmap(m, units, p, **kw)
+        plt.close(IP.s_change_heatmap(m, units, p, **kw))
+
+
+def test_change_heatmap_in_app(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from labseq.app import workspace
+    from labseq.modules.integrate import load_example
+
+    monkeypatch.setenv("LABSEQ_STRICT", "1")
+    ws = workspace()
+    ws.chrom.clear()
+    ws.results.clear()
+    ws.cache.clear()
+    load_example(ws)
+    at = AppTest.from_string("""
+import streamlit as st
+from labseq.app import workspace
+from labseq.modules import integrate as I
+from types import SimpleNamespace
+ws = workspace()
+if "comb_" not in st.session_state:
+    src = I.sources(ws)
+    st.session_state["comb_"] = I.combine(ws, dict(picks=list(src), comparisons={k: list(s.results)[-1] for k, s in
+                                          src.items()}, cuts={}, conds=("liver", "forebrain"), link="nearest"))
+I.MODULE._change_heat(ws, st.session_state["comb_"])
+""", default_timeout=300).run()
+
+    def drawn():
+        assert not at.exception, at.exception
+        return any(c.key.startswith("plot_ig_sum_heat") for c in at.get("plotly_chart"))
+
+    assert drawn()
+    for how in ("nearest", "promoter", "mean"):
+        at.selectbox(key="ig_sum_peak").set_value(how).run()
+        assert drawn(), how
+    at.selectbox(key="ig_sum_group").set_value("pattern").run()
+    assert drawn()
+    at.selectbox(key="ig_sum_show").set_value("values").run()
+    at.selectbox(key="ig_sum_mode").set_value("pattern").run()
+    assert not drawn()
+    at.selectbox(key="ig_sum_pat_rna").set_value("up").run()
+    assert drawn()
+    at.selectbox(key="ig_sum_mode").set_value("own").run()
+    at.text_area(key="ig_sum_own").set_value("Snap47, Igf2bp1, notagene").run()
+    assert drawn() and any("NOTAGENE" in c.value for c in at.caption)
+    at.button(key="ig_sum_save").click().run()
+    assert any("my genes" in n for n in ws.store("genelists"))
+    at.selectbox(key="ig_sum_mode").set_value("list").run()
+    assert drawn()

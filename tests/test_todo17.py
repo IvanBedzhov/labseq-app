@@ -132,11 +132,11 @@ def test_summary_heatmap_clustering(cluster):
     assert (zr is not None) == (cluster in ("rows", "both")) and (zc is not None) == (cluster in ("cols", "both"))
     assert sorted(mm.index) == sorted(m.index)
     for metric in ("euclidean", "correlation"):
-        fig = IP.clustered_lfc_heatmap(m, cluster=cluster, metric=metric)
+        fig = IP.change_heatmap(m, cluster=cluster, metric=metric)
         assert any(t.type == "heatmap" for t in fig.data)
-        IP.s_clustered_lfc_heatmap(m, cluster=cluster, metric=metric, method="complete")
+        IP.s_change_heatmap(m, cluster=cluster, metric=metric, method="complete")
     # two datasets: columns can still be ordered
-    IP.clustered_lfc_heatmap(m.iloc[:, :2], cluster="both")
+    IP.change_heatmap(m.iloc[:, :2], cluster="both")
 
 
 def _motif_table(n=40, seed=2):

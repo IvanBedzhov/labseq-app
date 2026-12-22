@@ -107,9 +107,20 @@ def peak_gene_links(regions: pd.DataFrame, genes: pd.DataFrame, mode: str = "nea
     return out.drop_duplicates(["peak", "sym"])
 
 
-def gene_changes(table: pd.DataFrame, links: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0) -> pd.DataFrame:
-    """Per gene, the change of its linked peaks: lfc / padj of the strongest-changing peak, how many linked peaks
-    went up / down, and that peak's id. Index = upper-case symbol."""
+PEAK_CHOICES = {"strongest": "Peak with the largest change", "nearest": "Peak nearest to the TSS",
+                "promoter": "Strongest peak in the promoter (±2 kb)", "mean": "Mean of all linked peaks"}
+
+
+def simes(p: np.ndarray) -> float:
+    """One p-value for a group of tests (Simes 1986): is any of them changed?"""
+    p = np.sort(np.asarray(p, float)[np.isfinite(np.asarray(p, float))])
+    return float(min(1.0, (p * len(p) / np.arange(1, len(p) + 1)).min())) if len(p) else np.nan
+
+
+def gene_changes(table: pd.DataFrame, links: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0,
+                 how: str = "strongest") -> pd.DataFrame:
+    """Per gene, the change of its linked peaks: lfc / padj of one peak (``how``, see PEAK_CHOICES; the mean gets the
+    Simes p of all its peaks), how many linked peaks went up / down, and that peak's id. Index = upper-case symbol."""
     d = links.join(table[["log2FoldChange", "padj"]], on="peak", how="inner").dropna(subset=["log2FoldChange"])
     if d.empty:
         return pd.DataFrame(columns=["gene_name", "lfc", "padj", "n_peaks", "n_up", "n_down", "peak", "distance"])
@@ -117,7 +128,16 @@ def gene_changes(table: pd.DataFrame, links: pd.DataFrame, alpha: float = 0.05, 
     d["up"] = sig & (d["log2FoldChange"] > 0)
     d["down"] = sig & (d["log2FoldChange"] < 0)
     d["abs"] = d["log2FoldChange"].abs()
-    best = d.sort_values("abs", ascending=False).drop_duplicates("sym").set_index("sym")
+    d["off"] = d["distance"].abs()
+    if how == "promoter":
+        d = d[d["off"] <= 2_000]
+    order = d.sort_values(["off", "abs"], ascending=[True, False]) if how in ("nearest", "mean") else \
+        d.sort_values("abs", ascending=False)
+    best = order.drop_duplicates("sym").set_index("sym")
+    if how == "mean" and len(d):
+        g = d.groupby("sym")
+        best["log2FoldChange"] = g["log2FoldChange"].mean()
+        best["padj"] = g["padj"].apply(simes)
     agg = d.groupby("sym").agg(n_peaks=("peak", "size"), n_up=("up", "sum"), n_down=("down", "sum"))
     out = best[["gene_name", "log2FoldChange", "padj", "peak", "distance"]].rename(
         columns={"log2FoldChange": "lfc"}).join(agg)
@@ -135,6 +155,26 @@ def call(lfc: pd.Series, padj: pd.Series, alpha: float, cut: float) -> pd.Series
     """'up' / 'down' / '' per row."""
     sig = (padj < alpha) & (lfc.abs() >= cut)
     return pd.Series(np.select([sig & (lfc > 0), sig & (lfc < 0)], ["up", "down"], ""), index=lfc.index)
+
+
+def change_groups(calls: pd.DataFrame, meth: list[str], by: str = "agree", max_patterns: int = 6) -> pd.Series:
+    """Label genes (rows) by their calls per dataset: whether the changed datasets agree (less methylation counts as
+    up), or the exact pattern; rare patterns become "other"."""
+    if by == "agree":
+        signs = calls.replace({"up": 1, "down": -1, "": 0}).astype(float)
+        signs[meth] = -signs[meth]
+        n = (signs != 0).sum(axis=1)
+        lab = np.select([n == 0, n == 1, signs.abs().sum(axis=1) == signs.sum(axis=1).abs()],
+                        ["No significant change", "Changed in one dataset", "Datasets agree"], "Datasets disagree")
+        order = ["Datasets agree", "Datasets disagree", "Changed in one dataset", "No significant change"]
+        out = pd.Series(lab, index=calls.index)
+        return out.iloc[np.argsort([order.index(v) for v in out], kind="stable")]
+    arrow = {"up": "↑", "down": "↓"}
+    out = calls.apply(lambda r: " ".join(f"{c}{arrow[v]}" for c, v in r.items() if v) or "none", axis=1)
+    keep = list(out.value_counts().index[:max_patterns])
+    out = out.where(out.isin(keep), "other")
+    keep = [*(x for x in keep if x != "none"), "other", "none"]
+    return out.iloc[np.argsort([keep.index(v) for v in out], kind="stable")]
 
 
 # --------------------------------------------------------------------------- chromatin vs chromatin
