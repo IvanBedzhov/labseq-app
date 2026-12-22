@@ -258,11 +258,7 @@ def correlation_heatmap(corr, samples=None, annotate=None, label="r"):
 
 def _char_w(fig, ax) -> float:
     """One character's width as a fraction of the axes width (for label placement)."""
-    try:
-        w_in = fig.get_figwidth() * ax.get_position().width
-    except AttributeError:  # SubFigure
-        w_in = 3.5
-    return 0.55 * _label_fs() / 72 / max(w_in, 0.5)
+    return 0.55 * _label_fs() / 72 / max(ax.get_window_extent().width / fig.dpi, 0.5)
 
 
 def _de_scatter(ax, fig, d, xcol, ycol, n_labels, labels, highlight, alpha, lfc, label_highlight, dim_others,
@@ -301,7 +297,7 @@ def label_points(fig, ax, x, y, texts, all_x, all_y, size: float = 1.0, **text) 
     fs = _label_fs() * size
     pos = P.repel(fwd[0](x), fwd[1](y), [str(t) for t in texts], xlim=lims[0], ylim=lims[1],
                   obstacles=(fwd[0](all_x), fwd[1](all_y)), char_w=_char_w(fig, ax) * size * 1.1,
-                  line_h=1.3 * fs / 72 / max(fig.get_figheight() * ax.get_position().height, 0.5))
+                  line_h=1.3 * fs / 72 / max(ax.get_window_extent().height / fig.dpi, 0.5))
     for i, (tx, ty) in enumerate(pos):
         ax.annotate(str(texts[i]), (x[i], y[i]), xytext=(back[0](tx), back[1](ty)), textcoords="data",
                     fontsize=fs, ha="center", va="center", zorder=4,
