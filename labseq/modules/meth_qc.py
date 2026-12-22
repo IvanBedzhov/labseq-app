@@ -132,10 +132,11 @@ class MethQC(Module):
         mc = st.number_input("Reads per CpG at least", 1, 50, 5, key="mqc_lev_cov")
         hb = MA.beta_hist(md, int(mc))
         groups = md.samples["group"].astype(str)
+        marks = md.samples["mark"].astype(str).map(lambda m: ME.MARK_SHORT.get(m, m))
         ui.figure(ws, "mqc_beta", MP.lines_by_sample(hb, "Distribution of CpG methylation", "% methylation",
-                                                    "% of CpGs", groups),
+                                                    "% of CpGs", groups, marks=marks),
                   lambda: MP.s_lines_by_sample(hb, "Distribution of CpG methylation", "% methylation", "% of CpGs",
-                                               groups),
+                                               groups, marks=marks),
                   section=SECTION, title="Distribution of CpG methylation",
                   caption="Total (5mC + 5hmC) samples are usually bimodal: most CpGs near 100 %, CpG islands near "
                           "0 %. 5hmC samples are mostly low (a few %), with tissue-specific high sites.")
@@ -181,7 +182,7 @@ class MethQC(Module):
                       lambda: S.correlation_heatmap(corr, smp, ["group"]), section=SECTION,
                       title=f"Sample correlation ({ME.MARK_SHORT[mark]})")
         v = mat.var(axis=1)
-        with c[1]:
+        with c[1], ui.guarded("the sample map"):  # a failing map leaves its note here, not below the page
             how = st.radio("Map", ["PCA", "MDS"], horizontal=True, key="mqc_map",
                            help="MDS places samples by 1 − correlation (like limma's plotMDS).")
             top = mat.loc[v.sort_values(ascending=False).index[:min(5000, len(v))]]

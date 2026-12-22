@@ -46,8 +46,7 @@ class ChromDiff(Module):
             samples["group"] = cd.groups()
         factors = cd.factor_columns() or (["group"] if samples["group"].nunique() >= 2 else [])
         if not factors:
-            st.info("Differential peaks need at least two groups. Fill in the *group* column on the Import page.",
-                    icon=":material/info:")
+            ui.note("Differential peaks need at least two groups. Fill in the *group* column on the Import page.")
             return
         reps = samples["group"].value_counts()
         if reps.max() < 2:
@@ -88,7 +87,7 @@ class ChromDiff(Module):
             go_all = c[1].button(f"All groups against {ref}", key=CU.key(ws, "de_all"),
                                  icon=":material/grid_view:", disabled=len(levels) < 3)
             if cd.counts is None:
-                st.info("No counts: load the consensus count table, or bigWigs to estimate counts.",
+                st.info("There are no read counts per peak yet, and the test needs them: add the consensus count table (nf-core: consensus_peaks.*.featureCounts.txt) or bigWig files, from which counts are estimated, on the Import page.",
                         icon=":material/info:")
             if go or go_all:
                 pairs = [(ref, tgt)] if go else all_pairs(levels, ref)

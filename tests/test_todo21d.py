@@ -398,3 +398,32 @@ def test_log_axes_name_thousands():
     assert {"2k", "5k", "10k"} <= set(fig.layout.yaxis.ticktext) and "2" not in fig.layout.yaxis.ticktext
     st = S.gene_expression(n, "g", "Snap47", smp, "group")
     assert {"2k", "5k", "10k"} <= {t.get_text() for t in st.axes[0].get_yticklabels()}
+
+
+def test_notes_point_to_the_right_page(monkeypatch):
+    from types import SimpleNamespace
+
+    from labseq import ui
+
+    ws = SimpleNamespace(assay="chip", counts=None, chrom={})
+    assert ui.pointers("Add the GTF on the Import page.", ws) == ["chrom_import"]
+    assert ui.pointers("Choose the genome on the Import page.", SimpleNamespace(assay="meth", counts=None)) == ["meth_import"]
+    msg = "Load RNA-seq counts and run a comparison (Differential expression) first."
+    assert ui.pointers(msg, ws) == ["import"]
+    ws.counts = 1
+    assert ui.pointers(msg, ws) == ["rnaseq_de"]
+    assert ui.pointers("Lower the cut-off.", ws) == []
+
+
+def test_example_replicates_differ_and_have_fragment_lengths():
+    """0.9.0 gave both replicates of a tissue the same peak file, and no fragment lengths."""
+    from labseq.core import chromatin as C
+
+    cd = C.example_chromatin("atac")
+    assert set(cd.insert_sizes) == set(cd.sample_names)
+    for g in ("liver", "forebrain"):
+        a, b = (cd.peaks[f"{g}_rep{i}"] for i in (1, 2))
+        assert len(a) != len(b)
+    sizes = cd.insert_sizes["liver_rep1"]
+    # ATAC: a nucleosome-free peak below 100 bp and a mononucleosome bump near 200 bp
+    assert sizes.loc[:100].idxmax() < 100 and sizes.loc[180:220].mean() > sizes.loc[125:145].mean() * 0.5

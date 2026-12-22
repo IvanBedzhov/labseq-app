@@ -412,8 +412,8 @@ class ChromBrowser(Module):
     def _show(self, ws: Workspace, cd) -> None:
         sizes = chrom_sizes(cd)
         if not sizes:
-            st.info("The genome browser needs bigWigs, peaks, gene models or a built-in genome (Import page) to "
-                    "know the chromosomes.", icon=":material/info:")
+            ui.note("The genome browser needs bigWigs, peaks, gene models or a built-in genome (Import page) to "
+                    "know the chromosomes.")
             return
         k = CU.key(ws, "gb")
         seq_on = st.session_state.get(f"{k}_seq", False)
@@ -861,8 +861,8 @@ class ChromBrowser(Module):
     def _encode(self, ws, cd, k) -> None:
         build = cd.genome_build
         if build not in EN.ASSEMBLY:
-            st.info("ENCODE has human (hg38) and mouse (mm10) data. Choose one of those genomes on the Import page "
-                    "to search it.", icon=":material/info:")
+            ui.note("ENCODE has human (hg38) and mouse (mm10) data. Choose one of those genomes on the Import page "
+                    "to search it.")
             return
         c = st.columns([2, 2, 2, 1])
         assay = c[0].selectbox("Assay", list(EN.ASSAYS), key=f"{k}_enc_assay")

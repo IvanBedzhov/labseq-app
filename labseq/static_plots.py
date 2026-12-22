@@ -159,6 +159,22 @@ def _clear_legends(fig, axes) -> None:
             leg.set_loc("upper left")
 
 
+def boxplot(ax, data, whis=1.5, **kw):
+    """Box plot with the same quartiles and whiskers as the screen (plotly's default quartile method)."""
+    stats = []
+    for v in data:
+        v = np.asarray(v, dtype=float)
+        v = v[np.isfinite(v)]
+        if not len(v):
+            stats.append(dict.fromkeys(("med", "q1", "q3", "whislo", "whishi"), np.nan) | {"fliers": []})
+            continue
+        q1, med, q3 = np.percentile(v, [25, 50, 75], method="hazen")
+        reach = whis * (q3 - q1)
+        stats.append(dict(q1=q1, med=med, q3=q3, whislo=min(q1, v[v >= q1 - reach].min()),
+                          whishi=max(q3, v[v <= q3 + reach].max()), fliers=[]))
+    return ax.bxp(stats, showfliers=False, **kw)
+
+
 def _log_axis(axis) -> None:
     """Counts on a log axis read 2k, 5k, 10k (as on screen) instead of 2 x 10^3."""
     from matplotlib.ticker import FixedFormatter, FixedLocator, NullLocator
@@ -500,7 +516,7 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
         data = [v[g == lvl].values for lvl in levels]
         xs = range(len(levels))
         if kind.startswith("Box"):
-            ax.boxplot(data, positions=list(xs), widths=0.55, showfliers=False,
+            boxplot(ax, data, positions=list(xs), widths=0.55,
                        medianprops=dict(color="#222"), boxprops=dict(color="#666"), whiskerprops=dict(color="#666"),
                        capprops=dict(color="#666"))
         elif kind.startswith("Violin"):
@@ -685,9 +701,9 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale
     fig, ax = _subplots((6, 0.28 * len(d) + 1.2))
     _cmap_scatter(ax, fig, d[x], range(len(d)), (P.dot_sizes(d["n_overlap"], dot_scale) * 0.75) ** 2,
                   d["neg_log10_padj"], ST.get().seq_cmap, "-log10 padj")
-    ax.set_yticks(range(len(d)), P.unique_labels(d["term"], label_len))
+    ax.set_yticks(range(len(d)), P.ora_labels(d, label_len))
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, P.titled("Enriched terms", title))
+    _title(ax, P.ora_title(d, title))
     return fig
 
 
@@ -703,9 +719,9 @@ def ora_barplot(table, top=15, title="", x="neg_log10_padj", label_len=60):
     fig.colorbar(sm, ax=ax, label="-log10 padj", shrink=0.7)
     for i, n in enumerate(d["n_overlap"]):
         ax.text(0, i, f" {n}", va="center", fontsize=_label_fs(), color="white")
-    ax.set_yticks(range(len(d)), P.unique_labels(d["term"], label_len))
+    ax.set_yticks(range(len(d)), P.ora_labels(d, label_len))
     ax.set_xlabel(P.ORA_X.get(x, x))
-    _title(ax, P.titled("Enriched terms", title))
+    _title(ax, P.ora_title(d, title))
     return fig
 
 
@@ -1287,7 +1303,7 @@ def activity_groups(smp, sources, groups, title=""):
             continue
         src = sources[i]
         data = [smp.loc[src, g.index[g == lv]].to_numpy(dtype=float) for lv in levels]
-        ax.boxplot(data, widths=0.5, showfliers=False, medianprops=dict(color="#333"))
+        boxplot(ax, data, widths=0.5, medianprops=dict(color="#333"))
         for j, (lv, y) in enumerate(zip(levels, data, strict=True)):
             ax.scatter(j + 1 + rng.uniform(-0.12, 0.12, len(y)), y, s=_ps(12), color=gc.get(lv), zorder=3,
                        linewidth=0)

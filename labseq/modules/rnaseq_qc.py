@@ -77,8 +77,8 @@ class RnaseqQC(Module):
                 ws.note("batch correction undone: original counts restored")
                 st.rerun()
         if not factors:
-            st.info("The sample sheet needs a column that names the batch of each sample (and at least two "
-                    "batches). Add it on the Import page.", icon=":material/info:")
+            ui.note("The sample sheet needs a column that names the batch of each sample (and at least two "
+                    "batches). Add it on the Import page.")
             return
         with st.container(border=True):
             c = st.columns(2)
@@ -227,8 +227,14 @@ class RnaseqQC(Module):
         color = c[1].selectbox("Colour by", [None, *factors], key="qc_lib_color", format_func=_opt)
         groups = samples[color] if (samples is not None and color) else None
         label = qc.QC_METRICS[metric]
-        ui.figure(ws, f"qc_metric_{metric}", P.qc_metric(metrics, metric, groups, label),
-                  lambda: S.qc_metric(metrics, metric, groups, label), section=SECTION, title=label)
+        if metrics[metric].fillna(0).eq(0).all():  # empty bars would look like a fault
+            kind = {"pct_mito": "mitochondrial genes (names starting with MT-)", "pct_rrna": "rRNA genes",
+                    "pct_ribo_protein": "ribosomal-protein genes"}.get(metric, "any gene")
+            st.info(f"{label}: 0 in every sample. The count table has no reads for {kind}: they were left out before "
+                    "counting, or the table covers only part of the genome.", icon=":material/info:")
+        else:
+            ui.figure(ws, f"qc_metric_{metric}", P.qc_metric(metrics, metric, groups, label),
+                      lambda: S.qc_metric(metrics, metric, groups, label), section=SECTION, title=label)
         if metric == "total_reads":
             st.caption("Assigned reads per sample. Samples far below the others give noisier results.")
 
@@ -385,7 +391,7 @@ class RnaseqQC(Module):
         norm = qc.normalized_counts(qc.filter_low_counts(counts, 1, 1))
         tbl = qc.sex_check(norm, ws.counts.gene_names, samples)
         if tbl["predicted"].eq("unknown").all():
-            st.info("Xist and Y-chromosome genes were not found (are gene symbols available?).")
+            st.info("Xist and the Y-chromosome genes were not found in the count table, so the sex can't be checked. Either the table has gene IDs without symbols, or these chromosomes are not in it (the Integrate example has chromosome 11 only).")
             return
         ui.figure(ws, "qc_sex", P.sex_plot(tbl), lambda: S.sex_plot(tbl), section=SECTION, title="Male or Female check",
                   caption="Females express Xist; males express Y-chromosome genes (Ddx3y, Kdm5d, Uty, Eif2s3y…). "

@@ -66,7 +66,7 @@ class MethJoint(Module):
             if f"{g} total" in lev and f"{g} 5hmC" in lev:
                 states[g] = MA.classify(lev[f"{g} total"], lev[f"{g} 5hmC"], float(low), float(hmin))
         if not states:
-            ui.problem("No group has both 5mC + 5hmC and 5hmC samples.", what="Nothing to combine")
+            ui.problem("No group has samples of both kinds (5mC + 5hmC, and 5hmC alone). Check the groups and marks in the sample sheet on the Import page.", what="Nothing to combine")
             return
         t1, t2, t3, t4, t5 = ui.tabs(["States", "State changes", "Δ5mC vs Δ5hmC", "5hmC by region type",
                                       "5hmC share"], key="mj_tabs")
@@ -152,7 +152,7 @@ class MethJoint(Module):
                 columns={"delta": "d5hmC", "padj": "padj_5hmC", "meth_ref": f"5hmC {ref}",
                          "meth_test": f"5hmC {test}"}), how="inner").dropna(subset=["d5mC", "d5hmC"])
         if d.empty:
-            ui.problem("No region has enough reads in both marks in both groups.", what="No data")
+            ui.problem("No region has enough reads for both marks in both groups. Lower 'Reads at least', or pick larger regions.", what="No data")
             return
         # a change counts when it is large enough and significant; else '='
         e5 = d["d5mC"].where((d["padj_5mC"] < alpha) & (d["d5mC"].abs() >= cut), 0.0)
@@ -214,7 +214,7 @@ class MethJoint(Module):
                     rows.append({"regions": choices[k].split(" (")[0], "group": g, "mark": mark,
                                  "median %": float(v.median()), "mean %": float(v.mean()), "n": len(v)})
         if not rows:
-            ui.problem("No region type has enough coverage.")
+            ui.problem("No region type has enough reads. Lower 'Reads at least'.")
             return
         tab = pd.DataFrame(rows)
         hm = tab[tab["mark"] == "5hmC"]
@@ -265,7 +265,7 @@ class MethJoint(Module):
                 continue
             rows.append(h.assign(regions=nm))
         if not rows:
-            ui.problem("No region type has enough coverage in both marks.", what="Nothing to show")
+            ui.problem("No region type has enough reads for both marks. Lower 'Reads at least'.", what="Nothing to show")
             return
         d = pd.concat(rows)
         d["share %"] = d["ratio"] * 100

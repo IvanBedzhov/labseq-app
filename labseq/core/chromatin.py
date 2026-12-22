@@ -571,16 +571,16 @@ def _match_sheet(sheet: pd.DataFrame | None, names: list[str]) -> pd.DataFrame:
 
 
 EXAMPLE_SOURCE = {
-    "atac": "Example: mouse embryonic liver vs forebrain ATAC-seq, chromosome 11 (ENCODE ENCSR609OHJ, ENCSR836PUC)",
-    "chip": "Example: mouse embryonic liver vs forebrain H3K27ac ChIP-seq, chromosome 11 (ENCODE ENCSR616TJM, "
+    "atac": "Example: mouse E16.5 liver vs forebrain ATAC-seq, chromosome 11 (ENCODE ENCSR255XTC, ENCSR836PUC)",
+    "chip": "Example: mouse E16.5 liver vs forebrain H3K27ac ChIP-seq, chromosome 11 (ENCODE ENCSR802RET, "
             "ENCSR428OEK)",
-    "cutrun": "Example: mouse embryonic liver vs forebrain H3K27ac, chromosome 11 (ENCODE ChIP-seq used as a "
+    "cutrun": "Example: mouse E16.5 liver vs forebrain H3K27ac, chromosome 11 (ENCODE ChIP-seq used as a "
               "stand-in: there is no public mouse CUT&RUN in ENCODE)",
 }
 
 
 def example_chromatin(assay: str) -> ChromData:
-    """The bundled mouse example for an assay (ENCODE embryonic liver vs forebrain, mm10 chromosome 11; built by
+    """The bundled mouse example for an assay (ENCODE E16.5 liver vs forebrain, mm10 chromosome 11; built by
     packaging/examples/make_mouse_examples.py). Counts are estimated from the fold-change bigWigs."""
     from labseq import examples
 

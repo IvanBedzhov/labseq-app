@@ -72,8 +72,6 @@ def needs(ws: Workspace, module, what: str = "") -> ChromData | None:
                 "sidebar.", icon=":material/info:")
         return None
     if not ui.needs(ws, module):
-        if "chrom_import" in ui.PAGES:
-            st.page_link(ui.PAGES["chrom_import"], label="Import peaks & signal", icon=":material/upload_file:")
         return None
     return ws.chrom_data()
 
@@ -128,6 +126,16 @@ def peak_sets(ws: Workspace, include_all: bool = True) -> dict[str, pd.DataFrame
     return out
 
 
+def words(ws: Workspace, text: str) -> str:
+    """On the methylation pages the tested places are regions (DMRs, promoters…), not peaks."""
+    if ws.assay != "meth":
+        return text
+    for a, b in (("consensus peaks", "regions"), ("Consensus peaks", "Regions"), ("peaks", "regions"), ("Peaks", "Regions"),
+                 ("peak set", "region set"), ("Peak set", "Region set"), ("a peak", "a region"), ("peak", "region")):
+        text = text.replace(a, b)
+    return text
+
+
 def peak_set_picker(ws: Workspace, k: str, label: str = "Peak set", multi: bool = False, default=None,
                     include_samples: bool = True, help: str | None = None, target=None):
     sets = peak_sets(ws)
@@ -135,13 +143,15 @@ def peak_set_picker(ws: Workspace, k: str, label: str = "Peak set", multi: bool 
     if not names:
         return ({} if multi else (None, None))
     t = target or st
+    label, help = words(ws, label), words(ws, help) if help else None
     if multi:
         dflt = [d for d in (default or names[:2]) if d in names]
-        pick = t.multiselect(label, names, default=dflt, key=k, help=help)
+        pick = t.multiselect(label, names, default=dflt, key=k, help=help, format_func=lambda n: words(ws, n))
         return {n: sets[n] for n in pick}
     idx = names.index(default) if default in names else 0
-    n = t.selectbox(label, names, index=idx, key=k, help=help or "Saved peak sets come from differential peaks, "
-                    "overlaps, clusters and tables (Peak sets page).")
+    n = t.selectbox(label, names, index=idx, key=k, format_func=lambda n: words(ws, n),
+                    help=help or words(ws, "Saved peak sets come from differential peaks, overlaps, clusters and tables "
+                                           "(Peak sets page)."))
     return n, sets[n]
 
 

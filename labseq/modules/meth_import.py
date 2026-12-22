@@ -42,7 +42,7 @@ def needs(ws: Workspace) -> ME.MethData | None:
         return None
     md = data(ws)
     if md is None:
-        st.info("Load methylation calls first (or the example data).", icon=":material/info:")
+        ui.note("Load methylation calls first (or the example data).")
         if "meth_import" in ui.PAGES:
             st.page_link(ui.PAGES["meth_import"], label="Import methylation data", icon=":material/upload_file:")
     return md

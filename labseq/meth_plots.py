@@ -52,26 +52,40 @@ def s_qc_bars(qc, column, title="", line=None, ylab=""):
     return fig
 
 
+def _mark_dash(marks: pd.Series | None) -> dict:
+    kinds = list(dict.fromkeys(marks)) if marks is not None else []
+    return {s: [None, "dash", "dot"][min(kinds.index(m), 2)] for s, m in marks.items()} if len(kinds) > 1 else {}
+
+
+def _with_mark(s, marks: pd.Series | None) -> str:
+    return f"{s} ({marks[s]})" if marks is not None and marks.nunique() > 1 and s in marks.index else str(s)
+
+
 @ST.styled("qc", after=P._tag)
 def lines_by_sample(df: pd.DataFrame, title: str, xlab: str, ylab: str, groups: pd.Series | None = None,
-                    logy: bool = False) -> go.Figure:
+                    logy: bool = False, marks: pd.Series | None = None) -> go.Figure:
+    """One line per sample, coloured by group; with several ``marks`` (5mC + 5hmC, 5hmC) the later ones are dashed."""
     fig = go.Figure()
+    dash = _mark_dash(marks)
     gc = _gc(groups.astype(str)) if groups is not None else {}
     for s in df.columns:
         c = gc.get(str(groups[s])) if groups is not None and s in groups.index else None
-        fig.add_trace(go.Scatter(x=df.index, y=df[s], mode="lines", name=str(s), line=dict(color=c, width=1.6)))
+        fig.add_trace(go.Scatter(x=df.index, y=df[s], mode="lines", name=_with_mark(s, marks),
+                                 line=dict(color=c, width=1.6, dash=dash.get(s))))
     fig.update_xaxes(title=xlab)
     fig.update_yaxes(title=ylab, type="log" if logy else None)
     return P._layout(fig, title, height=380)
 
 
 @ST.styled("qc", after=S._finish)
-def s_lines_by_sample(df, title, xlab, ylab, groups=None, logy=False):
+def s_lines_by_sample(df, title, xlab, ylab, groups=None, logy=False, marks=None):
     fig, ax = S._subplots((4.2, 3))
+    dash = _mark_dash(marks)
     gc = _gc(groups.astype(str)) if groups is not None else {}
     for s in df.columns:
         c = gc.get(str(groups[s])) if groups is not None and s in groups.index else None
-        ax.plot(df.index, df[s], lw=1.2, label=str(s), color=c)
+        ax.plot(df.index, df[s], lw=1.2, label=_with_mark(s, marks), color=c,
+                ls={"dash": "--", "dot": ":"}.get(dash.get(s), "-"))
     if logy:
         ax.set_yscale("log")
     ax.set_xlabel(xlab)
@@ -165,8 +179,8 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
         hi_y = max(hi_y, max(p[1] for p in pos))
     if delta > 0:
         for x in (delta, -delta):
-            fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"Δ {x:+g}",
-                          annotation_position="bottom", annotation_font=dict(size=10, color=ST.faint()))
+            fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"{x:+g}",
+                          annotation_position="top", annotation_yanchor="bottom", annotation_font=dict(size=10, color=ST.faint()))
     n0 = int((d["pvalue"] <= 0).sum())
     if n0:
         fig.add_annotation(xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom", yshift=2,
@@ -340,6 +354,13 @@ def s_meth_heatmap(beta, groups, title="", scale="pct", cluster_rows=True, clust
 
 # --------------------------------------------------------------------------- regions
 
+def _two_lines(name: str, br: str = "<br>", width: int = 18) -> str:
+    """A long name on two or three short lines, so that axis labels don't take the room of the plot."""
+    import textwrap
+
+    return br.join(textwrap.wrap(str(name), width, break_long_words=False)) or str(name)
+
+
 @ST.styled("qc", after=P._tag)
 def region_boxes(levels: dict[str, pd.DataFrame], groups: pd.Series, title: str = "",
                  ylab: str = "% methylation (mean of replicates)", pct: bool = True) -> go.Figure:
@@ -352,7 +373,7 @@ def region_boxes(levels: dict[str, pd.DataFrame], groups: pd.Series, title: str 
         for name, lev in levels.items():
             cols = [c for c in lev.columns if str(groups.get(c)) == g]
             v = lev[cols].mean(axis=1).dropna().to_numpy()
-            xs += [name] * len(v)
+            xs += [_two_lines(name)] * len(v)
             ys += list(v)
         fig.add_trace(go.Box(x=xs, y=ys, name=g, marker_color=gc[g], boxpoints=False))
     fig.update_layout(boxmode="group")
@@ -374,11 +395,12 @@ def s_region_boxes(levels, groups, title="", ylab="% methylation (mean of replic
             cols = [c for c in lev.columns if str(groups.get(c)) == g]
             data.append(lev[cols].mean(axis=1).dropna().to_numpy())
         pos = np.arange(len(names)) + (j - (len(gs) - 1) / 2) * w
-        bp = ax.boxplot(data, positions=pos, widths=w * 0.9, showfliers=False, patch_artist=True)
+        bp = S.boxplot(ax, data, positions=pos, widths=w * 0.9, patch_artist=True)
         for b_ in bp["boxes"]:
             b_.set_facecolor(gc[g])
         ax.plot([], [], color=gc[g], lw=6, label=g)
-    ax.set_xticks(range(len(names)), names, rotation=30, ha="right")
+    long = max(map(len, names), default=0) > 14
+    ax.set_xticks(range(len(names)), [_two_lines(x, "\n") for x in names], rotation=45 if long else 30, ha="right")
     if pct:
         ax.set_ylim(0, 100)
     ax.set_ylabel(ylab)
@@ -413,15 +435,18 @@ def metaplot(mp: pd.DataFrame, scaled: bool, title: str = "", ylab: str = "% met
 
 
 @ST.styled("chromatin", after=S._finish)
-def s_metaplot(mp, scaled, title="", ylab="% methylation", start="start", end="end"):
+def s_metaplot(mp, scaled, title="", ylab="% methylation", start="start", end="end", flank="flank", smooth=1):
     fig, ax = S._subplots((4, 3))
     key = "group" if "series" not in mp else "series"
     gc = _gc(mp[key].astype(str).unique())
     for g, d in mp.groupby(key, sort=False):
-        ax.plot(d["position"], d["pct"], lw=1.5, label=str(g), color=gc.get(str(g)),
+        d = d.sort_values("position")
+        y = d["pct"].rolling(smooth, center=True, min_periods=1).mean() if smooth > 1 else d["pct"]
+        ok = y.notna()  # bins without CpGs are bridged, as on screen
+        ax.plot(d["position"][ok], y[ok], lw=1.5, label=str(g), color=gc.get(str(g)),
                 ls={"dash": "--", "dot": ":"}.get(d["dash"].iloc[0], "-") if "dash" in d else "-")
     if scaled:
-        ax.set_xticks([-1, 0, 1, 2], ["−flank", start, end, "+flank"])
+        ax.set_xticks([-1, 0, 1, 2], [f"−{flank}", start, end, f"+{flank}"])
         for x in (0, 1):
             ax.axvline(x, color="#999999", ls=":", lw=0.8)
     else:
@@ -597,7 +622,7 @@ def s_violins(long, title="", ylab="% methylation", kind="violin"):
         for b_, s in zip(vp["bodies"], names, strict=True):
             b_.set_facecolor(gc[str(long.loc[long["sample"] == s, "group"].iloc[0])])
             b_.set_alpha(0.7)
-        ax.boxplot(data, widths=0.12, showfliers=False)
+        S.boxplot(ax, data, widths=0.12)
         ax.set_xticks(range(1, len(names) + 1), names, rotation=60, ha="right")
         ax.set_ylim(0, 100)
         ax.set_ylabel(ylab)
@@ -1425,6 +1450,7 @@ def rich_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, titl
     txt = d[name].astype(str) if name else pd.Series(d.index.astype(str), index=d.index)
     hov = "<b>%{text}</b><br>" + (xlab or x) + " %{x:.3g}<br>" + (ylab or y) + " %{y:.3g}"
     groups: list[tuple[str, pd.DataFrame, str]] = []
+    has_na = False
     if color and not numeric_color:
         cats = list(dict.fromkeys(d[color].astype(str)))
         cats = [c for c in cats if c not in GREY_LEVELS] + [c for c in cats if c in GREY_LEVELS]
@@ -1443,6 +1469,16 @@ def rich_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, titl
                                        hovertemplate=hov + f"<br>{c}<extra></extra>"), **rc)
     else:
         cv = d[color] if color else None
+        if cv is not None and cv.isna().any() and cv.notna().any():  # grey, and named in the legend
+            na = d[cv.isna()]
+            fig.add_trace(go.Scattergl(x=na[x], y=na[y], mode="markers", ids=list(na.index.astype(str)),
+                                       customdata=list(na.index.astype(str)), text=txt.loc[na.index],
+                                       name=f"no value ({len(na):,})", showlegend=True,
+                                       marker=dict(size=ms, opacity=op, color=P.ns(), line=dict(width=0)),
+                                       hovertemplate=hov + f"<br>no {color_title or color}<extra></extra>"), **rc)
+            d = d[cv.notna()]
+            cv, txt = d[color], txt.loc[d.index]
+            has_na = True
         lim = float(np.nanpercentile(np.abs(cv), 98)) if (cv is not None and diverging) else None
         fig.add_trace(go.Scattergl(
             x=d[x], y=d[y], mode="markers", ids=list(d.index.astype(str)), customdata=list(d.index.astype(str)),
@@ -1505,7 +1541,7 @@ def rich_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, titl
         fig.update_xaxes(title=xlab or x, type="log" if log_x else None)
         fig.update_yaxes(title=ylab or y)
     fig = P._layout(fig, title, height=560 if margins else 500, dragmode="lasso",
-                    showlegend=bool(color) and not numeric_color)
+                    showlegend=(bool(color) and not numeric_color) or has_na)
     return P.heat_side(fig) if numeric_color and color else fig
 
 
@@ -1531,6 +1567,10 @@ def s_rich_scatter(d, x, y, color=None, title="", xlab="", ylab="", name=None, l
             ax.scatter(g[x], g[y], s=s, lw=0, alpha=op, c=col, label=f"{c} ({len(g):,})", rasterized=len(g) > 5000)
         ax.legend(frameon=False, fontsize="xx-small", bbox_to_anchor=(1, 1), loc="upper left")
     else:
+        if color and d[color].isna().any() and d[color].notna().any():
+            na, d = d[d[color].isna()], d[d[color].notna()]
+            ax.scatter(na[x], na[y], s=s, lw=0, alpha=op, color=P.ns(), label=f"no value ({len(na):,})")
+            ax.legend(frameon=False, fontsize="xx-small", bbox_to_anchor=(0, -0.16), loc="upper left")
         sc = ax.scatter(d[x], d[y], s=s, lw=0, alpha=op, c=d[color] if color else "#333333",
                         cmap="RdBu_r" if diverging else ST.get().seq_cmap, rasterized=len(d) > 5000)
         if color:

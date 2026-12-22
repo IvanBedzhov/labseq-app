@@ -22,8 +22,7 @@ class ChromAnnot(Module):
         if cd is None:
             return
         if cd.genes is None:
-            st.info("Annotation needs gene models: add the GTF used by the pipeline on the Import page.",
-                    icon=":material/info:")
+            ui.note("Annotation needs gene models: add the GTF used by the pipeline on the Import page.")
             return
         sets = CU.peak_set_picker(ws, CU.key(ws, "ann_sets"), "Peak sets", multi=True,
                                   default=[CU.ALL_PEAKS, *list(CU.store(ws, "peaksets"))[:3]])

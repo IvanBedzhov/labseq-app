@@ -151,7 +151,7 @@ class MethExpression(Module):
             mp["dash"] = {0: None, 1: "dash", 2: "dot"}.get(list(sets).index(name))
             parts.append(mp)
         if not parts:
-            ui.problem("The peak sets are empty.")
+            ui.problem("The peak sets are empty: pick another peak set, or loosen the cut-offs of the peak comparison.")
             return
         mp = pd.concat(parts, ignore_index=True)
         if mp["pct"].isna().all():
@@ -241,7 +241,7 @@ class MethExpression(Module):
                 if m.any():
                     sets_m[f"{lab} ({rn})"] = sig[m]
         if not sets_m:
-            ui.problem("The methylation results have no significant regions.", what="No DMRs")
+            ui.problem("No region is significant in this methylation comparison. Pick another comparison, or run the test again with a smaller minimum difference (Differential methylation).", what="No DMRs")
             return
         unit = st.radio("Show", ["% of peaks overlapping", "Number of peaks"], horizontal=True, key="mx_ov_unit")
         m = pd.DataFrame(index=list(sets_p), columns=list(sets_m), dtype=float)
@@ -299,7 +299,7 @@ class MethExpression(Module):
         groups = md.samples["group"].astype(str)
         st.caption(f"{len(sites):,} sites, {len(lev):,} with a covered CpG.")
         if lev.empty:
-            ui.problem("None of the motif sites contains a CpG with enough reads.", what="No CpGs in the sites")
+            ui.problem("None of the motif sites contains a CpG with enough reads. Pick another motif, or a larger peak set.", what="No CpGs in the sites")
             return
         allreg = MA.region_levels(md, reg, mark, 5, 1)
         levels = {f"{tf} sites": lev, choices[rk].split(" (")[0]: allreg}

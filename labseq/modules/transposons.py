@@ -183,7 +183,9 @@ class Transposons(Module):
         ui.figure(ws, "te_an_bars", MP.grouped_bars(d, "group", "Mb", "class", title, "Mb"),
                   lambda: MP.s_grouped_bars(d, "group", "Mb", "class", title, "Mb"), section=SECTION, title=title)
         if sub["div"].notna().any():
-            fam = st.selectbox("Age profile of", rep.groups(level).index[:200].tolist(), key="te_an_age")
+            have = set(sub.loc[sub["div"].notna(), level].astype(str))
+            fam = st.selectbox("Age profile of", [g for g in rep.groups(level).index if g in have][:200],
+                               key="te_an_age", help="Groups of the classes chosen above.")
             x = sub[sub[level].astype(str) == fam]
             h = pd.DataFrame({"divergence": np.round(x["div"].clip(upper=40)).astype(int), "n": 1}).groupby(
                 "divergence", as_index=False)["n"].sum().assign(group=fam)
@@ -345,7 +347,7 @@ class Transposons(Module):
         dsets = [d for d in ws.datasets("all") if getattr(ws.chrom.get(d), "assay", "") != "meth"
                  and ws.chrom[d].consensus is not None]
         if not dsets:
-            ui.problem("Load a ChIP-seq, CUT&RUN or ATAC-seq dataset with peaks.", what="No peaks")
+            ui.problem("This tab needs peaks. Load a ChIP-seq, CUT&RUN or ATAC-seq dataset first.", what="No peaks")
             return
         c = st.columns([2, 2, 2])
         cur = ws.dataset_id() if ws.dataset_id() in dsets else dsets[0]  # the assay this page is opened from
@@ -377,7 +379,7 @@ class Transposons(Module):
             ws.cache[ck] = TE.peak_enrichment(rep, reg, level, 5, sizes, bg)
         e = ws.cache[ck]
         if e.empty:
-            ui.problem("Too few peaks fall in any TE group to test.", what="Nothing to test")
+            ui.problem("Too few peaks lie in any TE group to test. Use families instead of subfamilies, or a larger peak set.", what="Nothing to test")
             return
         title = f"{_col_name(ws, dsid, what.lower())} over TE {RP.plural(level)}"
         ui.figure(ws, "te_pk_enr", MP.enrich_bars(e, "group", title=title, color_by="class"),
@@ -420,7 +422,7 @@ class Transposons(Module):
                                         int(min_el), estimate=15)
         d = ws.cache[ck]
         if d.empty:
-            ui.problem("No TE group has enough elements with methylation reads.", what="No data")
+            ui.problem("No TE group has enough elements with methylation reads. Lower 'Elements at least', or use families instead of subfamilies.", what="No data")
             return
         g = d.groupby(["group", "class", "condition"], as_index=False)["pct"].mean()
         order = d.groupby("group")["elements"].max().sort_values(ascending=False).index[:25]
@@ -481,7 +483,7 @@ class Transposons(Module):
                 mp = MA.metaplot(md, full.head(5000), mark, True, 2000, 40, 3, strand=full.head(5000)["strand"])
                 t4 = f"{ME.MARK_SHORT[mark]} over full-length elements ({len(full):,})"
                 ui.figure(ws, f"te_me_meta_{mark}", MP.metaplot(mp, True, t4, start="5′", end="3′", flank="2 kb", smooth=3),
-                          lambda: MP.s_metaplot(mp, True, t4, start="5′", end="3′"), section=SECTION, title=t4,
+                          lambda: MP.s_metaplot(mp, True, t4, start="5′", end="3′", flank="2 kb", smooth=3), section=SECTION, title=t4,
                           caption="Elements covering ≥ 80% of their consensus, scaled 5′ → 3′ with 2 kb flanks. The "
                                   "5′ end of L1 (its promoter) is where methylation matters for silencing.")
         st.caption(MULTI_NOTE)

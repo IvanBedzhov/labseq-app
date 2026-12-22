@@ -32,8 +32,8 @@ S3 = "https://encode-public.s3.amazonaws.com/"
 SIGNAL = {  # ENCODE long RNA-seq, "signal of all reads" (GENCODE M21 processing), E16.5
     "liver_rep1": "2021/03/15/539a6508-bb7e-4989-b562-756f77e8190e/ENCFF164DKB.bigWig",
     "liver_rep2": "2021/03/15/9a2e4426-4477-469d-8ef4-00ea448689c9/ENCFF547BVJ.bigWig",
-    "forebrain_rep1": "2021/03/15/a94dc228-002e-42b3-8f63-b1fea3405e91/ENCFF164VFH.bigWig",
-    "forebrain_rep2": "2021/03/15/e737dcbb-81d4-4843-ba8f-7f1365ae81e6/ENCFF234FQN.bigWig",
+    "forebrain_rep1": "2021/03/15/2bddbc8b-bccf-4f91-8f77-35311383b150/ENCFF807KVS.bigWig",
+    "forebrain_rep2": "2021/03/15/51c73606-11fd-41e4-822a-9dc709838479/ENCFF062DIN.bigWig",
 }
 CHROM = "chr11"
 

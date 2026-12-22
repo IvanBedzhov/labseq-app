@@ -27,8 +27,7 @@ def needs(ws: Workspace, module: Module) -> bool:
     missing = module.missing(ws)
     if not missing:
         return True
-    st.info("This step needs " + " and ".join(DATA_KINDS.get(k, k) for k in missing) + " first.",
-            icon=":material/info:")
+    note("This step needs " + " and ".join(DATA_KINDS.get(k, k) for k in missing) + " first.")
     return False
 
 
@@ -42,6 +41,79 @@ def open_page(module_id: str, **state: Any) -> None:
     page = PAGES.get(module_id)
     if page is not None:
         st.switch_page(page)
+
+
+# Pages a message can point to: words in the message -> page. "Import page" means the current assay's.
+_POINTERS = (
+    (r"chromatin Import page|Import peaks|Load a ChIP-seq", "chrom_import"),
+    (r"Import data|Load RNA-seq|RNA-seq counts", "import"),
+    (r"Import methylation|Load DNA methylation|methylation calls first", "meth_import"),
+    (r"Import page", ""),
+    (r"Differential expression", "rnaseq_de"),
+    (r"Differential peaks\)|Differential peaks page|differential peaks \(", "chrom_diff"),
+    (r"\(Differential methylation\)|differential methylation test", "meth_diff"),
+    (r"Motifs page", "chrom_motifs"),
+    (r"Gene lists page|\(Gene lists", "gene_lists"),
+)
+_GO_LABEL = {"import": "Import RNA-seq data", "chrom_import": "Import peaks & signal", "meth_import": "Import methylation",
+             "rnaseq_de": "Differential expression", "chrom_diff": "Differential peaks",
+             "meth_diff": "Differential methylation", "chrom_motifs": "Motifs", "gene_lists": "Gene lists"}
+_GO_ASSAY = {"import": "rna", "rnaseq_de": "rna", "meth_import": "meth", "meth_diff": "meth"}
+
+
+def pointers(message: str, ws: Workspace | None) -> list[str]:
+    """The pages a message sends the reader to, in the order the steps are done (at most two). A page whose job is
+    done already (data loaded) is left out, and so is a later step that cannot run before the import."""
+    out: list[str] = []
+    for pat, page in _POINTERS:
+        if re.search(pat, message):
+            page = page or {"rna": "import", "meth": "meth_import"}.get(getattr(ws, "assay", "rna"), "chrom_import")
+            if page not in out:
+                out.append(page)
+    now = st.session_state.get("_page_now")
+    if "import" in out and "rnaseq_de" in out:
+        out.remove("import" if ws is not None and ws.counts is not None else "rnaseq_de")
+    return [p for p in out if p != now][:2]
+
+
+def go_to(page: str, ws: Workspace | None = None) -> None:
+    """Open a page, switching the assay first when it belongs to another one."""
+    if page in PAGES or ws is None:
+        open_page(page)
+        return
+    assay = _GO_ASSAY.get(page)
+    if assay is None:  # a chromatin page: the assay of a loaded dataset, else ChIP-seq
+        assay = next((cd.assay for cd in ws.chrom.values() if cd.assay in ("chip", "cutrun", "atac")), "chip")
+    st.session_state["_assay"] = assay
+    st.session_state["_open_page"] = page
+    st.rerun()
+
+
+def go_buttons(message: str) -> None:
+    """Buttons to the pages named in a message, so that nobody has to look for them in the sidebar."""
+    import zlib
+
+    from streamlit.errors import StreamlitDuplicateElementKey
+
+    ws = st.session_state.get("_ws_now")
+    pages = pointers(message, ws)
+    if not pages or not PAGES:
+        return
+    with st.container(horizontal=True):
+        for p in pages:
+            icon = ":material/upload_file:" if p.endswith("import") else ":material/arrow_forward:"
+            try:
+                hit = st.button(_GO_LABEL[p], key=f"goto_{p}_{zlib.crc32(message.encode()):x}", icon=icon)
+            except StreamlitDuplicateElementKey:  # the same message is already on the page, with its button
+                continue
+            if hit:
+                go_to(p, ws)
+
+
+def note(message: str) -> None:
+    """A plain note (nothing to show yet, and what to do about it), with buttons to the pages it names."""
+    st.info(message, icon=":material/info:")
+    go_buttons(message)
 
 
 FIGURE_FORMATS = (("svg", "image/svg+xml"), ("pdf", "application/pdf"), ("png", "image/png"),
@@ -234,6 +306,8 @@ def problem(message: Any, details: str = "", what: str = "This step could not be
         details = details or "".join(traceback.format_exception(message))[-4000:]
         message = friendly(message)
     st.warning(f"**{what}.** {message}", icon=":material/info:")
+    if not details:
+        go_buttons(str(message))
     if details:  # kept for Help > Report a problem
         errs = st.session_state.setdefault("recent_errors", [])
         errs.append(f"{what}: {message}\n{details[-1500:]}")
@@ -1472,6 +1546,7 @@ def safe_render(module, ws) -> None:
     from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
 
     st.session_state.pop(_CODE_KEY, None)
+    st.session_state["_page_now"], st.session_state["_ws_now"] = module.id, ws
     try:
         module.render(ws)
     except ScriptControlException:

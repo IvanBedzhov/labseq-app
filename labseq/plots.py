@@ -904,6 +904,19 @@ def _ora_prepare(table: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def ora_labels(d: pd.DataFrame, label_len: int = 60) -> list[str]:
+    """Term names; terms with adjusted p of 0.05 or more are marked "(n.s.)", as the top list is filled with them."""
+    return [t if p < 0.05 else f"{t} (n.s.)" for t, p in
+            zip(unique_labels(d["term"], label_len), d["padj"], strict=True)]
+
+
+def ora_title(d: pd.DataFrame, title: str = "") -> str:
+    """"Enriched terms" only when every term shown is significant."""
+    sig = d["padj"] < 0.05
+    what = "Enriched terms" if sig.all() else "Top terms" if sig.any() else "Top terms (none significant)"
+    return titled(what, title)
+
+
 def dot_sizes(n: pd.Series | np.ndarray | list, scale: float = 1.0) -> np.ndarray:
     """Marker diameters (px) for overlap counts: area follows the count relative to the largest one, from 5 to
     20 px (times ``scale``), so thousands of regions (GREAT) give the same plot as a few dozen genes."""
@@ -917,7 +930,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
                 label_len: int = 60, dot_scale: float = 1.0) -> go.Figure:
     d = _ora_prepare(table).head(top).sort_values(x, kind="stable")  # the top terms, ordered along the x axis
     fig = go.Figure(go.Scatter(
-        x=d[x], y=unique_labels(d["term"], label_len), mode="markers", showlegend=False,
+        x=d[x], y=ora_labels(d, label_len), mode="markers", showlegend=False,
         marker=dict(size=dot_sizes(d["n_overlap"], dot_scale), sizemode="diameter",
                     color=d["neg_log10_padj"], colorscale=ST.get().seq_scale, cmin=0,
                     cmax=max(2.0, float(d["neg_log10_padj"].max()) if len(d) else 2.0),
@@ -926,7 +939,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
     ))
     fig.update_xaxes(title=ORA_X.get(x, x))
-    fig = _layout(fig, titled("Enriched terms", title), height=max(360, 26 * len(d) + 120))
+    fig = _layout(fig, ora_title(d, title), height=max(360, 26 * len(d) + 120))
     size_legend(fig, d["n_overlap"], lambda v: dot_sizes(v, dot_scale), "Genes in term")
     return heat_side(fig)
 
@@ -936,7 +949,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
                 label_len: int = 60) -> go.Figure:
     d = _ora_prepare(table).head(top).iloc[::-1]
     fig = go.Figure(go.Bar(
-        x=d[x], y=unique_labels(d["term"], label_len), orientation="h",
+        x=d[x], y=ora_labels(d, label_len), orientation="h",
         marker=dict(color=d["neg_log10_padj"], colorscale=ST.get().seq_scale, colorbar=dict(title="-log10 padj"),
                     cmin=0, cmax=max(2.0, float(d["neg_log10_padj"].max()) if len(d) else 2.0)),
         text=d["n_overlap"], textposition="inside",
@@ -944,7 +957,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
         hovertemplate="%{y}<br>overlap %{customdata[0]}<br>padj %{customdata[1]:.2e}<extra></extra>",
     ))
     fig.update_xaxes(title=ORA_X.get(x, x))
-    return _layout(fig, titled("Enriched terms", title), height=max(360, 26 * len(d) + 120))
+    return _layout(fig, ora_title(d, title), height=max(360, 26 * len(d) + 120))
 
 
 @ST.styled("ora", after=_tag)

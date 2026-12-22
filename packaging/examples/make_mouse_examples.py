@@ -4,15 +4,12 @@ forebrain (ENCODE, mm10), two replicates each, cut to one chromosome (chr11).
 The same ATAC-seq and H3K27ac folders are the ATAC-seq and ChIP-seq examples of the chromatin pages; all three
 together are the integration example.
 
-Files come from ENCODE's public bucket (encode-public.s3.amazonaws.com). The ENCODE portal (with the biosample
-metadata) could not be reached from the build machine, so tissue identity was checked on the data: liver
-samples are high at Alb / Afp, forebrain samples at Foxg1 / Neurod6; the H3K27ac experiments were told apart from
-other histone marks by their peak profile (about 50,000 peaks, 20-30 % at promoters, no peaks at silent
-developmental promoters such as Pax6 in liver). Run from the repository root:
+Files come from ENCODE's public bucket (encode-public.s3.amazonaws.com); stages and tissues were read from the
+ENCODE portal. Run from the repository root:
 
     uv run python packaging/examples/make_mouse_examples.py
 
-Writes labseq/data/example_integration/{rna,atac,h3k27ac}."""
+Writes labseq/data/example_integration/{rna,atac,h3k27ac}; run make_te_example.py afterwards (TE counts)."""
 
 from __future__ import annotations
 
@@ -36,28 +33,43 @@ FASTA = "https://s3.amazonaws.com/igv.broadinstitute.org/genomes/seq/mm10/mm10.f
 FASTA_ORDER = ["chr1", "chr10", "chr11"]  # chromosomes before chr11 in that file
 GENCODE = S3 + "2019/06/04/2db3b447-2a33-46f9-b76c-1b38ae0927da/gencode.vM21.primary_assembly.annotation_UCSC_names.gtf.gz"
 
-RNA = {  # RSEM gene quantifications per replicate: ENCSR826HIQ (liver), ENCSR752RGN (forebrain)
+# All samples are embryonic day 16.5 (E16.5), like the methylation example; stages read from the ENCODE portal.
+RNA = {  # RSEM gene quantifications per replicate: ENCSR826HIQ (liver), ENCSR080EVZ (forebrain)
     "liver": ["2021/03/15/41e18020-9c4b-4e35-8f40-5b7aff3d8c42/ENCFF620ZGA.tsv",
               "2021/03/15/9193d11e-3268-4105-b966-dc96791a5c54/ENCFF760EZS.tsv"],
-    "forebrain": ["2021/03/15/e1e8a05d-0089-4400-a061-fd9f5fb4d670/ENCFF080PBH.tsv",
-                  "2021/03/15/c30e4277-456a-4f87-937a-ebfb99f66883/ENCFF890FJF.tsv"],
+    "forebrain": ["2021/03/15/6cdb0dab-be65-40c8-a5bb-8ce450f19d15/ENCFF029UVS.tsv",
+                  "2021/03/15/69fcc90c-fd10-4ad7-8535-760485efda00/ENCFF719ADL.tsv"],
 }
-ATAC = {  # fold change over control per replicate: ENCSR609OHJ (liver), ENCSR836PUC (forebrain)
-    "liver": ["2020/08/18/9d207e5d-c091-48e0-b33b-adfc75e9ad31/ENCFF654QPP.bigWig",
-              "2020/08/18/c40083c1-7f62-4654-80bc-4cef312e28a2/ENCFF304JEB.bigWig"],
+ATAC = {  # fold change over control per replicate: ENCSR255XTC (liver), ENCSR836PUC (forebrain)
+    "liver": ["2020/08/18/fcd914b5-8b36-4943-98e6-809525486099/ENCFF495CJT.bigWig",
+              "2020/08/18/da814b65-4262-4305-8c7a-c37ab4f2c219/ENCFF874GXD.bigWig"],
     "forebrain": ["2020/08/17/1d809437-1c8b-49a7-bf7a-c09b6c1c3b62/ENCFF365KJF.bigWig",
                   "2020/08/17/29e762af-970d-4cc5-98f8-fd1fa5a9da83/ENCFF807OVL.bigWig"],
 }
-ATAC_PEAKS = {"liver": "2020/08/18/4f1e294d-0797-4196-864f-0103f2732f17/ENCFF563ZWH.bed.gz",
-              "forebrain": "2020/08/17/bd6eff06-28cf-46af-8163-d8a49c1de0e1/ENCFF349HIZ.bed.gz"}
-K27AC = {  # ENCSR616TJM (liver), ENCSR428OEK (forebrain)
-    "liver": ["2020/10/09/c2517c6d-6503-40fb-b3a2-3c0e1ed9ade7/ENCFF251RDF.bigWig",
-              "2020/10/09/7f554400-297a-491b-a5b4-29ace8d5279d/ENCFF071WXC.bigWig"],
+ATAC_PEAKS = {  # pseudoreplicated peaks: each replicate has its own peak calls
+    "liver": ["2020/08/18/6a9f3986-829d-4fbe-a1a9-6cdc23654d0c/ENCFF213RCP.bed.gz",
+              "2020/08/18/cf43ac8a-5875-46be-a459-4e431fff4b63/ENCFF945URL.bed.gz"],
+    "forebrain": ["2020/08/17/1924fbd2-9aa6-46a9-a952-88801ec2a887/ENCFF395QSH.bed.gz",
+                  "2020/08/17/c8095eeb-3121-423a-adfb-97c1ac31aba4/ENCFF752ECD.bed.gz"],
+}
+ATAC_BAM = {  # filtered alignments, for the fragment lengths
+    "liver": ["2020/08/18/4324918c-5a7e-40e0-8aa2-a05a644f8b31/ENCFF458BLU.bam",
+              "2020/08/18/05beec07-003a-4a23-8c00-fd3fb18f856c/ENCFF850ETL.bam"],
+    "forebrain": ["2020/08/17/d1507fa8-ebdb-4b82-8138-034ba3be0d60/ENCFF410SFZ.bam",
+                  "2020/08/17/6a3af567-f929-4621-9574-4aaa4763daf5/ENCFF636LET.bam"],
+}
+K27AC = {  # ENCSR802RET (liver), ENCSR428OEK (forebrain)
+    "liver": ["2020/10/12/4a8cf9c1-8b18-4f65-a9d2-ba302437e51e/ENCFF224YQG.bigWig",
+              "2020/10/12/c39c7c4f-2f26-4156-bed5-b86e444192fc/ENCFF404BIW.bigWig"],
     "forebrain": ["2020/10/10/669f688e-5c3a-4deb-b7e7-40fb57cae9c6/ENCFF711SVJ.bigWig",
                   "2020/10/10/ce2cee9f-5036-4e50-8c11-601da670b3e2/ENCFF115QZV.bigWig"],
 }
-K27AC_PEAKS = {"liver": "2020/10/09/30d1010d-dd95-4058-9ea9-58e573d348b6/ENCFF458DFX.bed.gz",
-               "forebrain": "2020/10/10/37cc03c5-46cf-4ef2-bd2b-7fb730ceca83/ENCFF975DYX.bed.gz"}
+K27AC_PEAKS = {
+    "liver": ["2020/10/12/01e15d99-d873-4e7e-a0ae-8f5146e60696/ENCFF967OTI.bed.gz",
+              "2020/10/12/4be66e36-4ee5-4795-80ef-5cb2e9b401a5/ENCFF551NEV.bed.gz"],
+    "forebrain": ["2020/10/10/973c49fb-90c0-4d81-8582-ed344c282676/ENCFF933KCN.bed.gz",
+                  "2020/10/10/d35fa556-5413-4bd6-ba90-feeaf29a1679/ENCFF836AFZ.bed.gz"],
+}
 
 
 def fetch(url: str) -> bytes:
@@ -109,8 +121,55 @@ def peaks_chrom(url: str) -> pd.DataFrame:
     return d[d[0] == CHROM].sort_values(1)
 
 
+def fragment_lengths(url: str, max_len: int = 1000) -> pd.Series:
+    """Read pairs per fragment length on CHROM, streamed from a sorted BAM (reading stops after CHROM)."""
+    import struct
+    import zlib
+
+    counts: dict[int, int] = {}
+    buf, raw, p, want, seen = b"", bytearray(), 0, None, False
+    with urllib.request.urlopen(url, timeout=600) as r:  # noqa: S310
+        while chunk := r.read(8 << 20):
+            buf += chunk
+            q = 0
+            while q + 18 <= len(buf):  # BGZF blocks
+                size = struct.unpack_from("<H", buf, q + 16)[0] + 1
+                if q + size > len(buf):
+                    break
+                raw += zlib.decompress(buf[q + 18:q + size - 8], -15)
+                q += size
+            buf = buf[q:]
+            if want is None:  # header: chromosome names
+                p = 8 + struct.unpack_from("<i", raw, 4)[0]
+                refs = []
+                n = struct.unpack_from("<i", raw, p)[0]
+                p += 4
+                for _ in range(n):
+                    ln = struct.unpack_from("<i", raw, p)[0]
+                    refs.append(raw[p + 4:p + 3 + ln].decode())
+                    p += 8 + ln
+                want = refs.index(CHROM)
+            while p + 4 <= len(raw):
+                size = struct.unpack_from("<i", raw, p)[0]
+                if p + 4 + size > len(raw):
+                    break
+                ref, flag, tlen = (struct.unpack_from(f, raw, p + 4 + o)[0] for f, o in (("<i", 0), ("<H", 14), ("<i", 28)))
+                mapq = raw[p + 13]
+                p += 4 + size
+                if ref == want:
+                    seen = True
+                    # one count per properly paired fragment (first mates)
+                    if flag & 0x2 and flag & 0x40 and not flag & 0x904 and mapq >= 10 and 0 < abs(tlen) <= max_len:
+                        counts[abs(tlen)] = counts.get(abs(tlen), 0) + 1
+                elif seen:
+                    return pd.Series(counts).sort_index()
+            del raw[:p]
+            p = 0
+    return pd.Series(counts).sort_index()
+
+
 def sequences(root: Path, size: int, flank: int = 100, max_width: int = 2000, seed: int = 1) -> None:
-    """DNA of all peaks (+ flank, at most ``max_width``) and as many random chr19 regions of the same widths, for the
+    """DNA of all peaks (+ flank) and as many random regions of similar widths (at most ``max_width``), for the
     motif steps (the app reads such 'region FASTA' files when the whole genome is not given)."""
     from labseq.core import genomes as GN
 
@@ -125,20 +184,20 @@ def sequences(root: Path, size: int, flank: int = 100, max_width: int = 2000, se
     with urllib.request.urlopen(req, timeout=600) as r:  # noqa: S310
         seq = r.read().decode().replace("\n", "").upper()[:n]
     assert len(seq) == n, (len(seq), n)
-    regions = []
-    for f in sorted(root.glob("*/peaks/*_rep1_peaks.narrowPeak")):
-        for line in f.read_text().splitlines():
-            c, a, b = line.split("\t")[:3]
-            a, b = int(a), int(b)
-            if b - a > max_width:
-                m = (a + b) // 2
-                a, b = m - max_width // 2, m + max_width // 2
-            regions.append((max(0, a - flank), min(size, b + flank)))
-    regions = sorted(set(regions))
+    spans = []
+    for f in root.glob("*/peaks/*_peaks.narrowPeak"):
+        d = pd.read_csv(f, sep="\t", header=None, usecols=[1, 2])
+        spans += [(max(0, a - flank), min(size, b + flank)) for a, b in d.itertuples(index=False)]
+    regions = []  # overlapping peaks of all samples and both assays become one piece
+    for a, b in sorted(set(spans)):
+        if regions and a <= regions[-1][1]:
+            regions[-1] = (regions[-1][0], max(b, regions[-1][1]))
+        else:
+            regions.append((a, b))
     rng = np.random.default_rng(seed)
     bg = []
     for a, b in regions:
-        w = b - a
+        w = min(b - a, max_width)
         for _ in range(20):
             s0 = int(rng.integers(0, size - w))
             if seq[s0:s0 + w].count("N") < w // 10:
@@ -169,8 +228,8 @@ def gene_names() -> dict[str, str]:
 
 def main() -> None:
     root = Path(__file__).resolve().parents[2] / "labseq" / "data" / "example_integration"
-    if root.exists():
-        shutil.rmtree(root)
+    for part in ("rna", "atac", "h3k27ac"):  # the methylation and repeats folders come from the other scripts
+        shutil.rmtree(root / part, ignore_errors=True)
     sys.path.insert(0, str(root.parents[2]))
     from labseq.core import genomes as GN
 
@@ -199,25 +258,31 @@ def main() -> None:
         (d / "peaks").mkdir()
         sheet = []
         for cond, files in bws.items():
-            p = peaks_chrom(S3 + peaks[cond])
             for i, f in enumerate(files, 1):
                 s = f"{cond}_rep{i}"
                 bigwig_chrom(S3 + f, d / "bigwig" / f"{s}.bigWig", size)
-                # ENCODE gives replicated peaks per experiment: each replicate of a condition gets that set
+                p = peaks_chrom(S3 + peaks[cond][i - 1])
                 p.to_csv(d / "peaks" / f"{s}_peaks.narrowPeak", sep="\t", header=False, index=False)
                 sheet.append({"sample": s, "group": cond, "replicate": i, "control": ""})
                 print(name, s, (d / "bigwig" / f"{s}.bigWig").stat().st_size // 1000, "kB,", len(p), "peaks", flush=True)
         pd.DataFrame(sheet).to_csv(d / "samplesheet.csv", index=False)
+    (root / "atac" / "qc").mkdir()
+    for cond, files in ATAC_BAM.items():
+        for i, f in enumerate(files, 1):
+            n = fragment_lengths(S3 + f)
+            n.to_csv(root / "atac" / "qc" / f"{cond}_rep{i}.insert_sizes.tsv", sep="\t", header=False)
+            print("fragment lengths", cond, i, int(n.sum()), "pairs", flush=True)
     sequences(root, size)
     (root / "README.md").write_text(
-        "Mouse example: embryonic liver vs forebrain, ENCODE (mm10), chromosome 11 only.\n\n"
-        "- RNA-seq gene quantifications (RSEM expected counts): ENCSR826HIQ (liver), ENCSR752RGN (forebrain)\n"
-        "- ATAC-seq fold-change bigWigs and replicated peaks: ENCSR609OHJ (liver), ENCSR836PUC (forebrain)\n"
-        "- H3K27ac ChIP-seq fold-change bigWigs and replicated peaks: ENCSR616TJM (liver), ENCSR428OEK (forebrain)\n\n"
-        "Tissue identity was checked on the data (liver: Alb, Afp; forebrain: Foxg1, Neurod6). bigWigs averaged to "
-        f"{BIN} bp, fold change below {FLOOR} left out. Each replicate carries its experiment's replicated peaks. "
-        "Peak counts are\ncomputed from the signal. Gene symbols: GENCODE vM21. ENCODE data are free to use (cite "
-        "the ENCODE Consortium).\nBuilt by packaging/examples/make_mouse_examples.py.\n")
+        "Mouse example: liver vs forebrain at embryonic day 16.5, ENCODE (mm10), chromosome 11 only.\n\n"
+        "- RNA-seq gene quantifications (RSEM expected counts): ENCSR826HIQ (liver), ENCSR080EVZ (forebrain)\n"
+        "- ATAC-seq fold-change bigWigs, peaks of each replicate (pseudoreplicated) and fragment lengths (read pairs on "
+        "chr11): ENCSR255XTC (liver), ENCSR836PUC (forebrain)\n"
+        "- H3K27ac ChIP-seq fold-change bigWigs and peaks of each replicate: ENCSR802RET (liver), ENCSR428OEK "
+        "(forebrain)\n\n"
+        f"bigWigs averaged to {BIN} bp, fold change below {FLOOR} left out. Peak counts are computed from the signal. "
+        "Gene symbols: GENCODE vM21.\nENCODE data are free to use (cite the ENCODE Consortium). Built by "
+        "packaging/examples/make_mouse_examples.py.\n")
 
 
 if __name__ == "__main__":

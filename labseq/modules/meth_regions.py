@@ -73,7 +73,7 @@ class MethRegions(Module):
             if n:
                 levels[choices[k].split(" (")[0]] = lev
         if not levels:
-            ui.problem("None of these region types has enough coverage.", what="No data")
+            ui.problem("None of these region types has enough reads. Lower 'Reads at least', or pick other region types.", what="No data")
             return
         groups = md.samples["group"].astype(str)
         ui.figure(ws, f"mreg_box_{mark}", MP.region_boxes(levels, groups, f"{ME.MARK_SHORT[mark]} by region type"),
@@ -142,7 +142,7 @@ class MethRegions(Module):
             return
         reg, strand = self._regions(ws, md, what)
         if not len(reg):
-            ui.problem("This region set is empty.")
+            ui.problem("This region set is empty: pick another one, or loosen the cut-offs it was made with.")
             return
         parts = []
         for m in marks:
@@ -192,7 +192,7 @@ class MethRegions(Module):
                                     help="Bins with fewer reads (pooled over the group) are left blank.")
         reg, strand = self._regions(ws, md, what, int(n))
         if not len(reg):
-            ui.problem("This region set is empty.")
+            ui.problem("This region set is empty: pick another one, or loosen the cut-offs it was made with.")
             return
         mats: dict[str, pd.DataFrame] = {}
         for mark in marks:
@@ -374,7 +374,7 @@ class MethRegions(Module):
             if lev.notna().any().any():
                 levels[lab] = lev
         if not levels:
-            ui.problem("No region of these types has enough coverage.", what="No data")
+            ui.problem("No region of these types has enough reads. Lower 'Reads at least', or pick other region types.", what="No data")
             return
         groups = md.samples["group"].astype(str)
         ui.figure(ws, f"mreg_land_{mark}", MP.region_boxes(levels, groups, "From CpG islands to the open sea"),

@@ -369,7 +369,7 @@ class Coexpression(Module):
         """Every module side by side: block heatmap, eigengene heatmap, eigengene lines and the eigengene tree."""
         labels = [m for m in sizes if not m.lower().startswith(("m0", "grey"))]
         if not labels:
-            st.info("No modules to show.", icon=":material/info:")
+            st.info("No modules to show: lower 'Smallest module' or use more genes, and run the analysis again.", icon=":material/info:")
             return
         colors = {res.label(m): CX.color_hex(m) for m in res.sizes.index}
         factors = ws.factor_columns()

@@ -321,7 +321,7 @@ class MethDiff(Module):
         t, s = res.table, res.settings
         sizes = chrom_sizes(md) or md.chrom_sizes()
         if not sizes:
-            ui.problem("Chromosome sizes are not known for these data.", what="No chromosome sizes")
+            ui.problem("The chromosome sizes are not known for these data: choose the genome on the Import page.", what="No chromosome sizes")
             return
         ui.figure(ws, f"{key}_manh", MP.manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name),
                   lambda: MP.s_manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name), section=SECTION,

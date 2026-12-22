@@ -117,7 +117,7 @@ def s_peak_widths(peaks, groups=None, title=""):
     fig, ax = S._subplots((max(3, 0.45 * len(peaks) + 1.5), 3))
     cols = _colors(list(peaks), groups)
     data = [np.log10((p["end"] - p["start"]).clip(lower=1)) for p in peaks.values()]
-    bp = ax.boxplot(data, patch_artist=True, showfliers=False)
+    bp = S.boxplot(ax, data, patch_artist=True)
     for patch, s in zip(bp["boxes"], peaks, strict=True):
         patch.set_facecolor(cols[s])
     ax.set_xticks(range(1, len(peaks) + 1), list(peaks), rotation=90)
@@ -1127,7 +1127,7 @@ def s_activity_box(values, groups, kind="box", title=""):
                 b.set_facecolor(gcol[g])
                 b.set_alpha(0.6)
         else:
-            bp = ax.boxplot(data, positions=pos, widths=w * 0.8, patch_artist=True, showfliers=False)
+            bp = S.boxplot(ax, data, positions=pos, widths=w * 0.8, patch_artist=True)
             for b in bp["boxes"]:
                 b.set_facecolor(gcol[g])
                 b.set_alpha(0.6)

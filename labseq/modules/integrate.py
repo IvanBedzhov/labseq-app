@@ -82,7 +82,7 @@ def _anonymous(name: str) -> bool:
 
 
 def load_example(ws: Workspace, progress=None) -> list[str]:
-    """Load the bundled ENCODE mouse example (embryonic liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
+    """Load the bundled ENCODE mouse example (E16.5 liver vs forebrain: RNA-seq, ATAC-seq, H3K27ac ChIP-seq,
     whole-genome bisulfite methylation, mm10 chromosome 11) and run the comparisons (liver vs forebrain)."""
     from labseq import examples
     from labseq.analysis.deseq import DESettings, run_de
@@ -100,7 +100,7 @@ def load_example(ws: Workspace, progress=None) -> list[str]:
 
     step(0.05, "RNA-seq")
     counts = lio.read_counts(root / "rna" / "counts.tsv.gz")
-    counts.source = "Example: mouse embryonic liver vs forebrain RNA-seq, chromosome 11 (ENCODE)"
+    counts.source = "Example: mouse E16.5 liver vs forebrain RNA-seq, chromosome 11 (ENCODE)"
     samples = lio.read_samples(root / "rna" / "samples.csv", count_samples=counts.samples)
     ws.set_data(counts, samples)
     s = DESettings("tissue", "forebrain", "liver", alpha=0.05, lfc_threshold=1.0)
@@ -113,7 +113,7 @@ def load_example(ws: Workspace, progress=None) -> list[str]:
         cd = C.load_scan(C.scan_folder(d), assay, C.read_samplesheet(d / "samplesheet.csv"))
         cd.label = label
         cd.genome_name = "Mouse mm10, chromosome 11"
-        cd.source = f"Example: mouse embryonic liver vs forebrain {label}, chromosome 11 (ENCODE)"
+        cd.source = f"Example: mouse E16.5 liver vs forebrain {label}, chromosome 11 (ENCODE)"
         if (root / "sequences.fa.gz").exists():
             cd.genome_fasta = str(root / "sequences.fa.gz")
         C.use_builtin_genome(cd, "mm10")
@@ -340,7 +340,7 @@ class Integrate(Module):
     @staticmethod
     def _example_button(ws: Workspace) -> None:
         with st.container(border=True):
-            st.markdown("**Try it with example data:** mouse embryonic liver vs forebrain, RNA-seq + ATAC-seq + H3K27ac "
+            st.markdown("**Try it with example data:** mouse liver vs forebrain at embryonic day 16.5, RNA-seq + ATAC-seq + H3K27ac "
                         "ChIP-seq, two replicates each, mouse chromosome 11 (ENCODE).")
             if ws.counts is not None or ws.chrom:
                 st.caption("Loading it replaces the RNA-seq data and adds two chromatin datasets.")
@@ -722,7 +722,7 @@ class Integrate(Module):
         flank = c[1].number_input("± bp", 500, 10000, 2000, 500, key="ig_prof_flank")
         regions = sets[name]
         if not len(regions):
-            ui.problem("This region set is empty with the current cut-offs.")
+            ui.problem("No region passes the current cut-offs in this set. Pick another region set, or loosen the cut-offs in the setup above.")
             return
         with_bw = [p for p in comb.chrom if p.cd.bigwigs]
         if not with_bw:
@@ -1160,8 +1160,7 @@ class Integrate(Module):
         if mode == "list":
             store = ws.store("genelists")
             if not store:
-                st.info("No saved gene lists yet. Save one from a plot, a table or the Gene lists page.",
-                        icon=":material/bookmark:")
+                ui.note("No saved gene lists yet. Save one from a plot, a table or the Gene lists page.")
                 return None
             from labseq.analysis.genelists import to_symbols
 
@@ -1471,7 +1470,7 @@ class Integrate(Module):
                 offs[lab.rsplit(" (", 1)[0]] = MO.motif_sites(seqs, reg, m, res.settings.get("min_rel", 0.85),
                                                              int(width), 5000)["offset"].to_numpy()
         if not any(len(v) for v in offs.values()):
-            ui.problem("No matches of these motifs in the regions.")
+            ui.problem("None of these motifs occurs in the regions. Pick other motifs or a larger region set.")
             return
         ui.figure(ws, "ig_mo_pos", CP.motif_position(offs, int(width), 10, "Motif position around the region centre"),
                   lambda: CP.s_motif_position(offs, int(width), 10, "Motif position around the region centre"),
@@ -1488,7 +1487,7 @@ class Integrate(Module):
                         help="Motifs whose letters match at least this well count as one family (e.g. AP-1, ETS).")
         keep = [lab for lab in t[t["fold"] > 1].index[: max(top, 10)] if lab in by_label]
         if len(keep) < 3:
-            ui.problem("Fewer than 3 enriched motifs: nothing to group.")
+            ui.problem("Fewer than 3 motifs are enriched, so there is nothing to group. Use a larger region set.")
             return
         sim = MO.similarity_matrix([by_label[x] for x in keep])
         fam = MO.collapse_families(t, MO.motif_clusters(sim, thr))
@@ -1575,9 +1574,9 @@ class Integrate(Module):
         direction = c[3].selectbox("Peaks", ["changed", "up", "down"], key="ig_net_dir")
         general = [x.label for x in picks if rns[x.key].startswith("All consensus")]
         if general:
-            st.info(f"The motifs come from **all** peaks of {', '.join(general)}, so they are typical of the tissue "
+            ui.note(f"The motifs come from **all** peaks of {', '.join(general)}, so they are typical of the tissue "
                     "rather than of the change. For motifs behind the change, run a motif search on the changed peaks "
-                    "(Motifs page, or 'Find motifs' in the Summary tab).", icon=":material/info:")
+                    "(Motifs page, or 'Find motifs' in the Summary tab).")
         parts = []
         for x in picks:
             e = self._net_edges(ws, comb, x, rns[x.key], int(n_tf), direction)
@@ -1587,7 +1586,7 @@ class Integrate(Module):
             parts.append(e.assign(dataset=x.label))
         edges = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
         if edges.empty:
-            ui.problem("No changed gene is linked to a changed peak containing these motifs.")
+            ui.problem("No changed gene is linked to a changed peak with these motifs. Choose more TFs, or loosen the cut-offs in the setup above.")
             return
 
         with more:
@@ -1789,7 +1788,7 @@ class Integrate(Module):
                        "RNA-seq comparison in the selection.")
             return
         if comb.genes is None:
-            ui.problem("Needs gene models (GTF or built-in genome).")
+            ui.problem("This needs to know where the genes are: choose a built-in genome or add a GTF on the chromatin Import page.")
             return
         c = st.columns([2, 2, 2])
         p = c[0].selectbox("Factor / mark", [x.label for x in comb.chrom], key="ig_beta_src")
@@ -1800,7 +1799,7 @@ class Integrate(Module):
                                 "closer ones much more (BETA's default: 100 kb).")
         run = self._beta_run(ws, comb, p, which, int(dist))
         if run is None:
-            ui.problem("Fewer than 20 regions: not enough for the prediction.")
+            ui.problem("Fewer than 20 regions changed, too few for the prediction. Loosen the cut-offs in the setup above.")
             return
         links, rp, res, n_reg = run
         verdict, sentence = IG.beta_verdict(res, p.label)
@@ -1882,7 +1881,7 @@ class Integrate(Module):
 
     def _beta_gene(self, ws, comb: Combined, links, dist: int, fn: str) -> None:
         if links.empty:
-            ui.problem("No regions near any gene.")
+            ui.problem("None of these regions is near a gene. Check that the chosen genome is the one the peaks were called on.")
             return
         tot = links.groupby("gene_name")["rp"].sum().sort_values(ascending=False)
         opts = list(tot.index[:3000])
@@ -1986,11 +1985,11 @@ class Integrate(Module):
     # ------------------------------------------------------------------ ABC
     def _abc(self, ws, comb: Combined, setup) -> None:
         if comb.genes is None:
-            ui.problem("Needs gene models (GTF or built-in genome).")
+            ui.problem("This needs to know where the genes are: choose a built-in genome or add a GTF on the chromatin Import page.")
             return
         act = [p for p in comb.chrom if p.cd.counts is not None]
         if not act:
-            ui.problem("Enhancer activity is read from peak counts; none of the chromatin datasets has them.")
+            ui.problem("Enhancer activity is read from counts per peak, and none of the chromatin datasets has them: add a count table or bigWig files on the chromatin Import page.")
             return
         pick = st.multiselect("Activity from", [p.label for p in act], default=[p.label for p in act][:2],
                               key="ig_abc_src", help="ABC uses accessibility (ATAC/DNase) and H3K27ac; with both, the "
@@ -2023,7 +2022,7 @@ class Integrate(Module):
             a = np.sqrt(a * m.reindex(regs.index).fillna(0))
         links = IG.abc_links(regs, a, comb.genes, int(window) * 1000, float(thr))
         if links.empty:
-            ui.problem("No element-gene links above the threshold.")
+            ui.problem("No enhancer-gene link is above the threshold. Lower 'Minimum ABC score'.")
             return
         pairs = setup.get("pairs") or {}
         if pairs and comb.rna is not None and ws.counts is not None:
@@ -2123,7 +2122,7 @@ class Integrate(Module):
             if p.kind == "meth":  # where methylation was measured at all
                 covered[lab] = {n: self._measured(ws, p, c_, frac / 100) for c_, n in ((p.test, test), (p.ref, ref))}
         if all(len(r) == 0 for v in present.values() for r in v.values()):
-            ui.problem("No per-sample peaks to build states from.")
+            ui.problem("The states are built from the peaks of each sample, and none are loaded: add the peak files on the chromatin Import page.")
             return
         ck = (tuple((k, tuple(len(r) for r in v.values())) for k, v in present.items()), naming, frac)
         cache = ws.cache.setdefault("ig_states_c", {})

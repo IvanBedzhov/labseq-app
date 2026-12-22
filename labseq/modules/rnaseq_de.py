@@ -74,8 +74,7 @@ class RnaseqDE(Module):
             return
         factors = ws.factor_columns()
         if not factors:
-            st.info("Fill in the sample sheet with at least one column of groups (Import data).",
-                    icon=":material/info:")
+            ui.note("Fill in the sample sheet with at least one column of groups (Import data).")
             return
         if ws.excluded:
             st.caption(f":material/block: Left out of new comparisons: {', '.join(sorted(ws.excluded))} "

@@ -116,7 +116,7 @@ class Activity(Module):
                                   "number of targets.")
             elif view == "Per sample (heatmap)":
                 if smp.empty:
-                    st.info("No per-sample scores for this network.", icon=":material/info:")
+                    st.info("This network has no scores per sample (too few of its targets are in the count table). Pick another network, or check the organism.", icon=":material/info:")
                 else:
                     srcs = list(dict.fromkeys([*picks, *tbl.head(int(top) * 2)["source"]]))
                     srcs = [x for x in srcs if x in smp.index][:60]
@@ -138,7 +138,7 @@ class Activity(Module):
                               caption="Per-sample scores from each gene's z-score across samples.")
             elif view == "Per group":
                 if smp.empty:
-                    st.info("No per-sample scores for this network.", icon=":material/info:")
+                    st.info("This network has no scores per sample (too few of its targets are in the count table). Pick another network, or check the organism.", icon=":material/info:")
                 else:
                     opts = [x for x in tbl["source"] if x in smp.index]
                     default = [x for x in [*picks, *opts] if x in opts]
@@ -188,8 +188,8 @@ def _compare(self, ws: Workspace, res, r: dict, kind: str, org_label: str, min_n
     """The same network scored on every comparison: which TFs / pathways change where."""
     des = ws.store("de")
     if len(des) < 2:
-        st.info("Only one comparison so far. Run more comparisons on the Differential expression page to compare "
-                "activities across them.", icon=":material/info:")
+        ui.note("Only one comparison so far. Run more comparisons on the Differential expression page to compare "
+                "activities across them.")
         return
     names = st.multiselect("Comparisons", list(des), default=list(des)[:8], key=f"act_cmp_{k}")
     if len(names) < 2:
@@ -213,7 +213,7 @@ def _compare(self, ws: Workspace, res, r: dict, kind: str, org_label: str, min_n
         best = best[best < 0.05]
     rows = list(best.index[:int(top)])
     if not rows:
-        st.info("Nothing is significant in these comparisons.", icon=":material/info:")
+        ui.note("Nothing is significant in these comparisons. Check on the Differential expression page how many genes change.")
         return
     m = score.loc[rows]
     stars = padj.loc[rows].map(lambda p: "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "")

@@ -137,7 +137,7 @@ class EnrichGSEA(Module):
             sig = t.sort_values("fdr").head(max(top * 2, 4))
             genes = T.term_genes(sig)
             if len(genes) < 2:
-                st.info("Fewer than two gene sets with leading-edge genes.")
+                st.info("Fewer than two gene sets have leading-edge genes, so there is nothing to compare. Pick more gene sets.")
                 return
             sim = T.similarity(genes)
             lab = sim.rename(index=lambda x: P._short(x, 50), columns=lambda x: P._short(x, 50))
@@ -198,7 +198,7 @@ class EnrichGSEA(Module):
             method = c[1].selectbox("Linkage", H.LINKAGES, key=f"gsea_le_method_{k}")
             kcut = c[2].number_input("Gene clusters", 0, 10, 0, key=f"gsea_le_k_{k}")
             if not ids:
-                st.info("No leading-edge genes matched the count table.")
+                st.info("None of the leading-edge genes is in the count table. Check that the gene set library fits the organism.")
                 return
             hm = H.prepare(res.normalized, ids, names, samples=res.samples, scale=scale, method=method,
                            k=int(kcut), order_by=[res.settings.factor])

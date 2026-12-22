@@ -15,8 +15,8 @@ from labseq.core.io import InputError
 from labseq.core.registry import CHROM_ASSAYS, Module
 from labseq.core.workspace import Workspace
 
-_MOUSE = ("Mouse embryonic liver vs forebrain (E14.5-E15.5), 2 replicates each, chromosome 11 of mm10. ENCODE "
-          "fold-change bigWigs and replicated peaks; peak counts are estimated from the signal.")
+_MOUSE = ("Mouse liver vs forebrain at embryonic day 16.5, 2 replicates each, chromosome 11 of mm10. ENCODE "
+          "fold-change bigWigs and peaks of each replicate; peak counts are estimated from the signal.")
 EXAMPLES = {
     "atac": f"ATAC-seq. {_MOUSE}",
     "chip": f"H3K27ac ChIP-seq (active promoters and enhancers). {_MOUSE}",
