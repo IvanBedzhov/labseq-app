@@ -63,7 +63,8 @@ class RnaseqQC(Module):
         from labseq.core.io import CountData
 
         st.write("Remove a known batch (sequencing run, litter, day of preparation) from the counts. "
-                 "**ComBat-seq** returns corrected counts that every page then uses. **RUVg** estimates hidden "
+                 "**ComBat-seq** returns corrected counts for PCA, heatmaps and co-expression; differential "
+                 "expression keeps testing the original counts, with the batch in its model. **RUVg** estimates hidden "
                  "unwanted factors from genes that do not change between your groups; they are added to the sample "
                  "sheet and you include them under *Account for* in Differential expression (the safer choice "
                  "for statistics).")
@@ -144,12 +145,14 @@ class RnaseqQC(Module):
         self._batch_check(ws, after, samples, batch, group, f"Re-check after {res.method}", "qc_bc_rechk",
                           after=True)
         if res.method == "ComBat-seq":
-            if st.button("Use the corrected counts for all analyses", type="primary", key="qc_bc_apply",
+            if st.button("Use the corrected counts", type="primary", key="qc_bc_apply",
                          icon=":material/check:", disabled=ws.raw_counts is not None,
-                         help="Earlier results stay as they are; new ones use the corrected counts. Undo above."):
+                         help="For PCA, heatmaps, co-expression and scores. Differential expression tests the original "
+                              "counts and accounts for the batch in its model. Undo above."):
                 full = ws.counts.counts.copy()
                 full.loc[res.counts.index, res.counts.columns] = res.counts
                 ws.raw_counts = ws.counts
+                ws.ui["corrected_batch"] = batch
                 ws.counts = CountData(full, ws.counts.gene_names, f"{ws.raw_counts.source} (ComBat-seq corrected "
                                       f"for {batch}" + (f", keeping {group}" if group else "") + ")")
                 for kk in [kk for kk in ws.cache if kk.startswith(("qc", "norm"))]:

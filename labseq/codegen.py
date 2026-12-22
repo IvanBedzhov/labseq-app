@@ -223,8 +223,8 @@ def deseq(res, counts: pd.DataFrame, what: str = "genes", size_factors: pd.Serie
                "#> refit_cooks: samples with outlier counts in a gene (Cook's distance) are replaced and refitted.",
                f'dds = DeseqDataSet(counts=counts.T, metadata=samples, design="{design}", refit_cooks=True)']
         if size_factors is not None:
-            py += ["#> Size factors come from outside (gene counts of the same samples, as TEtranscripts does, or",
-                   "#> spike-in reads), not from these counts.",
+            py += ["#> Size factors come from outside (gene counts of the same samples, as TEtranscripts does,",
+                   "#> spike-in reads or library sizes), not from these counts.",
                    'sf = pd.read_csv("size_factors.tsv", sep="\\t", index_col=0)["size_factor"].loc[counts.columns]',
                    "dds.fit_size_factors()",
                    "sf = sf.to_numpy() / np.exp(np.mean(np.log(sf.to_numpy())))",
@@ -380,7 +380,7 @@ def methylation(res, md) -> Script:
           'groups = pd.read_csv("samples.tsv", sep="\\t", index_col=0, dtype=str)["group"].loc[M.columns]',
           f'is_test = (groups == {s.target!r}).to_numpy()  #> {s.target} vs {s.reference}',
           "", "# %% Test",
-          f"#> A sample counts for a {unit} with at least {min_cov} reads there.",
+          f"#> A sample counts for a {unit} with at least {min_cov} reads there; 2 such samples per group are needed.",
           *([f"#> Each CpG is tested with the reads of its neighbours within {span // 2} bp (as the smoothing of DSS)."
              + (" The app smooths total and 5hmC before taking 5mC from them, so a few CpGs can differ here."
                 if mark == "5mC" else ""),

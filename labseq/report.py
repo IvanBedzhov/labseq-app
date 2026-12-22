@@ -286,6 +286,8 @@ def _chromatin_methods(ws: Workspace, refs: list[str]) -> list[str]:
     if any(getattr(cd, "assay", "") != "meth" for cd in ws.chrom.values()):
         out = ["### Chromatin data (ChIP-seq, CUT&RUN, ATAC-seq)", ""]
     for dsid, cd in ws.chrom.items():
+        from labseq.core import chromatin as C
+
         if getattr(cd, "assay", "") == "meth":
             continue
         name = f"{ASSAYS.get(cd.assay, cd.assay)}" + (f" ({cd.label})" if getattr(cd, "label", "") else "")
@@ -300,20 +302,22 @@ def _chromatin_methods(ws: Workspace, refs: list[str]) -> list[str]:
             line += "Regions were assigned to the nearest gene TSS and to promoter, exon, intron or distal features. "
         cde = ws.results.get(f"cde@{dsid}", {})
         if cde:
-            refs += ["deseq2", "pydeseq2", "diffbind", "bh"]
+            refs += ["deseq2", "pydeseq2", "bh"]
             r = next(iter(cde.values()))
             s_ = r.settings
             line += (f"Differential signal ({', '.join(cde)}) was tested with DESeq2 (PyDESeq2 {_ver('pydeseq2')}) "
-                     f"on the consensus counts as in DiffBind (design {s_.design}; adjusted p < {s_.alpha:g}, "
+                     f"on the consensus counts (design {s_.design}; adjusted p < {s_.alpha:g}, "
                      f"|log2FC| ≥ {s_.lfc_threshold:g})"
-                     + ("; size factors from spike-in reads" if getattr(cd, "use_spikein", False) else "") + ". ")
+                     + {"spikein": "; size factors from spike-in reads",
+                        "library": "; size factors from library sizes (all mapped reads)"}.get(
+                         C.norm_of(cd, getattr(s_, "norm", "")), "; size factors from the reads in peaks") + ". ")
         mot = ws.results.get(f"motifs@{dsid}", {})
         if mot:
             refs += ["jaspar", "homer"]
             m = next(iter(mot.values()))
             w = (m.settings or {}).get("width", 200)
             line += (f"Known motifs (JASPAR CORE) were counted in {w} bp around region centres and compared "
-                     "with GC-matched background regions (Fisher's exact test, Benjamini-Hochberg), as in HOMER's "
+                     f"with {(m.settings or {}).get('background', 'GC-matched random genomic regions')} (Fisher's exact test, Benjamini-Hochberg), as in HOMER's "
                      "known-motif analysis. ")
         if ws.results.get(f"great@{dsid}"):
             refs.append("great")
@@ -352,10 +356,13 @@ def _methylation_methods(ws: Workspace, refs: list[str]) -> list[str]:
                 next(iter(cde.values())), "diagnostics") else {}
             s_ = next(iter(cde.values())).settings
             line += (f"Differential methylation ({', '.join(cde)}) was tested per CpG or region on pooled "
-                     "methylated and total read counts with a quasi-binomial Wald test (overdispersion from the "
-                     "Pearson statistic of the replicates, as in methylKit; floored at 1) and Benjamini-Hochberg "
+                     "methylated and total read counts with a quasi-binomial test (overdispersion from the Pearson "
+                     "statistic of the replicates, as in methylKit, moderated across all rows of similar depth by "
+                     "empirical Bayes, as in limma and DSS; floored at 1; moderated t-test) and Benjamini-Hochberg "
                      f"adjustment (adjusted p < {s_.alpha:g}, |Δ methylation| ≥ {s_.lfc_threshold:g} percentage "
-                     f"points, at least {meta.get('min_cov', 5)} reads per sample). Differentially methylated "
+                     f"points, at least {meta.get('min_cov', 5)} reads in at least two samples per group). For DMRs "
+                     f"each CpG was tested with the reads of its neighbours within {meta.get('span', 500) // 2} bp. "
+                     "Differentially methylated "
                      "regions (DMRs) were merged from neighbouring significant CpGs changing in the same direction "
                      "and tested again as regions, as in DSS. ")
         line += ("CpG islands were called from sequence (CpG density, after Gardiner-Garden and Frommer), shores as "

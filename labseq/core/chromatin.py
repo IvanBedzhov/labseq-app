@@ -181,6 +181,20 @@ def read_peaks(src, name: str | None = None) -> tuple[pd.DataFrame, str]:
     return out[PEAK_COLS], fmt
 
 
+def read_count_summary(path: str, samples: list[str]) -> pd.Series | None:
+    """Mapped fragments per sample from featureCounts' ``.summary`` file (all rows but the unmapped)."""
+    if not Path(path).is_file():
+        return None
+    try:
+        t = pd.read_csv(path, sep="\t", index_col=0)
+        lib = t.drop(index=[i for i in t.index if "unmapped" in str(i).lower()]).sum()
+    except Exception:  # noqa: BLE001 - optional file
+        return None
+    lib.index = [sample_from_file(c) for c in lib.index]
+    lib = lib[~lib.index.duplicated()].reindex(samples).astype(float)
+    return lib if (lib > 0).all() else None
+
+
 def read_count_table(src, name: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """A consensus-peak count table: (counts peaks x samples, coordinates chrom/start/end by peak ID).
 
@@ -478,6 +492,7 @@ def load_scan(scan: FolderScan, assay: str, samples: pd.DataFrame | None = None)
         cd.counts = counts[keep]
         cd.consensus = coords
         cd.counts_source = Path(scan.counts).name
+        cd.library = read_count_summary(scan.counts + ".summary", keep)
     cd.peak_variants = {k: v for k, v in scan.variants.items() if k in peaks}
     cd.peak_variant = "stringent" if cd.peak_variants else ""
     if scan.spikein:
@@ -488,7 +503,7 @@ def load_scan(scan: FolderScan, assay: str, samples: pd.DataFrame | None = None)
     if scan.target_logs:
         lib = {s: bowtie2_aligned(f) for s, f in scan.target_logs.items()}
         lib = {s: v for s, v in lib.items() if v and s in samples.index}
-        if lib:
+        if lib and (cd.library is None or len(lib) >= len(cd.library)):
             cd.library = pd.Series(lib, dtype=float)
     if scan.gtf:
         try:
@@ -526,6 +541,55 @@ def spikein_size_factors(cd: ChromData) -> pd.Series | None:
     if sp.isna().any() or (sp <= 0).any():
         return None
     return sp / np.exp(np.log(sp).mean())
+
+
+def library_size_factors(cd: ChromData) -> pd.Series | None:
+    """Size factors from the mapped reads of each sample; None unless every sample's number is known."""
+    if cd.library is None or cd.counts is None:
+        return None
+    lib = cd.library.reindex(cd.counts.columns).astype(float)
+    if lib.isna().any() or (lib <= 0).any():
+        return None
+    return lib / np.exp(np.log(lib).mean())
+
+
+def norm_choices(cd: ChromData) -> list[str]:
+    """Normalisations possible for the peak counts of this dataset, the recommended one first."""
+    out = ["peaks"] + (["library"] if library_size_factors(cd) is not None else [])
+    if spikein_size_factors(cd) is not None:
+        out = ["spikein", *out] if cd.use_spikein else [*out, "spikein"]
+    return out
+
+
+def norm_of(cd: ChromData, norm: str = "") -> str:
+    """The normalisation a comparison used: results of older versions ("") followed the dataset's switch."""
+    return norm or ("spikein" if cd.use_spikein and spikein_size_factors(cd) is not None else "peaks")
+
+
+def size_factors(cd: ChromData, norm: str = "") -> pd.Series | None:
+    """External size factors for a differential test of peaks (None = DESeq2's own, from the reads in peaks)."""
+    norm = norm_of(cd, norm)
+    return {"library": library_size_factors, "spikein": spikein_size_factors}.get(norm, lambda _: None)(cd)
+
+
+def global_shift(cd: ChromData, a: list[str], b: list[str]) -> float | None:
+    """log2 difference between two groups of samples (b over a) in the reads of a typical peak per mapped read:
+    what normalising by reads in peaks removes. None when library sizes are unknown, or when the replicates of a
+    group differ about as much as the groups."""
+    lib = library_size_factors(cd)
+    a, b = [s for s in a if s in cd.counts], [s for s in b if s in cd.counts]
+    if lib is None or not a or not b:
+        return None
+    c = cd.counts[a + b]
+    c = c[(c > 0).all(axis=1)]
+    if len(c) < 50:
+        return None
+    lg = np.log2(c)
+    mor = lg.sub(lg.mean(axis=1), axis=0).median()  # median of ratios, as DESeq2
+    r = mor - np.log2(lib[a + b])
+    d = float(r[b].mean() - r[a].mean())
+    spread = max((float(r[g].max() - r[g].min()) for g in (a, b) if len(g) > 1), default=0.0)
+    return d if abs(d) > spread else None
 
 
 def signal_scale(cd: ChromData) -> dict[str, float]:

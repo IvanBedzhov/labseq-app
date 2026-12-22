@@ -479,3 +479,102 @@ def test_dmrs_at_moderate_coverage():
         b = (res.table["start"] // 10_000).to_numpy()
         found[span] = len(set(b[b < 60])), int((b >= 60).sum())
     assert found[0][0] < 15 and found[500][0] > 50 and found[500][1] <= 4, found
+
+
+def _chrom(n=800, shift=1.0, seed=0):
+    """Peaks x 4 samples with equal library sizes; every peak ``shift`` times stronger in the treated group."""
+    from labseq.core import chromatin as C
+
+    rng = np.random.default_rng(seed)
+    mu = rng.uniform(80, 400, n)
+    f = np.array([1, 1, shift, shift])
+    c = pd.DataFrame(rng.poisson(mu[:, None] * f), columns=["c1", "c2", "t1", "t2"],
+                     index=[f"p{i}" for i in range(n)])
+    s = pd.DataFrame({"group": ["ctrl", "ctrl", "drug", "drug"]}, index=c.columns)
+    return C.ChromData("chip", s, counts=c, library=pd.Series(2e7, index=c.columns))
+
+
+def test_library_size_keeps_a_global_change():
+    from labseq.core import chromatin as C
+
+    cd = _chrom(shift=3.0)
+    assert C.norm_choices(cd) == ["peaks", "library"]
+    assert C.global_shift(cd, ["c1", "c2"], ["t1", "t2"]) == pytest.approx(np.log2(3), abs=0.1)
+    assert C.global_shift(_chrom(), ["c1", "c2"], ["t1", "t2"]) is None or \
+        abs(C.global_shift(_chrom(), ["c1", "c2"], ["t1", "t2"])) < 0.05
+    med = {}
+    for n in ("peaks", "library"):
+        s = DESettings("group", "ctrl", "drug", norm=n, shrink=False)
+        r = run_de(cd.counts, cd.samples, s, size_factors=C.size_factors(cd, n))
+        med[n] = r.table["log2FoldChange"].median()
+    assert abs(med["peaks"]) < 0.1 and med["library"] == pytest.approx(np.log2(3), abs=0.1)
+    cd.library = cd.library.drop("t2")
+    assert C.norm_choices(cd) == ["peaks"]
+
+
+def test_library_size_from_the_featurecounts_summary(tmp_path):
+    from labseq.core import chromatin as C
+
+    p = tmp_path / "consensus_peaks.featureCounts.txt.summary"
+    p.write_text("Status\tA.mLb.clN.sorted.bam\tB.mLb.clN.sorted.bam\nAssigned\t100\t200\nUnassigned_NoFeatures\t900\t800\n"
+                 "Unassigned_Unmapped\t50\t60\n")
+    names = [C.sample_from_file(x) for x in ("A.mLb.clN.sorted.bam", "B.mLb.clN.sorted.bam")]
+    assert C.read_count_summary(str(p), names).tolist() == [1000, 1000]
+    assert C.read_count_summary(str(tmp_path / "none"), names) is None
+
+
+def test_motif_background_has_the_same_gc():
+    from labseq.analysis import motifs as MO
+
+    rng = np.random.default_rng(0)
+
+    def seqs(n, gc):
+        return ["".join(rng.choice(list("ACGT"), 200, p=[(1 - g) / 2, g / 2, g / 2, (1 - g) / 2]))
+                for g in np.clip(rng.normal(gc, 0.06, n), 0.1, 0.9)]
+
+    fg, pool = seqs(300, 0.62), seqs(1500, 0.42) + seqs(500, 0.62)
+    bg = MO.match_gc(fg, pool)
+    assert len(bg) > 250 and len(set(bg)) == len(bg)
+    assert abs(MO.gc_content(bg).mean() - MO.gc_content(fg).mean()) < 0.02
+    assert abs(MO.gc_content(pool).mean() - MO.gc_content(fg).mean()) > 0.1
+
+
+def test_mouse_atac_limits():
+    from labseq import chromui as CU
+
+    assert "low" in CU.badge(8, "tss", "atac", True) and "good" in CU.badge(8, "tss", "atac")
+    assert "acceptable" in CU.badge(0.25, "frip", "atac")
+
+
+def test_ranking_after_a_threshold_test_has_no_block_of_ties():
+    counts, samples = _counts()
+    fac = samples.columns[0]
+    lv = list(dict.fromkeys(samples[fac]))
+    res = run_de(counts, samples, DESettings(fac, lv[0], lv[1], lfc_test=True, lfc_threshold=1.0, shrink=False))
+    assert (res.table["pvalue"] > 0.999).mean() > 0.3  # what the threshold test does to unchanged genes
+    r = res.ranking(by="gene_id")
+    assert r.nunique() > 0.95 * len(r)
+    assert res.rank_stat().nunique() > 0.95 * len(res.table)
+
+
+def test_corrected_counts_are_not_tested():
+    from labseq.core.io import CountData
+    from labseq.core.workspace import Workspace
+
+    counts, samples = _counts()
+    ws = Workspace()
+    names = pd.Series(counts.index, index=counts.index)
+    ws.raw_counts, ws.counts = CountData(counts, names, "raw"), CountData(counts + 1000, names, "corrected")
+    assert ws.test_counts().equals(counts) and not ws.active_counts().equals(counts)
+    ws.raw_counts = None
+    assert ws.test_counts().equals(ws.active_counts())
+
+
+def test_cpg_needs_two_covered_samples_per_group():
+    from labseq.analysis import methylation as MA
+
+    M, N = np.array([[5, 5, 1, 1], [5, 0, 1, 1]]), np.array([[10, 10, 10, 10], [10, 0, 10, 10]])
+    p = MA.diff_test(M, N, np.array([False, False, True, True]))["pvalue"]
+    assert np.isfinite(p[0]) and np.isnan(p[1])
+    p = MA.diff_test(M[:, 1:], N[:, 1:], np.array([False, True, True]))["pvalue"]
+    assert np.isfinite(p[0])  # a group of one sample still gets its (cautioned) result

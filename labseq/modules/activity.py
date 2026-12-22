@@ -64,7 +64,7 @@ class Activity(Module):
                 def job():
                     net = load_network(kind, ORGS[org_label], upload)
                     m = A.match_network(net, res.table["gene_name"])
-                    tbl = A.contrast_activity(res.table, m, int(min_n))
+                    tbl = A.contrast_activity(res.table.assign(stat=res.rank_stat()), m, int(min_n))
                     smp = A.sample_activity(res.normalized, m, int(min_n))
                     return {"table": tbl, "samples": smp, "net": m, "n_edges": len(net), "kind": kind,
                             "organism": org_label, "min_targets": int(min_n)}
@@ -200,7 +200,7 @@ def _compare(self, ws: Workspace, res, r: dict, kind: str, org_label: str, min_n
     for n in names:
         ck = (n, kind, org_label, min_n, id(des[n]))
         if ck not in cache:
-            cache[ck] = A.contrast_activity(des[n].table, r["net"], min_n).set_index("source")
+            cache[ck] = A.contrast_activity(des[n].table.assign(stat=des[n].rank_stat()), r["net"], min_n).set_index("source")
         cols[n] = cache[ck]
     score = pd.DataFrame({n: t["score"] for n, t in cols.items()})
     padj = pd.DataFrame({n: t["padj"] for n, t in cols.items()})

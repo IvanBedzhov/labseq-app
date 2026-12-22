@@ -137,7 +137,7 @@ class ChromQC(Module):
         if "FRiP" in t:
             t["FRiP check"] = [CU.badge(v, "frip", ws.assay).split("[")[1].rstrip("]") for v in t["FRiP"]]
         if "TSS enrichment" in t:
-            t["TSS check"] = [CU.badge(v, "tss", ws.assay).split("[")[1].rstrip("]") for v in t["TSS enrichment"]]
+            t["TSS check"] = [CU.badge(v, "tss", ws.assay, CU.is_mouse(cd)).split("[")[1].rstrip("]") for v in t["TSS enrichment"]]
         st.dataframe(t, width="stretch", column_config={
             "FRiP": st.column_config.ProgressColumn("Fraction of reads in peaks (FRiP)", format="%.3f", min_value=0,
                                                     max_value=1, help=CU.HELP["frip"]),
@@ -152,9 +152,12 @@ class ChromQC(Module):
             st.caption(CU.HELP["frip"])
         if "TSS enrichment" in t:
             mn = float(np.nanmin(t["TSS enrichment"])) if t["TSS enrichment"].notna().any() else float("nan")
-            cols[1].markdown(f"**TSS enrichment** {CU.badge(mn, 'tss', ws.assay)}  \nLowest: {mn:.1f}")
-            cols[1].caption("The cut-offs are ENCODE's for human and mouse. Small, gene-dense genomes such as yeast "
-                            "have peaks at almost every promoter and much lower values.")
+            cols[1].markdown(f"**TSS enrichment** {CU.badge(mn, 'tss', ws.assay, CU.is_mouse(cd))}  \nLowest: {mn:.1f}")
+            good, ok = CU.limits("tss", ws.assay, CU.is_mouse(cd))
+            cols[1].caption(f"Good from {good:g}, acceptable from {ok:g}"
+                            + (f" (ENCODE, {'mouse' if CU.is_mouse(cd) else 'human'})" if ws.assay == "atac" else "")
+                            + ". This is a guide, not a pass mark: the value depends on the gene list, and small, "
+                            "gene-dense genomes such as yeast give much lower ones.")
         elif cd.genes is None or not cd.bigwigs:
             cols[1].caption("TSS enrichment needs bigWigs and gene models (GTF).")
         if "peaks" in t:

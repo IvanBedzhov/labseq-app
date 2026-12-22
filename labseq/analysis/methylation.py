@@ -11,8 +11,9 @@ of CpGs at once:
   (empirical Bayes, as limma and DSS do) and the test is a t-test with the matching degrees of freedom
 * Benjamini-Hochberg FDR; the effect size is Δ methylation in percentage points (test − reference)
 
-For DMRs each CpG is tested together with its neighbours (500 bp, as DSS smooths). DMRs are merged from significant CpGs in the same direction (at most ``gap`` bp apart, at least ``min_cpg``
-CpGs) and tested again as one region, the way DSS ``callDMR`` and methylKit tiling are used in practice.
+For DMRs each CpG is tested together with its neighbours (500 bp, as DSS smooths). DMRs are merged from significant
+CpGs in the same direction (at most ``gap`` bp apart, at least ``min_cpg`` CpGs) and tested again as one region, the
+way DSS ``callDMR`` and methylKit tiling are used in practice.
 """
 
 from __future__ import annotations
@@ -53,17 +54,19 @@ class TestOut:
     log: list[str] = field(default_factory=list)
 
 
-def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 5, min_per_group: int = 1,
+def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 5, min_per_group: int = 2,
               share: bool = True) -> pd.DataFrame:
     """Quasi-binomial test per row: pooled % per group, Δ (pp), dispersion, p-value (see module doc). ``share``: the
     dispersion of each row is moderated with that of all rows; without it each row stands alone (too few samples to
-    know its own dispersion, so too many false hits)."""
+    know its own dispersion, so too many false hits). ``min_per_group``: samples of each group with enough reads
+    (never more than the group has)."""
     t = np.asarray(is_test, dtype=bool)
+    need_t, need_r = (min(min_per_group, int(g.sum())) for g in (t, ~t))
     step = 1_000_000  # in blocks: a whole genome has 20 million CpGs and more
     parts = [_row_stats(M[a:a + step], N[a:a + step], t, min_cov) for a in range(0, max(len(M), 1), step)]
     r = {k: np.concatenate([x[k] for x in parts]) for k in parts[0]}
     n_t, n_r, s2 = r["n_t"], r["n_r"], r["s2"]
-    keep = (n_t >= min_per_group) & (n_r >= min_per_group)
+    keep = (n_t >= need_t) & (n_r >= need_r)
     df_ = n_t + n_r - 2
     if share:
         phi, d0 = share_dispersion(s2, df_, r["cov"], keep & (r["few"] >= 5))
@@ -211,7 +214,7 @@ def region_test(md: ME.MethData, regions: pd.DataFrame, mark: str, group_col: st
     beta = pd.DataFrame(b, columns=names)
     tested = int(tab["pvalue"].notna().sum())
     log = [f"{len(regions):,} regions, {int(enough.sum()):,} with ≥ {min_cpg} CpGs; {tested:,} tested (≥ {min_cov} "
-           f"reads in ≥ 1 sample per group). Left out: {len(regions) - tested:,} with too few CpGs or reads."]
+           f"reads in ≥ 2 samples per group, or in all of a smaller group). Left out: {len(regions) - tested:,} with too few CpGs or reads."]
     reps = min(int(is_t.sum()), int((~is_t).sum()))
     if reps < 2:
         log.append("Fewer than two replicates in a group: p-values can't account for differences between "
@@ -277,7 +280,7 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
         regions["gene_name"] = nearest_gene(regions, md.genes.genes)
     s = _settings(group_col, ref, test, alpha, delta)
     lab = f"{ME.MARK_SHORT.get(mark, mark)} {test} vs {ref} (DMRs)"
-    log = [f"{int(tested.sum()):,} CpGs tested (≥ {min_cov} reads in ≥ 1 sample per group"
+    log = [f"{int(tested.sum()):,} CpGs tested (≥ {min_cov} reads in ≥ 2 samples per group"
            + (f", with their neighbours within {span // 2} bp" if span else "") + f"), {int(sig.sum()):,} "
            f"differentially methylated (FDR < {alpha:g}, |Δ| ≥ {delta:g} %); merged into {len(regions):,} DMRs "
            f"(≥ {min_cpg} CpGs, gaps ≤ {gap} bp)."]

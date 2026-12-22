@@ -52,7 +52,7 @@ def de_table(res: DEResult) -> pd.DataFrame:
 
 def run_and_store(ws: Workspace, s: DESettings) -> str:
     """Run one comparison with a progress bar and store it. Returns its name."""
-    counts = ws.active_counts()
+    counts = ws.test_counts()
     samples = ws.active_samples()
     res = ui.long_task(f"{ENGINES.get(s.engine, s.engine)}: {s.name}", run_de, counts, samples, s,
                        ws.counts.gene_names, estimate=60,
@@ -62,6 +62,10 @@ def run_and_store(ws: Workspace, s: DESettings) -> str:
         name += " [limma]"
     if ws.excluded:
         res.log.append("Samples left out: " + ", ".join(sorted(ws.excluded)) + ".")
+    if ws.raw_counts is not None:
+        res.log.append("Tested on the original counts, not the batch-corrected ones"
+                       + (f"; {', '.join(s.covariates)} is in the model." if s.covariates else
+                          ". The batch is not in the model: pick it under 'Account for'."))
     res.label = name
     ws.put("de", name, res)
     return name
@@ -129,9 +133,19 @@ class RnaseqDE(Module):
                 r2 = c[1].selectbox("Its reference", lv2, index=guess_reference(lv2), key=f"de_r2_{f2}")
                 t2 = c[2].selectbox("Its other level", [x for x in lv2 if x != r2], key=f"de_t2_{f2}")
             cov_opts = [f for f in factors if f not in (factor, f2)]
-            covs = st.multiselect("Account for (batch, donor, other factors)", cov_opts, key="de_covs",
+            fixed = ws.ui.get("corrected_batch") if ws.raw_counts is not None else None
+            covs = st.multiselect("Account for (batch, donor, other factors)", cov_opts,
+                                  default=[fixed] if fixed in cov_opts else None,
+                                  key="de_covs" + (f"_{fixed}" if fixed else ""),
                                   help="Added to the model before the tested factor, like ~ batch + condition. "
                                        "Use it for batches, sequencing runs, donors or litters.")
+            if ws.raw_counts is not None:
+                st.caption(":material/info: The batch-corrected counts are for PCA, heatmaps and co-expression. The "
+                           "test uses the original counts" + (f" with **{fixed}** in the model" if fixed in covs else "")
+                           + ": testing corrected counts gives p-values that are too small.")
+                if fixed in cov_opts and fixed not in covs:
+                    st.warning(f"**{fixed}** is not in the model, so its effect stays in this comparison. Add it above "
+                               "unless you left it out on purpose.", icon=":material/warning:")
             c = st.columns(4)
             alpha = c[0].number_input("Adjusted p-value cut-off", 0.0001, 0.5, 0.05, step=0.01, format="%.4f",
                                       key="de_alpha", help=ui.HELP["padj"])
@@ -225,7 +239,9 @@ class RnaseqDE(Module):
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
-        ui.analysis_code(f"de_{key}", lambda: codegen.deseq(res, ws.counts.counts))
+        ui.analysis_code(f"de_{key}", lambda: codegen.deseq(res, ws.test_counts()
+                                                               if set(res.samples.index).isdisjoint(ws.excluded)
+                                                               else (ws.raw_counts or ws.counts).counts))
 
         names = ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene plots", "Diagnostics"]
         if s.test == "lrt":

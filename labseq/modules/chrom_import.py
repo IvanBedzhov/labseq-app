@@ -197,9 +197,9 @@ class ChromImport(Module):
 
     @staticmethod
     def _spikein(ws: Workspace, cd: C.ChromData) -> None:
-        if cd.assay != "cutrun" and cd.spikein is None:
-            return
-        with st.expander("Spike-in normalisation", icon=":material/balance:", expanded=cd.spikein is not None):
+        with st.expander("Library size and spike-in", icon=":material/balance:", expanded=cd.spikein is not None):
+            st.caption("Mapped reads per sample (the *target reads* column; nf-core's MultiQC report lists them) let "
+                       "you normalise differential peaks by library size instead of reads in peaks.")
             st.caption("CUT&RUN / CUT&Tag often add spike-in DNA (E. coli carry-over or yeast / Drosophila). Scaling "
                        "by spike-in reads keeps global changes (e.g. a mark lost everywhere after a knockout) that "
                        "normalising by library size would hide. nf-core/cutandrun writes the spike-in alignment "

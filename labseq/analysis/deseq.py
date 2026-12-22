@@ -36,6 +36,7 @@ class DESettings:
     factor2: str = ""  # interaction: the second factor ...
     reference2: str = ""  # ... its reference level ...
     target2: str = ""  # ... and the level whose effect is compared
+    norm: str = ""  # peaks: "peaks" (reads in peaks), "library" (all mapped reads), "spikein"; "" = as the dataset says
 
     @property
     def name(self) -> str:
@@ -86,6 +87,14 @@ class DEResult:
     def name(self) -> str:
         return self.label or self.settings.name
 
+    def rank_stat(self) -> pd.Series:
+        """Signed statistic that orders the genes (GSEA, activities). A test against a fold-change threshold gives
+        0 to every gene below the threshold, which would tie most of the list: there it is log2FC / its error."""
+        t = self.table
+        if self.settings.lfc_test and self.settings.lfc_threshold > 0 and "lfcSE" in t:
+            return (t["log2FoldChange"] / t["lfcSE"]).rename("stat")
+        return t["stat"]
+
     def significant(self, alpha: float | None = None, lfc: float | None = None) -> pd.DataFrame:
         a = self.settings.alpha if alpha is None else alpha
         t = self.settings.lfc_threshold if lfc is None else lfc
@@ -101,13 +110,21 @@ class DEResult:
         }
 
     def ranking(self, by: str = "gene_name") -> pd.Series:
-        """Ranking for GSEA: sign(log2FC) * -log10(pvalue), keyed by gene symbol or gene ID."""
+        """Ranking for GSEA: sign(log2FC) * -log10(pvalue), keyed by gene symbol or gene ID; genes with equal
+        p-values are ordered by fold change. After a test against a fold-change threshold (p = 1 for most genes) the
+        p-value is that of the plain test, or the order of those genes would be arbitrary."""
+        from scipy.stats import norm
+
         d = self.table.dropna(subset=["pvalue"])
-        score = np.sign(d["log2FoldChange"]) * -np.log10(d["pvalue"].clip(lower=1e-300))
+        d = d.sort_values("log2FoldChange", ascending=False, kind="stable")
+        p = d["pvalue"]
+        if self.settings.lfc_test and self.settings.lfc_threshold > 0:
+            p = pd.Series(2 * norm.sf(self.rank_stat().reindex(d.index).abs()), index=d.index).fillna(1.0)
+        score = np.sign(d["log2FoldChange"]) * -np.log10(p.clip(lower=1e-300))
         keys = d.index.values if by == "gene_id" else d[by].values
         s = pd.Series(score.values, index=keys)
         s = s[~s.index.duplicated()]
-        return s.sort_values(ascending=False)
+        return s.sort_values(ascending=False, kind="stable")
 
 
 def _safe(name: str) -> str:
@@ -253,7 +270,7 @@ def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step,
                            quiet=True)
         def _size_factors() -> None:
             dds.fit_size_factors(fit_type=dds.size_factors_fit_type, control_genes=dds.control_genes)
-            if size_factors is not None:  # given from outside, e.g. spike-in reads (CUT&RUN)
+            if size_factors is not None:  # given from outside: spike-in reads, library sizes, the genes of the samples
                 sf = size_factors.reindex(meta.index).astype(float).to_numpy()
                 sf = sf / np.exp(np.mean(np.log(sf)))
                 # PyDESeq2 >= 0.5.4 reads obs["size_factors"], older versions obsm["size_factors"]
@@ -261,7 +278,9 @@ def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step,
                 if "size_factors" in dds.obsm:
                     dds.obsm["size_factors"] = sf
                 dds.layers["normed_counts"] = np.asarray(dds.X) / sf[:, None]
-                log.append("Size factors from spike-in reads (not from the peak counts).")
+                log.append({"library": "Size factors from the library sizes (all mapped reads), not from the peak counts.",
+                            "spikein": "Size factors from spike-in reads (not from the peak counts)."}.get(
+                    s.norm, "Size factors given from outside (not from these counts)."))
 
         steps = [(0.08, "size factors", _size_factors),
                  (0.30, "gene-wise dispersions", dds.fit_genewise_dispersions),

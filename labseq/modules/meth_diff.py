@@ -461,7 +461,7 @@ MODULE = MethDiff(
     name="Differential methylation",
     category="Differential",
     description="DMRs and DMCs between groups with replicates (methylKit-style logistic regression with "
-                "over-dispersion, in Python), or tests of promoters, CpG islands, gene bodies, windows, peaks or your "
+                "over-dispersion shared between regions, in Python), or tests of promoters, CpG islands, gene bodies, windows, peaks or your "
                 "BED; volcano, heatmap, region and gene lists.",
     icon=":material/compare_arrows:",
     requires=("meth",),

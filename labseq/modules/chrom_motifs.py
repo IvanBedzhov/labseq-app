@@ -94,7 +94,8 @@ class ChromMotifs(Module):
             bg = c[1].selectbox("Compared with", ["GC-matched random genome regions", "All consensus peaks"],
                                 key=f"{k}_bg", format_func=lambda n: CU.words(ws, n),
                                 help=CU.words(ws, "All consensus peaks: what is special about these peaks among all "
-                                                  "peaks (e.g. gained vs all). Random genome sequence: what is enriched "
+                                                  "peaks (e.g. gained vs all); peaks with the same GC content are used, so that "
+                                                  "GC-rich motifs don't win just because of promoters. Random genome sequence: what is enriched "
                                                   "in peaks in general."))
             c = st.columns(3)
             width = c[0].number_input("Width around the centre/summit (bp)", 50, 2000, 200, 50, key=f"{k}_w",
@@ -374,6 +375,9 @@ class ChromMotifs(Module):
         ui.figure(ws, f"{k}_fp", CP.footprint(data, w, f"{name} footprint ({n_sites:,} sites)"),
                   lambda: CP.s_footprint(data, w, f"{name} footprint ({n_sites:,} sites)"), section=SECTION,
                   title=f"Footprint: {name}")
+        st.caption(":orange[●] Tn5 prefers some DNA sequences, and this plot is not corrected for that: a dip can come "
+                   "from the motif's own sequence even where nothing is bound. The dip is convincing when it differs "
+                   "between groups at the same sites, or is missing for this motif in closed chromatin.")
         st.caption("Values are insertions per site relative to the outer flanks. Shallow data (under ~50 million "
                    "reads) gives noisy footprints; compare groups rather than reading single samples.")
 

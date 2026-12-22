@@ -17,10 +17,11 @@ ALL_PEAKS = "All consensus peaks"
 
 HELP = {
     "frip": "Fraction of reads (fragments) in peaks: the share of all fragments that fall inside the sample's "
-            "peaks. A measure of signal to noise. ENCODE asks for > 1% in ChIP-seq, > 20% in ATAC-seq; CUT&RUN "
-            "is usually > 10%.",
-    "tss": "TSS enrichment: signal at transcription start sites relative to 2 kb away. ATAC-seq: > 7 good, 5-7 "
-           "acceptable, < 5 poor (ENCODE). Active histone marks (H3K4me3) show high values too.",
+            "peaks. A measure of signal to noise. Guide values: ChIP-seq > 1%; ATAC-seq > 30% good, 20-30% acceptable "
+            "(ENCODE); CUT&RUN is usually > 10%.",
+    "tss": "TSS enrichment: signal at transcription start sites relative to 2 kb away. ATAC-seq guide values (ENCODE): human > 7 good, "
+           "5-7 acceptable; mouse > 15 good, 10-15 acceptable. Values depend on the gene list used, so compare your "
+           "own samples first. Active histone marks (H3K4me3) show high values too.",
     "consensus": "Consensus peaks: peaks of all samples merged into one set of regions, so every sample can be "
                  "counted on the same regions (as nf-core does).",
     "nfr": "Nucleosome-free fragments (< 147 bp) and mono-, di-nucleosome fragments give ATAC-seq its typical "
@@ -31,13 +32,26 @@ HELP = {
 }
 
 QC_LIMITS = {  # (green at least, amber at least)
-    "frip": {"atac": (0.2, 0.1), "chip": (0.05, 0.01), "cutrun": (0.1, 0.05)},
-    "tss": {"atac": (7, 5), "chip": (3, 1.5), "cutrun": (4, 2)},
+    "frip": {"atac": (0.3, 0.2), "chip": (0.05, 0.01), "cutrun": (0.1, 0.05)},
+    "tss": {"atac": (7, 5), "atac_mouse": (15, 10), "chip": (3, 1.5), "cutrun": (4, 2)},
 }
 
 
-def badge(value: float, metric: str, assay: str) -> str:
-    good, ok = QC_LIMITS[metric][assay]
+def is_mouse(cd) -> bool:
+    if cd.genome_build:
+        return cd.genome_build.startswith("mm")
+    g = getattr(cd.genes, "genes", None)
+    return g is not None and len(g) > 0 and str(g.index[0]).startswith("ENSMUSG")
+
+
+def limits(metric: str, assay: str, mouse: bool = False) -> tuple[float, float]:
+    """(good, acceptable) guide values; ENCODE's TSS enrichment limits for ATAC-seq differ between species."""
+    lim = QC_LIMITS[metric]
+    return lim.get(f"{assay}_mouse", lim[assay]) if mouse else lim[assay]
+
+
+def badge(value: float, metric: str, assay: str, mouse: bool = False) -> str:
+    good, ok = limits(metric, assay, mouse)
     if value != value:  # NaN
         return ":gray-badge[n/a]"
     if value >= good:

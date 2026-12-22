@@ -4,7 +4,7 @@
 //
 //   node tools/plotcheck/render.cjs OUT_DIR PLOTLY_JS [--no-fail]
 //
-// Errors: title / legend / colour bar / axis title boxes that overlap, tick labels that collide, text cut off at
+// Errors: title / legend / colour bar / axis title boxes that overlap, tick labels that collide, text over bars, text cut off at
 // the figure's edge, plots with nothing drawn. Warnings: overlapping point labels, dots under 3 px, text under 8 px,
 // several coloured series without a legend.
 const { chromium } = require('playwright');
@@ -43,12 +43,15 @@ function measure() {
   const points = [...g.querySelectorAll('.scatterlayer .point, .scatterlayer path.point')].filter(e => { const r = e.getBoundingClientRect(); return (r.width > 0.5 || r.height > 0.5) && getComputedStyle(e).visibility !== 'hidden'; });
   const lines = [...g.querySelectorAll('.scatterlayer .js-line, .scatterlayer path.js-fill')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 1 || r.height > 1; });
   const bars = [...g.querySelectorAll('.barlayer .point path, .boxlayer path, .violinlayer path')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0.5 && r.height > 0.5; });
+  const barBoxes = [...g.querySelectorAll('.barlayer .point path')].filter(vis).map(box);
+  const dots = points.map(box);
+  const words = [...g.querySelectorAll('.scatterlayer .textpoint text')].filter(vis).filter(e => txt(e));
   const gl = g.querySelectorAll('.gl-container canvas, canvas.gl-canvas').length ? 1 : 0;
   const other = gl + g.querySelectorAll('.hm image, .heatmaplayer image, .contourlayer path, .sankey .sankey-link, .pielayer path, .funnelarea path, .scatterlayer .textpoint, .shapelayer path').length;
   const tiny = points.filter(e => { const r = e.getBoundingClientRect(); return r.width < 3 && r.height < 3 && r.width > 0.5; }).length;
   return { W: fr.width, H: fr.height, items, ann: ann.map(e => ({ name: txt(e).slice(0, 30), ...box(e) })), ticks,
            minFont: fonts.length ? Math.min(...fonts) : 12, marks: points.length + lines.length + bars.length + other,
-           points: points.length, tiny };
+           points: points.length, tiny, barBoxes, dots, words: words.map(e => ({ name: txt(e).slice(0, 30), ...box(e) })) };
 }
 
 const inter = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
@@ -70,7 +73,9 @@ function judge(m, fig) {
       const a = ts[i], c = ts[j];
       let clash;
       if (a.ang && Math.abs(a.ang) > 5) {  // rotated labels: distance across the text direction vs the line height
-        const d = a.x ? Math.abs((a.x0 + a.x1) - (c.x0 + c.x1)) / 2 : Math.abs((a.y0 + a.y1) - (c.y0 + c.y1)) / 2;
+        // compare where the texts end at the axis, not their middles: a short and a long label start apart
+        const end = (t) => (a.x ? (Math.abs(a.ang) > 80 ? (t.x0 + t.x1) / 2 : a.ang < 0 ? t.x1 : t.x0) : (t.y0 + t.y1) / 2);
+        const d = Math.abs(end(a) - end(c));
         const across = d * Math.abs(Math.sin(a.ang * Math.PI / 180));
         clash = inter(a, c) > 2 && across < 0.85 * Math.min(a.fs, c.fs);
       } else {
@@ -89,6 +94,15 @@ function judge(m, fig) {
     if (inter(a, b) > 6) { err.push(`label "${a.name}" sits on the ${b.kind}`); break; }
   }
   if (ah) warn.push(`${ah} pair(s) of labels overlap (${aex})`);
+  // text written over the data: any label over a bar, a note over two or more dots
+  for (const a of [...m.ann, ...m.words]) {
+    const area = Math.max(a.w * a.h, 1);
+    if (m.barBoxes.some(b => inter(a, b) > 0.12 * area)) err.push(`label "${a.name}" is written over a bar`);
+  }
+  for (const a of m.ann) {
+    const under = m.dots.filter(d => { const x = (d.x0 + d.x1) / 2, y = (d.y0 + d.y1) / 2; return x > a.x0 + 1 && x < a.x1 - 1 && y > a.y0 + 2 && y < a.y1 - 2; }).length;
+    if (under >= 2) warn.push(`label "${a.name}" is written over ${under} dots`);
+  }
   if (!m.marks) err.push('nothing is drawn (empty plot)');
   if (m.points > 20 && m.tiny > 0.5 * m.points) warn.push(`dots under 3 px (${m.tiny} of ${m.points})`);
   if (m.minFont < 8) warn.push(`text smaller than 8 px (${m.minFont.toFixed(1)} px)`);

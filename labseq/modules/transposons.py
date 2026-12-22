@@ -232,7 +232,7 @@ class Transposons(Module):
             return
         genes = ws.te.get("genes")
         if genes is None and ws.counts is not None and set(te.columns) <= set(ws.counts.counts.columns):
-            genes = ws.counts.counts[list(te.columns)]
+            genes = (ws.raw_counts or ws.counts).counts[list(te.columns)]  # never the batch-corrected counts
         samples = _rna_samples(ws, list(te.columns))
         factors = [c for c in samples.columns if samples[c].nunique() > 1 and samples[c].nunique() < len(samples)]
         if not factors:
