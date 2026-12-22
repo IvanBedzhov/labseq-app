@@ -178,6 +178,13 @@ def _key_numbers(ws) -> dict:
     te = TE.te_de(TE.collapse(ws.te["counts"], "family"), smp, DESettings("tissue", "forebrain", "liver"),
                   ws.te.get("genes"))
     out["TE families"] = de(te)
+    from labseq.modules import integrate as INT
+
+    setup = {**ws.store("integration")["setup"], "cuts": {}, "conds": ("liver", "forebrain")}
+    comb = INT.combine(ws, setup)
+    for p in comb.picks:
+        c = comb.table[f"{p.label} call"]
+        out[f"Integrate {p.label}"] = {"up": int((c == "up").sum()), "down": int((c == "down").sum())}
     return out
 
 
@@ -192,7 +199,10 @@ def _differences(old, new, path="") -> list[str]:
         return [x for i, (a, b) in enumerate(zip(old, new, strict=True)) for x in _differences(a, b, f"{path}[{i}]")]
     if isinstance(old, (int, float)) and isinstance(new, (int, float)):
         # other library builds move the last digits; totals may move by one or two rows at the cut-off
-        slack = max(2, 0.005 * abs(old)) if isinstance(old, int) and isinstance(new, int) else 0.02 * abs(old) + 1e-3
+        # log10 p grows with the square of the test statistic, so 2 % there is 4 % here: the type of processor alone
+        # moves p = 1e-275 to 1e-282
+        rel = 0.04 if " > top > " in path and path.endswith("[1]") else 0.02
+        slack = max(2, 0.005 * abs(old)) if isinstance(old, int) and isinstance(new, int) else rel * abs(old) + 1e-3
         return [] if abs(old - new) <= slack else [f"{path}: {old} -> {new}"]
     return [] if old == new else [f"{path}: {old} -> {new}"]
 

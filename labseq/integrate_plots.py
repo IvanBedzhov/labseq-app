@@ -313,12 +313,16 @@ def s_transition_grid(trans, a, b, title=""):
 
 
 def state_mark_table(states: pd.DataFrame, cond: str) -> pd.DataFrame:
-    """% of the regions in each state (in ``cond``) where each mark has a peak: what the state is made of."""
+    """% of the regions in each state (in ``cond``) where each mark has a peak: what the state is made of. Methylation is empty for states without
+    methylation data."""
     marks = [c[: -len(cond) - 1] for c in states.columns if c.endswith(f" {cond}") and not c.startswith("state ")]
     if not marks:
         return pd.DataFrame()
     t = states.groupby(f"state {cond}")[[f"{m} {cond}" for m in marks]].mean() * 100
     t.columns = marks
+    for m in marks:
+        if "methylation" in m.lower():
+            t.loc[t.index.str.contains("no methylation data"), m] = np.nan
     t["regions"] = states[f"state {cond}"].value_counts().reindex(t.index)
     return t.sort_values("regions", ascending=False)
 
@@ -329,7 +333,8 @@ def state_marks(states: pd.DataFrame, cond: str, title: str = "") -> go.Figure:
     z = t.drop(columns="regions")
     fig = go.Figure(go.Heatmap(z=z.to_numpy(), x=list(z.columns), y=[f"{i} ({n:,})" for i, n in t["regions"].items()],
                                colorscale="Blues", zmin=0, zmax=100, colorbar=dict(title="% with peak"),
-                               text=np.round(z.to_numpy()).astype(int), texttemplate="%{text}",
+                               text=[["no data" if np.isnan(v) else f"{v:.0f}" for v in row] for row in z.to_numpy()],
+                               texttemplate="%{text}",
                                hovertemplate="%{y}<br>%{x}: %{z:.0f}% of regions<extra></extra>"))
     fig.update_yaxes(autorange="reversed")
     return P._layout(fig, title or f"What each state is made of ({cond})", height=max(300, 34 * len(t) + 140))
@@ -342,7 +347,8 @@ def s_state_marks(states, cond, title=""):
     fig, ax = S._subplots((max(3, 0.9 * z.shape[1] + 2.5), max(2, 0.35 * len(z) + 1)))
     im = ax.imshow(z.to_numpy(), cmap="Blues", vmin=0, vmax=100, aspect="auto")
     for (i, j), v in np.ndenumerate(z.to_numpy()):
-        ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize="x-small", color="white" if v > 60 else "black")
+        ax.text(j, i, "no data" if np.isnan(v) else f"{v:.0f}", ha="center", va="center", fontsize="x-small",
+                color="white" if v > 60 else "black")
     ax.set_xticks(range(z.shape[1]), list(z.columns), rotation=30, ha="right")
     ax.set_yticks(range(len(z)), [f"{i} ({n:,})" for i, n in t["regions"].items()])
     fig.colorbar(im, ax=ax, label="% with peak", shrink=0.7)
@@ -362,6 +368,29 @@ def _net_graph(edges: pd.DataFrame):
     return g
 
 
+def _spread(pos: dict, nodes: list, gap: float = 0.13) -> dict:
+    """Push ``nodes`` apart until none is nearer to another than ``gap`` of the drawing: TFs with the same targets
+    land on the same spot, with their names on top of each other."""
+    if len(nodes) < 2:
+        return pos
+    every = np.array(list(pos.values()))
+    gap = gap * float(np.ptp(every, axis=0).max())
+    p = np.array([pos[n] for n in nodes], dtype=float)
+    for _ in range(200):
+        moved = False
+        for i in range(len(p)):
+            for j in range(i):
+                v = p[i] - p[j]
+                d = float(np.hypot(*v))
+                if d < gap * 0.999:
+                    u = v / d if d > 1e-9 else np.array([np.cos(i), np.sin(i)])
+                    p[i], p[j] = p[i] + u * (gap - d) / 2, p[j] - u * (gap - d) / 2
+                    moved = True
+        if not moved:
+            break
+    return {**pos, **dict(zip(nodes, p, strict=True))}
+
+
 def _layout_network(edges: pd.DataFrame, layout: str = "spring", seed: int = 1):
     """Node positions: spring (force-directed), hub-centred (biggest hub in the middle, other TFs on an inner
     ring, genes outside next to their TFs) or TF ring (TFs on a circle, genes inside between their TFs)."""
@@ -372,7 +401,8 @@ def _layout_network(edges: pd.DataFrame, layout: str = "spring", seed: int = 1):
     genes = [n for n in g.nodes if n[0] == "gene"]
     rng = np.random.default_rng(seed)
     if layout == "spring" or len(tfs) < 2:
-        return g, nx.spring_layout(g, seed=seed, k=1.2 / max(np.sqrt(g.number_of_nodes()), 1))
+        pos = nx.spring_layout(g, seed=seed, k=1.2 / max(np.sqrt(g.number_of_nodes()), 1))
+        return g, _spread(pos, tfs)
     pos = {}
     if layout == "hub":
         pos[tfs[0]] = np.array([0.0, 0.0])

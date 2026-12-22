@@ -27,7 +27,8 @@ import pandas as pd
 
 CHROM = "chr11"
 BIN = 100  # bp per bigWig value (keeps files small)
-FLOOR = 1.5  # fold change below this (background) is left out
+FLOOR = 1.5  # fold change below this is background: kept, but coarser away from the peaks
+COARSE = 10  # bins averaged there
 S3 = "https://encode-public.s3.amazonaws.com/"
 FASTA = "https://s3.amazonaws.com/igv.broadinstitute.org/genomes/seq/mm10/mm10.fa"  # 50 bases per line
 FASTA_ORDER = ["chr1", "chr10", "chr11"]  # chromosomes before chr11 in that file
@@ -92,14 +93,24 @@ def local(url: str) -> str:
     return str(out)
 
 
-def bigwig_chrom(url: str, out: Path, size: int) -> None:
+def bigwig_chrom(url: str, out: Path, size: int, regions: pd.DataFrame) -> None:
+    """Signal of CHROM as a small bigWig. The background is part of the data: without it a peak of one tissue has 0
+    reads in the other, and its fold change is arbitrary. It is kept in full in ``regions`` (the peaks of all
+    samples, 500 bp around them) and averaged over 1 kb elsewhere."""
     import pybigtools
 
     bw = pybigtools.open(local(url))
     n = size // BIN
     v = np.asarray(bw.values(CHROM, 0, n * BIN, bins=n, summary="mean", exact=False, fillna=0), dtype=float)
     v = np.nan_to_num(v)
-    v = np.where(v < FLOOR, 0.0, np.round(v * 2) / 2)  # half-unit steps: smaller files, same picture
+    near = np.zeros(n, bool)
+    for a, b in regions[[1, 2]].itertuples(index=False):
+        near[max(0, a // BIN - 5):b // BIN + 6] = True
+    m = n // COARSE * COARSE
+    mean = v.copy()
+    mean[:m] = np.repeat(v[:m].reshape(-1, COARSE).mean(axis=1), COARSE)
+    low = np.round(np.where(near, v, np.minimum(mean, FLOOR)) * 5) / 5
+    v = np.where(v < FLOOR, low, np.round(v * 2) / 2)  # half-unit steps: smaller files, same picture
 
     def runs():
         i = 0
@@ -256,11 +267,12 @@ def main() -> None:
         d = root / name
         (d / "bigwig").mkdir(parents=True)
         (d / "peaks").mkdir()
+        every = pd.concat([peaks_chrom(S3 + f) for v in peaks.values() for f in v])
         sheet = []
         for cond, files in bws.items():
             for i, f in enumerate(files, 1):
                 s = f"{cond}_rep{i}"
-                bigwig_chrom(S3 + f, d / "bigwig" / f"{s}.bigWig", size)
+                bigwig_chrom(S3 + f, d / "bigwig" / f"{s}.bigWig", size, every)
                 p = peaks_chrom(S3 + peaks[cond][i - 1])
                 p.to_csv(d / "peaks" / f"{s}_peaks.narrowPeak", sep="\t", header=False, index=False)
                 sheet.append({"sample": s, "group": cond, "replicate": i, "control": ""})
@@ -280,8 +292,8 @@ def main() -> None:
         "chr11): ENCSR255XTC (liver), ENCSR836PUC (forebrain)\n"
         "- H3K27ac ChIP-seq fold-change bigWigs and peaks of each replicate: ENCSR802RET (liver), ENCSR428OEK "
         "(forebrain)\n\n"
-        f"bigWigs averaged to {BIN} bp, fold change below {FLOOR} left out. Peak counts are computed from the signal. "
-        "Gene symbols: GENCODE vM21.\nENCODE data are free to use (cite the ENCODE Consortium). Built by "
+        f"bigWigs averaged to {BIN} bp (background away from peaks: {BIN * COARSE} bp). Peak counts are computed "
+        "from the signal. Gene symbols: GENCODE vM21.\nENCODE data are free to use (cite the ENCODE Consortium). Built by "
         "packaging/examples/make_mouse_examples.py.\n")
 
 

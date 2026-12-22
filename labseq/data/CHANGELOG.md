@@ -1,5 +1,22 @@
 # What's new
 
+## 0.10.2 (December 2026)
+**Integrate: results that change.** Please combine your datasets again if you used an earlier version:
+- **All nearby peaks of a gene count together.** Their reads are added up and tested as one, so one small peak no longer speaks for the gene (methylation: the reads of all linked regions). Promoter only, nearest, largest change and mean are still choices in the setup. Genes with regions going up and others going down are counted, and the table shows both numbers.
+- **Motifs** use the same cut-off as the Motifs page: a match that random DNA gives in 1 of 10,000 positions.
+- **TF network**: TFs come first when their target genes change more often than other genes near changed peaks with the same number of peaks, not when their motif is common. The page says so when no TF stands out.
+- **Chromatin states**: a region changes state only when a mark changes significantly there. A peak that was just missed in one condition no longer counts.
+- **Enhancer-gene correlation** needs 8 paired samples. Below that, the table shows whether the element and the gene change in the same direction.
+- **Opposite comparisons** (liver vs forebrain with forebrain vs liver) are turned round automatically, with a note.
+
+**New**
+- **More than by chance?** Overlaps show how many genes or regions were measured in every dataset and how many shared changes you would expect by chance.
+- The page opens on *Summary*.
+- **Example data**: ATAC and H3K27ac keep their background signal. Before, peaks of one tissue had no reads at all in the other, which gave huge fold changes.
+
+**Fixed**
+- A comparison that was run again under the same name with other settings is used at once; Integrate kept the old one.
+
 ## 0.10.1 (December 2026)
 **Results that change.** The defaults of several pages are stricter or fairer. Please re-run these analyses if you used 0.10.0:
 - **TF and pathway activity**: the p-value takes into account that the targets of a TF move together. Far fewer false hits; the scores are the same.

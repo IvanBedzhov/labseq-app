@@ -171,6 +171,9 @@ class Combined:
     gene_tables: dict[str, pd.DataFrame] = field(default_factory=dict)
     table: pd.DataFrame | None = None  # one row per gene (upper-case symbol)
     conds: tuple[str, str] = ("test", "reference")
+    gene_res: dict[str, Any] = field(default_factory=dict)  # per dataset: the test on all peaks of a gene together
+    how: str = "sum"  # which peaks speak for a gene, see IG.PEAK_CHOICES
+    turned: list[str] = field(default_factory=list)  # labels of the datasets whose comparison was turned round
 
     @property
     def chrom(self) -> list[Pick]:
@@ -198,20 +201,40 @@ def _short_labels(srcs: dict[str, Source], keys: list[str]) -> dict[str, str]:
     return out
 
 
+def gene_table(comb: Combined, p: Pick, how: str) -> pd.DataFrame:
+    """One row per gene for a chromatin or methylation dataset (see IG.gene_changes)."""
+    links = comb.links[p.key]
+    g = IG.gene_changes(p.res.table, links, p.alpha, p.lfc, how)
+    if how != "sum":
+        return g
+    if p.key not in comb.gene_res:
+        comb.gene_res[p.key] = IG.gene_test(p.res, p.cd, links)
+    r = comb.gene_res[p.key]
+    if r is not None:
+        t = r.table.reindex(g.index)
+        g["lfc"], g["padj"] = t["log2FoldChange"], t["padj"]
+    return g[g["lfc"].notna()]
+
+
 def combine(ws: Workspace, setup: dict) -> Combined:
     srcs = sources(ws)
     keys = [k for k in setup["picks"] if k in srcs and setup["comparisons"].get(k) in srcs[k].results]
     labels = _short_labels(srcs, keys)
-    picks = []
+    picks, turned = [], []
+    first = srcs[keys[0]].results[setup["comparisons"][keys[0]]] if keys else None
     for k in keys:
         s = srcs[k]
         res = s.results[setup["comparisons"][k]]
+        if IG.is_opposite(first, res):
+            res = IG.flipped(res)
+            turned.append(labels[k])
         a, lf = setup["cuts"].get(k, (res.settings.alpha, res.settings.lfc_threshold))
         picks.append(Pick(k, s.kind, labels[k], setup["comparisons"][k], res, s.cd, float(a), float(lf),
                           setup.get("marks", {}).get(k, ""), str(res.settings.target), str(res.settings.reference)))
     model = next((p.cd.genes for p in picks if p.cd is not None and p.cd.genes is not None), None)
     genes = model.genes if model is not None else None
-    comb = Combined(picks, genes, model, conds=tuple(setup.get("conds", ("test", "reference"))))
+    comb = Combined(picks, genes, model, conds=tuple(setup.get("conds", ("test", "reference"))),
+                    how=setup.get("how", "sum"), turned=turned)
     if genes is None:
         return comb
     mode = setup.get("link", "nearest")
@@ -220,7 +243,9 @@ def combine(ws: Workspace, setup: dict) -> Combined:
         if reg is None:
             continue
         comb.links[p.key] = IG.peak_gene_links(reg.loc[reg.index.intersection(p.res.table.index)], genes, mode)
-        comb.gene_tables[p.key] = IG.gene_changes(p.res.table, comb.links[p.key], p.alpha, p.lfc)
+        if comb.how == "sum":
+            comb.gene_res[p.key] = IG.gene_test(p.res, p.cd, comb.links[p.key])
+        comb.gene_tables[p.key] = gene_table(comb, p, comb.how)
     cols = {}
     names = pd.Series(dtype=str)
     if comb.rna is not None:
@@ -239,6 +264,7 @@ def combine(ws: Workspace, setup: dict) -> Combined:
         cols[f"{p.label} padj"] = g["padj"]
         cols[f"{p.label} call"] = IG.call(g["lfc"], g["padj"].fillna(1), p.alpha, p.lfc)
         cols[f"{p.label} peaks"] = g["n_peaks"]
+        cols[f"{p.label} peaks up / down"] = g["n_up"].astype(int).astype(str) + " / " + g["n_down"].astype(int).astype(str)
     t = pd.DataFrame(cols)
     t.insert(0, "gene_name", names.reindex(t.index))
     calls = [c for c in t.columns if c.endswith(" call")]
@@ -250,7 +276,9 @@ def combine(ws: Workspace, setup: dict) -> Combined:
 
 def _cached(ws: Workspace, setup: dict) -> Combined:
     sig = hashlib.md5(repr(sorted((k, repr(v)) for k, v in setup.items())).encode()).hexdigest()
-    srcs_sig = tuple((k, tuple(s.results)) for k, s in sources(ws).items())
+    # a comparison that was run again keeps its name
+    srcs_sig = tuple((k, tuple((n, id(r), repr(r.settings)) for n, r in s.results.items()))
+                     for k, s in sources(ws).items())
     cache = ws.cache.setdefault("integration", {})
     key = (sig, srcs_sig)
     if key not in cache:
@@ -294,14 +322,16 @@ class Integrate(Module):
             c = st.columns([5, 1])
             c[0].markdown("**Combined:** " + " · ".join(f"{p.label} ({p.comparison})" for p in comb.picks))
             c[0].caption(f"Peak-gene link: {IG.LINK_MODES.get(setup.get('link'), '')}. Conditions: "
-                         f"{comb.conds[0]} vs {comb.conds[1]}.")
+                         f"{comb.conds[0]} vs {comb.conds[1]}. "
+                         f"A gene's peaks: {IG.PEAK_CHOICES[comb.how].lower()}."
+                         + (f" Turned round to match: {', '.join(comb.turned)}." if comb.turned else ""))
             if c[1].button("Edit selection", icon=":material/edit:", key="ig_edit", width="stretch"):
                 setup["done"] = False
                 st.rerun()
         if comb.genes is None:
             ui.problem("None of the chromatin datasets has gene models, so peaks can't be linked to genes. Add a GTF "
                        "or pick a built-in genome on the chromatin Import page.")
-        names = ["Overlaps", "FC vs FC", "Profiles", "Gene cards", "Summary", "TF network", "Activator / repressor",
+        names = ["Summary", "Overlaps", "FC vs FC", "Profiles", "Gene cards", "TF network", "Activator / repressor",
                  "Enhancer-gene links", "Chromatin states"]
         tabs = dict(zip(names, ui.tabs(names, key="ig_tabs"), strict=True))
         for n, fn in (("Overlaps", self._overlaps), ("FC vs FC", self._fc), ("Profiles", self._profiles),
@@ -411,6 +441,8 @@ class Integrate(Module):
             else:
                 st.markdown(":orange[●] **Genome:** could not be checked for every dataset "
                             "(own GTF or gene IDs without a known prefix). Make sure they are the same.")
+            turn = [k for k in picks if IG.is_opposite(res[picks[0]], res[k])]
+            res = {k: IG.flipped(r) if k in turn else r for k, r in res.items()}
             tests = {k: str(r.settings.target) for k, r in res.items()}
             refs = {k: str(r.settings.reference) for k, r in res.items()}
             same = len({v.lower() for v in tests.values()}) == 1 and len({v.lower() for v in refs.values()}) == 1
@@ -418,6 +450,10 @@ class Integrate(Module):
                 st.markdown(f":green[●] **Conditions:** every comparison is **{next(iter(tests.values()))} vs "
                             f"{next(iter(refs.values()))}**.")
                 conds = (next(iter(tests.values())), next(iter(refs.values())))
+                if turn:
+                    st.markdown(":green[●] **Direction:** " + ", ".join(srcs[k].label for k in turn) + " was compared "
+                                f"the other way round ({conds[1]} vs {conds[0]}). It is turned round here, so that up "
+                                f"means more in {conds[0]} everywhere.")
             else:
                 st.markdown(":orange[●] **Conditions:** the comparisons use different names. Check they mean the "
                             "same and give the shared names:")
@@ -432,9 +468,12 @@ class Integrate(Module):
                     ok = False
                 conds = (t_name, r_name)
             pairs = self._pairing(ws, srcs, picks, res)
+            most = max((sum(x.startswith(f"{k}|") for x in pairs) for k in picks), default=0)
             if pairs:
                 st.markdown(f":green[●] **Samples:** {len(pairs)} paired samples (same replicate in each dataset) "
-                            "found by condition and replicate number. Used for enhancer-gene correlation.")
+                            "found by condition and replicate number."
+                            + (" Used for enhancer-gene correlation." if most >= IG.MIN_PAIRS else
+                               f" Too few for enhancer-gene correlation, which needs {IG.MIN_PAIRS}."))
                 use_pairs = st.toggle("These samples come from the same biological replicates", value=bool(
                     saved.get("pairs")), key="ig_pairs")
             else:
@@ -447,6 +486,12 @@ class Integrate(Module):
             modes = list(IG.LINK_MODES)
             link = st.radio("Link peaks to genes by", modes, format_func=IG.LINK_MODES.get, horizontal=True,
                             index=modes.index(saved.get("link", "nearest")), key="ig_link")
+            hows = list(IG.PEAK_CHOICES)
+            how = st.selectbox("When a gene has several peaks, use", hows, format_func=IG.PEAK_CHOICES.get,
+                               index=hows.index(saved.get("how", "sum")), key="ig_how",
+                               help="Added together: the reads of all linked peaks are summed and tested as one, so "
+                                    "many small changes count and a weak peak cannot speak for the gene. The other "
+                                    "choices let one peak stand for the gene.")
             cuts, marks = {}, {}
             cols = st.columns(len(picks))
             for c, k in zip(cols, picks, strict=True):
@@ -470,7 +515,7 @@ class Integrate(Module):
                                                 "promoter).")
         if st.button("Combine", type="primary", icon=":material/merge_type:", disabled=not ok, key="ig_go"):
             ws.store("integration")["setup"] = {"picks": picks, "comparisons": comps, "cuts": cuts, "marks": marks,
-                                                "link": link, "conds": conds, "pairs": pairs if use_pairs else {},
+                                                "link": link, "how": how, "conds": conds, "pairs": pairs if use_pairs else {},
                                                 "done": True}
             ws.ui["visited_integrate"] = True
             st.rerun()
@@ -569,6 +614,10 @@ class Integrate(Module):
                                        "methylation hyper = more, hypo = less methylated). "
                                        "Click a bar to list its regions.")
                 self._save_intersection(ws, inter, union, comb, "regions", ev)
+                self._chance(IG.region_calls({
+                    p.label: (p.cd.consensus.loc[p.cd.consensus.index.intersection(p.res.table.index)],
+                              IG.call(p.res.table["log2FoldChange"], p.res.table["padj"].fillna(1), p.alpha, p.lfc))
+                    for p in comb.chrom}), "regions", "ig_ch_reg")
         if comb.table is not None and len(comb.table):
             calls = [c for c in comb.table.columns if c.endswith(" call")]
             sets = {}
@@ -590,6 +639,7 @@ class Integrate(Module):
                                caption="Chromatin datasets count the genes linked to a changed peak. Click a bar to "
                                        "list its genes.")
                 self._save_intersection(ws, inter, None, comb, "genes", ev)
+                self._chance(self._call_table(comb), "genes", "ig_ch_gen")
             else:
                 ui.problem("Fewer than two sets of changed genes with these cut-offs.")
 
@@ -784,8 +834,8 @@ class Integrate(Module):
             t1 = f"{name}: {pair}"
             ui.figure(ws, "ig_card_arrows", IP.gene_arrows(rows, name, t1), lambda: IP.s_gene_arrows(rows, name, t1),
                       section=SECTION, title=f"{name} in every dataset",
-                      caption="Right (red) = more in " + comb.conds[0] + ". Peaks and methylation: the linked region "
-                              "with the largest change. * p < 0.05, ** p < 0.01, *** p < 0.001 (adjusted). Bars stop "
+                      caption="Right (red) = more in " + comb.conds[0] + ". Peaks and methylation: "
+                              f"{IG.PEAK_CHOICES[comb.how].lower()}. * p < 0.05, ** p < 0.01, *** p < 0.001 (adjusted). Bars stop "
                               "at log2FC 6; the number is the real value.")
         with c[1]:
             if panels:
@@ -866,6 +916,7 @@ class Integrate(Module):
             col = f"{p.label} log2FC"
             v = float(t.loc[sym, col]) if col in t.columns and pd.notna(t.loc[sym, col]) else np.nan
             d = dict(dataset=p.label, kind=p.kind, lfc=v, padj=np.nan, call="", note="", missing="", peak=None,
+                     n_peaks=0, mixed=False,
                      distance=np.nan, ref_mean=np.nan, test_mean=np.nan,
                      unit="% methylation" if p.kind == "meth" else "log2FC")
             out.append(d)
@@ -879,7 +930,10 @@ class Integrate(Module):
                 g = comb.gene_tables[p.key].loc[sym]
                 row = d["peak"] = g["peak"]
                 d["distance"] = float(g["distance"])
+                d["n_peaks"], d["mixed"] = int(g["n_peaks"]), bool(g["n_up"] and g["n_down"])
             norm, smp = p.res.normalized, p.res.samples
+            if comb.gene_res.get(p.key) is not None and comb.how == "sum":
+                row, norm = sym, comb.gene_res[p.key].normalized
             if norm is not None and row in norm.index and p.res.settings.factor in smp:
                 grp = smp[p.res.settings.factor].astype(str).reindex(norm.columns)
                 d["ref_mean"] = float(norm.loc[row, (grp == p.ref).to_numpy()].mean())
@@ -939,11 +993,15 @@ class Integrate(Module):
                 continue
             row = IG.rna_by_symbol(p.res.table)["gene_id"].get(sym) if p.kind == "rna" else d["peak"]
             norm = p.res.normalized
+            added = p.kind != "rna" and comb.how == "sum" and comb.gene_res.get(p.key) is not None
+            if added:
+                row, norm = (sym if d["peak"] is not None else None), comb.gene_res[p.key].normalized
             if row is None or norm is None or row not in norm.index or f not in p.res.samples:
                 continue
             grp = p.res.samples[f].astype(str).reindex(norm.columns)
             v = norm.loc[row][[*grp.index[grp == p.ref], *grp.index[grp == p.test]]]
-            out.append(dict(title=p.label if p.kind == "rna" else f"{p.label} peak", unit="normalised reads", values=v,
+            out.append(dict(title=p.label if p.kind == "rna" else f"{p.label} " + (
+                "peaks" if added and d["n_peaks"] > 1 else "peak"), unit="normalised reads", values=v,
                             groups=grp[v.index]))
         return out
 
@@ -954,7 +1012,7 @@ class Integrate(Module):
         for p in comb.picks:
             d = by[p.label]
             v, call = d["lfc"], d["call"]
-            at = "" if d["peak"] is None else f", {self._where(d['distance'])}"
+            at = "" if d["peak"] is None else f", {self._from(comb, d)}"
             if np.isnan(v):
                 bits.append(f"{p.label}: no data ({d['missing']})")
             elif call and p.kind == "meth":
@@ -977,10 +1035,12 @@ class Integrate(Module):
                 end = (" Chromatin and expression point the same way, as expected for a gene "
                        + ("activated" if rna["call"] == "up" else "repressed") + " through its regulatory regions.")
             else:
-                who = "; ".join(f"the {d['dataset']} peak {self._where(d['distance'])} has {word[d['call']]} signal"
+                who = "; ".join(f"the {d['dataset']} peak {self._where(d['distance'])} has {word[d['call']]} signal" if comb.how != "sum" or d["n_peaks"] < 2
+                                else f"the {d['dataset']} peaks nearby have {word[d['call']]} signal together"
                                 for d in against)
                 end = f" They do not all agree: expression goes {rna['call']}, but {who}."
-                far = [d for d in against if abs(d["distance"]) > 10_000]
+                alone = comb.how not in ("sum", "mean")
+                far = [d for d in against if abs(d["distance"]) > 10_000 and (alone or d["n_peaks"] < 2)]
                 weak = [d for d in against if max(np.nan_to_num(d["ref_mean"]), np.nan_to_num(d["test_mean"])) < 10]
                 if len(far) == len(against):
                     end += " A peak that far away may belong to another gene, so this is weak evidence."
@@ -993,6 +1053,13 @@ class Integrate(Module):
             else:
                 end += " Methylation and expression change in the same direction (common in gene bodies)."
         return f"**{name}**, {comb.conds[0]} compared with {comb.conds[1]}: " + "; ".join(bits) + "." + end
+
+    @classmethod
+    def _from(cls, comb: Combined, d: dict) -> str:
+        """Which region(s) the value of a dataset comes from, in words."""
+        if comb.how in ("sum", "mean") and d["n_peaks"] > 1:
+            return f"{d['n_peaks']} nearby regions together" + (", some up and some down" if d["mixed"] else "")
+        return cls._where(d["distance"])
 
     @staticmethod
     def _where(distance: float) -> str:
@@ -1020,7 +1087,7 @@ class Integrate(Module):
             reg = p.cd.consensus.loc[p.cd.consensus.index.intersection(sub["peak"])]
             s_, idx = MO.region_sequences(seqs, reg, None)
             motifs = MO.motifs_for(default_tax(p.cd))
-            hits = MO.best_hits(s_, motifs, 0.9)
+            hits = MO.best_hits(s_, motifs)
         except (OSError, ValueError) as e:
             st.caption(f"Motifs could not be scanned ({e}).")
             return
@@ -1098,13 +1165,50 @@ class Integrate(Module):
         for col, p in zip(c, comb.picks, strict=False):
             calls = t[f"{p.label} call"] if f"{p.label} call" in t.columns else pd.Series(dtype=str)
             col.metric(p.label, f"{int((calls == 'up').sum())} ↑ / {int((calls == 'down').sum())} ↓")
-        c[-1].metric("Changed in all", f"{int((t['changed in'] >= n).sum()):,}")
+        tab, meas = IG.chance_overlap(self._call_table(comb))
+        both = tab[tab["datasets"] == n]
+        c[-1].metric("Changed in all", f"{int(both['observed'].sum()):,} of {meas:,}",
+                     help="Of the genes measured in every dataset, those that change in all of them.")
+        if meas:
+            st.caption(f"{meas:,} genes are measured in every dataset. {int(both['observed'].sum()):,} of them change in "
+                       f"all {n}; {both['expected'].sum():.0f} would by chance, if the datasets had nothing to do with "
+                       "each other.")
+        mixed = {p.label: int(((g["n_up"] > 0) & (g["n_down"] > 0)).sum()) for p in comb.chrom
+                 if (g := comb.gene_tables.get(p.key)) is not None and len(g)}
+        if any(mixed.values()):
+            st.caption("Genes with regions going up and others going down: " + ", ".join(
+                f"{k} {v:,}" for k, v in mixed.items()) + ". Their column 'peaks up / down' in the table shows both.")
         with ui.guarded("Changes across datasets"):
             self._change_heat(ws, comb)
         st.dataframe(t, width="stretch", height=320)
         ui.table_download(t, "integrated genes", "ig_sum_tbl")
         st.markdown("**Motifs in regions changing in all chromatin datasets**")
         self._both_motifs(ws, comb)
+
+    @staticmethod
+    def _call_table(comb: Combined) -> pd.DataFrame:
+        """Genes x datasets: 'up', 'down' or '', missing where a dataset has no value for the gene."""
+        t = comb.table
+        return pd.DataFrame({p.label: t[f"{p.label} call"].where(t[f"{p.label} log2FC"].notna()) for p in comb.picks
+                             if f"{p.label} call" in t})
+
+    @staticmethod
+    def _chance(calls: pd.DataFrame, what: str, key: str) -> None:
+        """Observed overlaps next to the number expected by chance."""
+        tab, n = IG.chance_overlap(calls)
+        tab = tab[tab["datasets"] >= 2]
+        with st.expander(f"More than by chance? ({n:,} {what} measured in every dataset)", icon=":material/casino:"):
+            if tab.empty:
+                st.caption(f"No {what} changed in two or more datasets among those measured in every dataset.")
+                return
+            st.caption(f"Only {what} measured in every dataset count here, so the numbers are smaller than in the plot. "
+                       "Each row is exactly that combination, with no change in the other datasets. Expected: how many "
+                       "there would be if the datasets changed independently of each other. A ratio near 1 means the "
+                       "overlap says nothing.")
+            st.dataframe(tab, hide_index=True, width="stretch",
+                         column_config={"expected": st.column_config.NumberColumn(format="%.1f"),
+                                        "ratio": st.column_config.NumberColumn("times chance", format="%.1f")})
+            ui.table_download(tab, f"overlap against chance {what}", key, index=False)
 
     # ---------------------------------------------------------- heatmap of the changes across datasets
     HEAT_GENES = {"top": "Changed in most datasets", "own": "My genes (type or paste)", "list": "A saved gene list",
@@ -1130,14 +1234,13 @@ class Integrate(Module):
             links = comb.links.get(p.key)
             if links is None or links.empty:
                 continue
-            g = comb.gene_tables[p.key] if how == "strongest" else IG.gene_changes(p.res.table, links, p.alpha, p.lfc,
-                                                                                   how)
+            g = comb.gene_tables[p.key] if how == comb.how else gene_table(comb, p, how)
             reg = p.cd.consensus
             what = "region" if p.kind == "meth" else "peak"
             notes = []
-            for pk, dist, k in zip(g["peak"], g["distance"], g["n_peaks"], strict=True):
-                if how == "mean":
-                    notes.append(f"mean of {int(k)} {what}{'s' if k != 1 else ''}")
+            for pk, dist, k, u, w in zip(g["peak"], g["distance"], g["n_peaks"], g["n_up"], g["n_down"], strict=True):
+                if how in ("mean", "sum") and k > 1:
+                    notes.append(f"{'mean' if how == 'mean' else 'sum'} of {int(k)} {what}s: {int(u)} up, {int(w)} down")
                     continue
                 at = f"{reg.at[pk, 'chrom']}:{int(reg.at[pk, 'start']):,}-{int(reg.at[pk, 'end']):,}" \
                     if pk in reg.index else str(pk)
@@ -1219,6 +1322,7 @@ class Integrate(Module):
             use = c[0].multiselect("Datasets, in this order", list(by), default=list(by), key="ig_sum_sets")
             how = c[1].selectbox("For ATAC, ChIP and methylation use", list(IG.PEAK_CHOICES),
                                  format_func=IG.PEAK_CHOICES.get, key="ig_sum_peak",
+                                 index=list(IG.PEAK_CHOICES).index(comb.how),
                                  help="A gene can have several linked peaks or regions. Hover a cell to see which one "
                                       "is shown and how far it is from the gene.")
             own = c[2].selectbox("Colour range", ["own", "same"], key="ig_sum_range",
@@ -1339,7 +1443,7 @@ class Integrate(Module):
             seqs = _sequences(p0.cd.genome_fasta)
             tax = default_tax(p0.cd)
             res = ui.long_task("Scanning motifs", MO.motif_enrichment, seqs, reg, MO.motifs_for(tax), 200,
-                               p0.cd.consensus, 2, 0.85, 2000, 0, "Changed in all datasets", estimate=40)
+                               p0.cd.consensus, 2, MO.MATCH_P, 2000, 0, "Changed in all datasets", estimate=40)
             res.settings["tax"] = tax
             ws.store(f"motifs@{p0.key}")[f"Integration: changed in all ({tax})"] = res
             st.session_state["ig_mo_res"] = True
@@ -1425,7 +1529,7 @@ class Integrate(Module):
                     continue
                 tax = default_tax(p.cd)
                 r = ui.long_task(f"Scanning motifs in {p.label}", MO.motif_enrichment, _sequences(p.cd.genome_fasta),
-                                 reg, MO.motifs_for(tax), 200, p.cd.consensus, 2, 0.85, 2000, 0,
+                                 reg, MO.motifs_for(tax), 200, p.cd.consensus, 2, MO.MATCH_P, 2000, 0,
                                  f"Changed in {p.label}", estimate=40)
                 r.settings["tax"] = tax
                 ws.store(f"motifs@{p.key}")[f"Integration: changed in {p.label} ({tax})"] = r
@@ -1512,8 +1616,10 @@ class Integrate(Module):
         """The motif result to start with: the latest one of changed peaks, else the latest."""
         return next((r for r in reversed(results) if not r.startswith("All consensus")), results[-1])
 
-    def _net_edges(self, ws, comb: Combined, p, rn: str, n_tf: int, direction: str) -> pd.DataFrame | None:
-        """Edges TF -> gene for one chromatin dataset (motif scan of its changed peaks is cached)."""
+    def _net_edges(self, ws, comb: Combined, p, rn: str, n_tf: int, direction: str
+                   ) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+        """Edges TF -> gene for one chromatin dataset (motif scan of its changed peaks is cached), and how much more
+        often the TFs' target genes change than other genes near changed peaks."""
         from labseq.analysis import motifs as MO
         from labseq.modules.chrom_motifs import _sequences
 
@@ -1523,16 +1629,17 @@ class Integrate(Module):
             return None
         reg = self._sig_regions(p, "both" if direction == "changed" else direction)
         if reg.empty:
-            return pd.DataFrame(columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
+            return pd.DataFrame(columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"]), pd.DataFrame()
         by = {m.label: m for m in MO.motifs_for(None)}
-        ck = (p.key, rn, tuple(top), direction, len(reg))
+        ck = (p.key, rn, tuple(top), hash(tuple(reg.index)))
         cache = ws.cache.setdefault("ig_net", {})
         if ck not in cache:
             seqs = _sequences(p.cd.genome_fasta)
             s_, idx = MO.region_sequences(seqs, reg, 200)
-            hits = MO.best_hits(s_, [by[x] for x in top if x in by], 0.85)
+            hits = MO.best_hits(s_, [by[x] for x in top if x in by])
             cache[ck] = pd.DataFrame(hits, index=idx, columns=[x.rsplit(" (", 1)[0] for x in top if x in by])
-        return IG.tf_edges(cache[ck], comb.links[p.key], comb.rna.res.table, comb.rna.alpha, comb.rna.lfc)
+        args = cache[ck], comb.links[p.key], comb.rna.res.table, comb.rna.alpha, comb.rna.lfc
+        return IG.tf_edges(*args), IG.tf_ranking(*args)
 
     def _network(self, ws, comb: Combined, setup) -> None:
         if comb.rna is None:
@@ -1577,13 +1684,14 @@ class Integrate(Module):
             ui.note(f"The motifs come from **all** peaks of {', '.join(general)}, so they are typical of the tissue "
                     "rather than of the change. For motifs behind the change, run a motif search on the changed peaks "
                     "(Motifs page, or 'Find motifs' in the Summary tab).")
-        parts = []
+        parts, ranks = [], []
         for x in picks:
             e = self._net_edges(ws, comb, x, rns[x.key], int(n_tf), direction)
             if e is None:
                 st.caption(f"{x.label}: no significantly enriched motifs in '{rns[x.key]}'.")
                 continue
-            parts.append(e.assign(dataset=x.label))
+            parts.append(e[0].assign(dataset=x.label))
+            ranks.append(e[1])
         edges = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
         if edges.empty:
             ui.problem("No changed gene is linked to a changed peak with these motifs. Choose more TFs, or loosen the cut-offs in the setup above.")
@@ -1591,7 +1699,8 @@ class Integrate(Module):
 
         with more:
             f = st.columns([1.2, 1.2, 2, 2, 1.2], vertical_alignment="bottom")
-        top_n = f[0].number_input("Top TFs", 2, 60, 12, key="ig_net_top", help="TFs with most target genes.")
+        top_n = f[0].number_input("Top TFs", 2, 60, 12, key="ig_net_top", help="TFs whose target genes change more often than "
+                                "expected come first.")
         min_pk = f[1].number_input("Min peaks per link", 1, 20, 1, key="ig_net_minpk")
         only_expr = f[2].toggle("Only expressed TFs", True, key="ig_net_expr",
                                 help="Leaves out TFs with fewer than 10 normalised reads on average in the RNA-seq "
@@ -1618,13 +1727,24 @@ class Integrate(Module):
             edges, nodes_t = IG.group_similar_tfs(edges, info, {m.name: m.family for m in MO.motifs_for(None)})
         else:
             edges = edges.assign(tf=edges["tf"].astype(str).map(info["symbol"]))
-            nodes_t = info.reset_index(drop=True).assign(tf=info["symbol"].to_numpy(), similar="")
+            nodes_t = info.reset_index(drop=True).assign(tf=info["symbol"].to_numpy(), similar="", motif=info.index)
         nodes_t = nodes_t.drop_duplicates("tf").set_index("tf")
+        # drivers first: TFs whose targets change more often than other genes near changed peaks
+        rank = pd.concat(ranks).sort_values("pvalue")
+        rank = rank[~rank.index.duplicated()].reindex(nodes_t["motif"]).set_axis(nodes_t.index)
+        rank = rank.sort_values("pvalue", kind="stable")
+        drivers = list(rank.index[(rank["padj"] < 0.05)])
+        if drivers:
+            st.caption(f":green[●] The target genes of {', '.join(drivers[:8])}{' …' if len(drivers) > 8 else ''} change "
+                       "more often than other genes near changed peaks (adjusted p < 0.05).")
+        else:
+            st.caption(":orange[●] No TF stands out: genes with a motif in their changed peaks do not change more often "
+                       "than genes without it. The network shows possible links, not likely drivers.")
 
         # focus (a click on a TF in the network sets it)
         all_e = IG.collapse_edges(IG.filter_edges(edges, None, targets, int(min_pk)))
         nxt = st.session_state.pop("ig_net_focus_next", None)
-        tf_opts = list(IG.hub_table(all_e)["tf"]) if len(all_e) else []
+        tf_opts = [x for x in rank.index if x in set(all_e["tf"])] if len(all_e) else []
         g_opts = sorted(all_e["gene"].astype(str).unique()) if len(all_e) else []
         opts = ["(none)"] + [f"TF: {t_}" for t_ in tf_opts] + [f"Gene: {g_}" for g_ in g_opts]
         if nxt in opts:
@@ -1642,7 +1762,7 @@ class Integrate(Module):
         ftf = focus[4:] if focus.startswith("TF: ") else None
         fgene = focus[6:] if focus.startswith("Gene: ") else None
         draw = IG.collapse_edges(IG.filter_edges(edges, int(top_n), targets, int(min_pk), focus_tf=ftf,
-                                                 focus_gene=fgene))
+                                                 focus_gene=fgene, order=list(rank.index)))
         if draw.empty:
             ui.problem("Nothing left with these filters: lower 'Min peaks per link' or show both directions.")
             return
@@ -1710,6 +1830,10 @@ class Integrate(Module):
 
         # tables + export
         hubs = IG.hub_table(draw)
+        hubs = hubs.set_index("tf").loc[[x for x in rank.index if x in set(hubs["tf"])]].reset_index()
+        hubs.insert(1, "adjusted p", hubs["tf"].map(rank["padj"]))
+        hubs.insert(2, "% changed with motif", hubs["tf"].map(rank["changed"]))
+        hubs.insert(3, "% changed without", hubs["tf"].map(rank["others"]))
         hubs["module"] = hubs["tf"].map(mod_of)
         hubs["similar motifs"] = hubs["tf"].map(nodes_t["similar"])
         hubs["TF expression log2FC"] = hubs["tf"].map(tf_lfc)
@@ -1717,9 +1841,13 @@ class Integrate(Module):
         hubs["TF RNA"] = hubs["tf"].map(nodes_t["status"])
         with st.expander("Hub TFs, links and export", expanded=False):
             st.dataframe(hubs, hide_index=True, width="stretch",
-                         column_config={"TF expression log2FC": st.column_config.NumberColumn(format="%.2f"),
+                         column_config={"adjusted p": st.column_config.NumberColumn(format="%.2g"),
+                                        "% changed with motif": st.column_config.NumberColumn(format="%.0f"),
+                                        "% changed without": st.column_config.NumberColumn(format="%.0f"),
+                                        "TF expression log2FC": st.column_config.NumberColumn(format="%.2f"),
                                         "TF mean count": st.column_config.NumberColumn(format="%.0f")})
-            st.caption("A TF whose own gene also changes is a stronger candidate driver. Similar motifs: other TFs of "
+            st.caption("Order: TFs whose target genes change more often than genes near changed peaks without the motif, "
+                       "compared between genes with the same number of peaks. A TF whose own gene also changes is a stronger candidate driver. Similar motifs: other TFs of "
                        "the family that fit the same sites.")
             ui.table_download(draw, "TF target edges", "ig_net_tbl")
             nodes, e_tab = IG.network_tables(draw)
@@ -1771,7 +1899,7 @@ class Integrate(Module):
         reg = self._beta_regions(p, which)
         if reg is None or len(reg) < 20:
             return None
-        ck = (p.key, which, int(dist_kb), len(reg), comb.rna.key, comb.rna.alpha, comb.rna.lfc)
+        ck = (p.key, p.comparison, p.test, which, int(dist_kb), len(reg), comb.rna.key, comb.rna.alpha, comb.rna.lfc)
         cache = ws.cache.setdefault("ig_beta", {})
         if ck not in cache:
             links = IG.rp_links(reg, comb.genes, int(dist_kb) * 1000)
@@ -2025,8 +2153,8 @@ class Integrate(Module):
             ui.problem("No enhancer-gene link is above the threshold. Lower 'Minimum ABC score'.")
             return
         pairs = setup.get("pairs") or {}
-        if pairs and comb.rna is not None and ws.counts is not None:
-            sp = {k.split("|", 1)[1]: v for k, v in pairs.items() if k.split("|", 1)[0] == base.key}
+        sp = {k.split("|", 1)[1]: v for k, v in pairs.items() if k.split("|", 1)[0] == base.key}
+        if len(sp) >= IG.MIN_PAIRS and comb.rna is not None and ws.counts is not None:
             expr = comb.rna.res.normalized.copy()
             names = comb.rna.res.table["gene_name"].astype(str).str.upper()
             expr.index = names.reindex(expr.index).fillna(pd.Series(expr.index, index=expr.index)).to_numpy()
@@ -2035,13 +2163,25 @@ class Integrate(Module):
             st.caption(f"Correlation: Pearson r across {len(sp)} paired samples between the element's signal and the "
                        "gene's expression.")
         else:
-            st.caption("No paired samples: only the ABC score is shown (pair samples in the setup to add a "
-                       "correlation across samples).")
+            st.caption(f"No correlation across samples: it needs {IG.MIN_PAIRS} paired samples, and there are {len(sp)}. "
+                       "With fewer, most links look strongly correlated by chance. The table shows instead whether the "
+                       "element and the gene change in the same direction.")
         g_lfc = comb.table[f"{comb.rna.label} log2FC"] if comb.rna is not None else None
         if g_lfc is not None:
             links["RNA log2FC"] = g_lfc.reindex(links["sym"]).to_numpy()
+            g_call = comb.table[f"{comb.rna.label} call"].reindex(links["sym"]).fillna("").to_numpy()
+            bt = base.res.table
+            e_call = IG.call(bt["log2FoldChange"], bt["padj"].fillna(1), base.alpha, base.lfc).reindex(
+                links["peak"]).fillna("").to_numpy()
+            links["direction"] = np.select([(g_call == "") | (e_call == ""), g_call == e_call],
+                                           ["not both changed", "same"], "opposite")
         dist = links[links["kind"] == "distal"]
-        c = st.columns(3)
+        c = st.columns(4)
+        if "direction" in dist:
+            n_ = dist["direction"].value_counts()
+            c[3].metric("Same direction", f"{int(n_.get('same', 0)):,} of {int(n_.get('same', 0) + n_.get('opposite', 0)):,}",
+                        help="Distal links where element and gene both change significantly: how many change the same "
+                             "way.")
         c[0].metric("Element-gene links", f"{len(links):,}")
         c[1].metric("Distal (enhancer) links", f"{len(dist):,}")
         c[2].metric("Genes with an enhancer", f"{dist['sym'].nunique():,}")
@@ -2124,11 +2264,13 @@ class Integrate(Module):
         if all(len(r) == 0 for v in present.values() for r in v.values()):
             ui.problem("The states are built from the peaks of each sample, and none are loaded: add the peak files on the chromatin Import page.")
             return
-        ck = (tuple((k, tuple(len(r) for r in v.values())) for k, v in present.items()), naming, frac)
+        changed = {f"{p.label} [{marks.get(p.key) or 'Other'}]": self._sig_regions(p) for p in comb.chrom}
+        ck = (tuple((k, tuple(len(r) for r in v.values())) for k, v in present.items()), naming, frac,
+              tuple(len(r) for r in changed.values()), comb.conds)
         cache = ws.cache.setdefault("ig_states_c", {})
         if ck not in cache:
             cache[ck] = ui.long_task("Calling chromatin states", IG.chromatin_states, present, comb.genes,
-                                     naming.startswith("Plain"), covered, estimate=10)
+                                     naming.startswith("Plain"), covered, changed, estimate=10)
         states = cache[ck]
         ws.cache["ig_states"] = states
         if all(mark_key == "OTHER" for mark_key in (IG.mark_key(m) for m in marks.values())) and \
@@ -2143,6 +2285,9 @@ class Integrate(Module):
         with c[1]:
             ch = trans[trans["from"] != trans["to"]]
             st.metric("Regions changing state", f"{int(ch['n'].sum()):,} of {len(states):,}")
+            if states["unsure"].any():
+                st.caption(f"In {int(states['unsure'].sum()):,} regions a peak was found in one condition only, but the "
+                           "mark does not change significantly there. It counts as present in both.")
             st.dataframe(ch.head(12), hide_index=True, width="stretch")
         min_n = st.slider("Hide transitions with fewer regions than", 0, 500, 20, 10, key="ig_st_min")
         tr = trans[trans["n"] >= min_n]

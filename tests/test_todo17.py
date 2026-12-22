@@ -268,7 +268,9 @@ def test_tf_network_tab_in_app(monkeypatch):
                 for k, tf in enumerate(["Hnf4a", "Foxa2", "Cebpa", "Neurod1"]) for i in range(k * 7, k * 7 + 15)
                 if i < len(de)]
         calls[p.key] = rn
-        return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
+        rank = pd.DataFrame({"genes": 15, "changed": 60.0, "others": 40.0, "odds": 2.0, "pvalue": [0.001, 0.2, 0.3, 0.4],
+                             "padj": [0.004, 0.4, 0.4, 0.4]}, index=["Foxa2", "Hnf4a", "Cebpa", "Neurod1"])
+        return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"]), rank
 
     monkeypatch.setattr(I.Integrate, "_net_edges", fake_edges)
     for k in ws.chrom:
@@ -291,6 +293,12 @@ MODULE.render(workspace())
     at.selectbox(key="ig_net_view").set_value("Network").run()
     for lay in ("hub", "ring"):
         at.selectbox(key="ig_net_layout").set_value(lay).run()
+        assert not at.exception, at.exception
+    # the TF whose targets change most comes first in the table and is named; ungrouped and unexpressed TFs work too
+    assert any("Foxa2" in c.value and "change more often" in c.value for c in at.caption)
+    assert next(d.value for d in at.dataframe if "% changed with motif" in d.value.columns)["tf"].iloc[0] == "Foxa2"
+    for k in ("ig_net_group", "ig_net_expr"):
+        at.toggle(key=k).set_value(False).run()
         assert not at.exception, at.exception
     at.selectbox(key="ig_net_focus").set_value("TF: Foxa2").run()
     assert not at.exception, at.exception
