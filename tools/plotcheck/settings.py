@@ -55,6 +55,7 @@ RUN = re.compile(r"^(Run\b.*|Find .*|Combine|Compute.*|Calculate.*|Build.*|Test 
 # ap_: the "Appearance" panel is the same code for every plot; SWEEP_LOOKS=1 tries it too
 SKIP = re.compile(r"(" + ("" if os.environ.get("SWEEP_LOOKS") else "^ap_|") + r"_dl_|download|_save|_path|_folder|_name$|_title$|_src$|_file)")
 OUT = K.OUT / "settings.jsonl"
+KEYS = re.compile(os.environ.get("SWEEP_KEYS", ""))  # try only the settings whose key matches
 MAX_S = float(os.environ.get("SWEEP_MAX_S", "300"))  # per page
 
 
@@ -154,7 +155,7 @@ def sweep(ws, mod: str, assay: str, name: str, before=None) -> list[dict]:
     while todo:
         kind, key, label = todo.pop(0)
         w = find(at, kind, key)
-        if key in seen or w is None or SKIP.search(key):
+        if key in seen or w is None or SKIP.search(key) or not KEYS.search(key):
             continue
         seen.add(key)
         if time.time() - t0 > MAX_S:
