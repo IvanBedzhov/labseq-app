@@ -91,6 +91,7 @@ def sc_overview(ws: Workspace) -> None:
 
     sd = SU.data(ws)
     st.title("Single-cell overview")
+    st.caption(f":material/new_releases: {SU.NEW}")
     todo = [k for k, v in ui.workflow_done(ws).items() if not v and k in ui.PAGES]
     if todo:
         c = st.columns([4, 1])

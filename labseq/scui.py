@@ -18,6 +18,9 @@ from labseq.core.workspace import Workspace
 
 BIG = 60_000  # cells from which calculations show the busy indicator with a Stop button
 MAX_PANELS = 6
+# shown until the pages have been tried on real files from a facility
+NEW = ("**Single cell is new, please check your results.** So far it was tested on made-up and simulated data only. Compare a few genes and cell "
+       "numbers with what you already know.")
 
 
 def data(ws: Workspace) -> C.SCData | None:
@@ -25,8 +28,8 @@ def data(ws: Workspace) -> C.SCData | None:
     return d if isinstance(d, C.SCData) else None
 
 
-def needs(ws: Workspace) -> C.SCData | None:
-    """The dataset shown, or a note on how to load one."""
+def needs(ws: Workspace, new: bool = True) -> C.SCData | None:
+    """The dataset shown, or a note on how to load one. ``new``: remind that these pages are new."""
     sd = data(ws)
     if sd is None:
         ui.note("Open a single-cell file first (or the example data).")
@@ -39,6 +42,8 @@ def needs(ws: Workspace) -> C.SCData | None:
         except C.SingleCellError as e:
             ui.problem(str(e), what="The single-cell file is needed for this page")
             return None
+    if new:
+        st.caption(f":material/new_releases: {NEW}")
     return sd
 
 

@@ -230,16 +230,19 @@ class CompareDE(Module):
     def _across(self, ws, store, names_all) -> None:
         c = st.columns([3, 1])
         picked = c[0].multiselect("Comparisons (columns)", list(store), default=list(store)[:6], key="cmp_mh_pick")
-        src = c[1].radio("Genes", ["Top DE genes", "My gene list"], key="cmp_mh_src")
+        mine = ui.paste_genes(ws, "cmp_mh_gl", names_all, note=ui.ONLY_YOURS)
+        src = c[1].radio("Genes", ["Top DE genes", "Saved list / pathway"], key="cmp_mh_src", disabled=bool(mine))
         if len(picked) < 2:
             st.info("Pick at least two comparisons.")
             return
-        if src == "Top DE genes":
+        if mine:
+            genes = mine
+        elif src == "Top DE genes":
             n = st.slider("Genes (most significant in any comparison)", 10, 500, 60, 10, key="cmp_mh_n")
             best = pd.concat([store[p].significant()["pvalue"] for p in picked]).groupby(level=0).min()
             genes = list(best.sort_values().index[: int(n)])
         else:
-            lists = ui.gene_list_input(ws, "cmp_mh_gl", names_all, "Genes")
+            lists = ui.gene_list_input(ws, "cmp_mh_gl", names_all, "Genes", paste=False)
             genes = list(dict.fromkeys(g for v in lists.values() for g in v))
         if not genes:
             st.info("No genes: lower the cut-offs or pick a list.")

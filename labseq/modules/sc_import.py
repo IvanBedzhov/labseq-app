@@ -43,6 +43,7 @@ class ScImport(Module):
         st.title("Open a single-cell file")
         st.write("Start from the processed **.h5ad** of your facility. Cell types, UMAP, samples and values are used exactly as they are in the "
                  "file: nothing is filtered, corrected or clustered again, and the file itself is never changed. Nothing leaves this computer.")
+        st.info(SU.NEW, icon=":material/new_releases:")
         t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
         with t_file:
             self._file(ws)
@@ -148,7 +149,7 @@ class ScImport(Module):
 
     # ----------------------------------------------------------------- the open file
     def _loaded(self, ws: Workspace, sd: C.SCData) -> None:
-        if SU.needs(ws) is None:
+        if SU.needs(ws, new=False) is None:
             return
         st.subheader(sd.label or "The open file")
         c = st.columns(5)

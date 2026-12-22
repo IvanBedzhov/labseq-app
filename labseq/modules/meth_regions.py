@@ -290,7 +290,7 @@ class MethRegions(Module):
             opts["dmr"] = "Changed regions (DMR status)"
         if "gene_name" in reg and md.genes is not None:
             opts["cls"] = "Promoter class (HCP / ICP / LCP)"
-            opts["list"] = "A gene list"
+            opts["list"] = "Your genes or a saved list"
         c = st.columns([2, 2])
         how = c[0].selectbox("Split rows by", list(opts), format_func=opts.get, key="mreg_hm_split")
         rows = next(iter(mats.values())).index
@@ -326,8 +326,13 @@ class MethRegions(Module):
             return reg.loc[rows, "gene_name"].astype(str).str.upper().map(m).fillna("other")
         if how == "list":
             lists = ws.store("genelists")
+            g = reg["gene_name"].dropna().astype(str).unique()
+            mine = ui.paste_genes(ws, "mreg_hm", pd.Series(g, index=g), target=c[1])
+            if mine:
+                sym = reg.loc[rows, "gene_name"].astype(str)
+                return pd.Series(np.where(sym.isin(mine), "my genes", "other genes"), index=rows)
             if not lists:
-                c[1].caption("No saved gene lists yet (save one from any table or plot).")
+                c[1].caption("Type genes above, or save a gene list from any table or plot.")
                 return None
             ln = c[1].selectbox("Gene list", list(lists), key="mreg_hm_gl")
             want = {str(g).upper() for g in lists[ln].genes}

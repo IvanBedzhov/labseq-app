@@ -85,7 +85,7 @@ first time you load it.
 
 ### Single-cell RNA-seq
 
-Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed).
+Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on made-up and simulated data only: please check your results.
 
 | Page | What it does |
 |---|---|
