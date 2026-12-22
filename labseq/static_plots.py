@@ -560,9 +560,9 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
 
 @ST.styled("gene", after=_finish)
 def gene_expression(normalized, gene_id, gene_name, samples, group_by, kind="Box + points", log=True, padj=None,
-                    pair=None):
+                    pair=None, order=None):
     return gene_panel(normalized, [gene_id], {gene_id: gene_name}, samples, group_by, kind, log,
-                      {gene_id: padj} if padj is not None else None, pair, ncols=1)
+                      {gene_id: padj} if padj is not None else None, pair, 1, order)
 
 
 # --------------------------------------------------------------------------- comparisons

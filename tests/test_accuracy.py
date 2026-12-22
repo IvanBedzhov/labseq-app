@@ -336,3 +336,16 @@ def test_rebuilt_peaks_get_new_counts():
     want = SG.counts_from_bigwig({s: cd.bigwigs[s] for s in cd.samples.index}, cd.consensus.tail(50),
                                  fragment=cd.fragment, scale_to={s: 1.0 for s in cd.samples.index})
     assert (cd.counts.tail(50) == want).all().all()
+
+
+@pytest.mark.parametrize("order", [["b", "a"], ["b"], ["a", "b"]])
+def test_one_gene_plot_follows_the_group_order(order):
+    from labseq import plots as P
+    from labseq import static_plots as S
+
+    c, s, _ = rna(n=20, changed=0)
+    args = (c, "G1", "G1", s, "group", "Box + points", True, 0.01, ("a", "b"), order)
+    shown = [str(x) for t in P.gene_expression(*args).data for x in (t.x if t.x is not None else [])]
+    assert list(dict.fromkeys(shown)) == order
+    ax = S.gene_expression(*args).axes[0]
+    assert [t.get_text() for t in ax.get_xticklabels()] == order

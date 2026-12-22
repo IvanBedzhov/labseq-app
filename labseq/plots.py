@@ -716,9 +716,9 @@ def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mappin
 @ST.styled("gene", after=_tag)
 def gene_expression(normalized: pd.DataFrame, gene_id: str, gene_name: str, samples: pd.DataFrame,
                     group_by: str, kind: str = "Box + points", log: bool = True, padj: float | None = None,
-                    pair: tuple[str, str] | None = None) -> go.Figure:
+                    pair: tuple[str, str] | None = None, order: list[str] | None = None) -> go.Figure:
     fig = gene_panel(normalized, [gene_id], {gene_id: gene_name}, samples, group_by, kind, log,
-                     {gene_id: padj} if padj is not None else None, pair, ncols=1)
+                     {gene_id: padj} if padj is not None else None, pair, 1, order)
     fig.update_layout(height=400, showlegend=False)
     return fig
 

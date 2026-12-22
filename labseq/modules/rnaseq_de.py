@@ -495,9 +495,9 @@ class RnaseqDE(Module):
                 self._gene_card(ws, res, gid)
                 ui.figure(ws, f"de_gene_{key}_{gid}",
                           P.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
-                                            padj_map.get(gid) if padj_map else None, pair),
+                                            padj_map.get(gid) if padj_map else None, pair, order),
                           lambda: S.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
-                                                    padj_map.get(gid) if padj_map else None, pair),
+                                                    padj_map.get(gid) if padj_map else None, pair, order),
                           section=SECTION, title=f"{names[gid]} expression")
             ids = list(picks)
         else:
