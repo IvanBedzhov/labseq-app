@@ -345,9 +345,13 @@ class RnaseqDE(Module):
         picks = ui.table_picks(tk)
         plot_area, box, side = ui.plot_with_settings(k)
         with box:
-            src = st.radio("Genes", ["Top DE genes", "My gene list / pathway"], horizontal=True, key=f"{k}_src")
+            mine = ui.paste_genes(ws, f"{k}_gl", names, note=ui.ONLY_YOURS)
+            src = st.radio("Genes", ["Top DE genes", "Saved list / pathway"], horizontal=True, key=f"{k}_src",
+                           disabled=bool(mine))
             ids: list[str] = []
-            if src == "Top DE genes":
+            if mine:
+                ids = mine
+            elif src == "Top DE genes":
                 c = ui.opt_cols(3, side)
                 n = c[0].number_input("Number of genes", 5, 2000, 50, key=f"{k}_n")
                 direction = c[1].selectbox("Direction", ["Up and down", "Up only", "Down only"], key=f"{k}_dir")
@@ -361,7 +365,7 @@ class RnaseqDE(Module):
                     sig.reindex(sig["log2FoldChange"].abs().sort_values(ascending=False).index)
                 ids = list(sig.head(int(n)).index)
             else:
-                lists = ui.gene_list_input(ws, f"{k}_gl", names, "Genes")
+                lists = ui.gene_list_input(ws, f"{k}_gl", names, "Genes", paste=False)
                 ids = list(dict.fromkeys(g for v in lists.values() for g in v))
             c = ui.opt_cols(4, side)
             scale = c[0].selectbox("Values", list(H.SCALES), format_func=H.SCALES.get, key=f"{k}_scale",

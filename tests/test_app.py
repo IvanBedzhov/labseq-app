@@ -175,11 +175,14 @@ def test_visualisation_pages(offline_library):
     no_errors(at)
 
     # Heatmap: pasted genes, normalised counts, Ward clustering, cluster cut, all samples, save clusters
-    at.radio(key=f"de_hm_{key}_src").set_value("My gene list / pathway").run()
     at.text_area(key=f"de_hm_{key}_gl_paste").input("\n".join(top)).run()
     at.selectbox(key=f"de_hm_{key}_scale").set_value("normalized").run()
     at.selectbox(key=f"de_hm_{key}_samples").set_value("All samples").run()
     at.multiselect(key=f"de_hm_{key}_ann").select("treatment").run()
+    no_errors(at)
+    at.text_area(key=f"de_hm_{key}_gl_paste").input("").run()
+    at.radio(key=f"de_hm_{key}_src").set_value("Saved list / pathway").run()
+    at.multiselect(key=f"de_hm_{key}_gl_saved").select("My genes").run()
     no_errors(at)
     at.radio(key=f"de_hm_{key}_src").set_value("Top DE genes").run()
     at.selectbox(key=f"de_hm_{key}_scale").set_value("zscore").run()

@@ -135,6 +135,28 @@ def test_meth_heatmap_options():
     at.toggle(key=f"{base}_hsplit").set_value(False).run()
     assert not at.exception, at.exception
     assert f"plot_{base}_heat" in {c.key for c in at.get("plotly_chart")}
+    # own genes: always in sight, and they win over the menu
+    at.text_area(key=f"{base}_hlist_paste").set_value("gfap, Slc4a1, Krt20, notagene").run()
+    assert not at.exception, at.exception
+    assert any("3 of 4 genes found. Not found: notagene" in c.value for c in at.caption)
+    assert at.selectbox(key=hk).disabled and f"plot_{base}_heat" in {c.key for c in at.get("plotly_chart")}
+
+
+def test_label_box_of_methylation_scatter_and_split_by_typed_genes():
+    from labseq.modules import meth_import as MI
+
+    ws = _fresh_ws()
+    MI.load_example_into(ws, EXAMPLE / "methylation")
+    at = _page("meth_regions").run()
+    assert not at.exception, at.exception
+    at.selectbox(key="mreg_hm_split").set_value("list").run()
+    at.text_area(key="mreg_hm_paste").set_value("Gfap, Slc4a1, Krt20").run()
+    assert not at.exception, at.exception
+    assert any("genes found" in c.value for c in at.caption)
+    at = _page("meth_tools").run()
+    for b in [b for b in at.button if (b.label or "").startswith(("Run", "Compute", "Calculate"))][:1]:
+        b.click().run()
+    assert not at.exception, at.exception
 
 
 # --------------------------------------------------------------------------- generated scripts reproduce the app

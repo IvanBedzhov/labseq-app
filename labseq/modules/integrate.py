@@ -730,10 +730,13 @@ class Integrate(Module):
         c[1].metric("Changed in both", f"{int((m['category'] == 'Both').sum()):,}")
         c[2].metric("Same direction", f"{int(((m['category'] == 'Both') & (np.sign(m['lfc_a']) == np.sign(m['lfc_b']))).sum()):,}")
         c[3].metric("Correlation", f"{r_all:.2f}")
-        n_lab = st.slider("Labels", 0, 40, 10, key="ig_fc_lab")
+        c = st.columns([1, 2])
+        n_lab = c[0].slider("Label the top", 0, 40, 10, key="ig_fc_lab")
+        ui.label_box("ig_fc_names", "Label your genes (type or paste)", c[1])
+        mine = ui.parse_list(st.session_state.get("ig_fc_names", ""))
         ax = {"xlab": _unit(a), "ylab": _unit(b)}
-        ev = ui.figure(ws, "ig_fc", P.fc_scatter(m, a.label, b.label, n_lab, **ax),
-                       lambda: S.fc_scatter(m, a.label, b.label, n_lab, **ax), section=SECTION,
+        ev = ui.figure(ws, "ig_fc", P.fc_scatter(m, a.label, b.label, n_lab, mine, **ax),
+                       lambda: S.fc_scatter(m, a.label, b.label, n_lab, mine, **ax), section=SECTION,
                        title=f"{a.label} vs {b.label}", select=True,
                        caption=" ".join(x for x in ("Lasso or click points to save them; or save a whole quadrant "
                                                     "below.", P.extreme_fc_note(m["lfc_b"], what), P.extreme_fc_note(
@@ -1211,8 +1214,7 @@ class Integrate(Module):
             ui.table_download(tab, f"overlap against chance {what}", key, index=False)
 
     # ---------------------------------------------------------- heatmap of the changes across datasets
-    HEAT_GENES = {"top": "Changed in most datasets", "own": "My genes (type or paste)", "list": "A saved gene list",
-                  "set": "A pathway / GO term", "pattern": "A pattern of change"}
+    HEAT_GENES = {"top": "Changed in most datasets", "list": "A saved gene list", "set": "A pathway / GO term", "pattern": "A pattern of change"}
     HEAT_GROUPS = {"none": "None", "agree": "Datasets agree / disagree", "pattern": "Pattern of change"}
     WANT = {"any": "any", "up": "up", "down": "down", "changed": "changed", "same": "not changed"}
 
@@ -1252,14 +1254,6 @@ class Integrate(Module):
     def _heat_symbols(self, ws, comb: Combined, calls: pd.DataFrame, mode: str) -> tuple[list[str], str] | None:
         """The genes the person asked for (upper-case symbols) and a name for them; None after a message."""
         by = {p.label: p for p in comb.picks}
-        if mode == "own":
-            txt = st.text_area("Genes", key="ig_sum_own", height=80, placeholder="Alb, Snap47, Neurod1 …",
-                               help="Symbols separated by commas, spaces or new lines.")
-            syms = [g.upper() for g in ui.parse_list(txt)]
-            if not syms:
-                st.info("Type or paste gene symbols above.", icon=":material/edit:")
-                return None
-            return syms, "my genes"
         if mode == "list":
             store = ws.store("genelists")
             if not store:
@@ -1306,8 +1300,18 @@ class Integrate(Module):
         by = {p.label: p for p in comb.picks if p.kind == "rna" or p.key in comb.gene_tables}
         meth = [p for p in by.values() if p.kind == "meth"]
         first = next((p for p in by.values() if p.kind != "meth"), next(iter(by.values())))
+        # gene ID (the symbol for genes without RNA data) -> upper-case symbol
+        every = pd.Series(comb.table.index, index=comb.table.index)
+        if comb.rna is not None:
+            r = IG.rna_by_symbol(comb.rna.res.table)
+            every = pd.concat([pd.Series(r.index, index=r["gene_id"].astype(str)), every[~every.index.isin(r.index)]])
+        own_ids = ui.paste_genes(ws, "ig_sum", every,
+                                 help="Symbols or Ensembl IDs, separated by commas, spaces or new lines. The heatmap "
+                                      "then shows exactly these genes, changed or not.", note=ui.ONLY_YOURS, save=False)
+        mine = list(dict.fromkeys(every.loc[own_ids])) if own_ids else []
         c = st.columns([2.2, 1.6, 1.8, 1.2])
-        mode = c[0].selectbox("Genes", list(self.HEAT_GENES), format_func=self.HEAT_GENES.get, key="ig_sum_mode")
+        mode = c[0].selectbox("Genes", list(self.HEAT_GENES),
+                              format_func=self.HEAT_GENES.get, key="ig_sum_mode", disabled=bool(mine))
         show = c[1].selectbox("In the cells", ["stars", "values", "none"], key="ig_sum_show",
                               format_func={"stars": "Stars (adjusted p)", "values": "Values and stars",
                                            "none": "Nothing"}.get,
@@ -1316,7 +1320,7 @@ class Integrate(Module):
                                key="ig_sum_group", help="Agree: every changed dataset points the same way. Less "
                                                         "methylation counts as pointing up, because it usually goes "
                                                         "with a more active gene.")
-        k = c[3].number_input("At most genes", 5, 300, 40, 5, key="ig_sum_n")
+        k = c[3].number_input("At most genes", 5, 300, 40, 5, key="ig_sum_n", disabled=bool(mine))
         with st.expander("More settings", icon=":material/tune:"):
             c = st.columns([3, 2.4, 1.4])
             use = c[0].multiselect("Datasets, in this order", list(by), default=list(by), key="ig_sum_sets")
@@ -1359,14 +1363,14 @@ class Integrate(Module):
         calls = pd.DataFrame({n: IG.call(lfc[n], padj[n].fillna(1), alpha, mcut if by[n].kind == "meth" else cut)
                               for n in use})
         n_ch = (calls != "").sum(axis=1)
-        got = self._heat_symbols(ws, comb, calls, mode)
+        got = (mine, "my genes") if mine else self._heat_symbols(ws, comb, calls, mode)
         if got is None:
             return
         syms, label = got
         sel = lfc.index[lfc.index.isin(set(syms))]
-        if mode in ("own", "list", "set"):
+        if mine or mode in ("list", "set"):
             gone = [g for g in dict.fromkeys(syms) if g not in lfc.index]
-            if gone and mode != "set":
+            if gone and (mine or mode != "set"):
                 st.caption(f"Not in any of these datasets: {', '.join(gone[:15])}{' …' if len(gone) > 15 else ''}.")
         else:
             sel = sel[n_ch[sel] >= int(least)]
@@ -1376,7 +1380,7 @@ class Integrate(Module):
             return
         # most datasets first, then the smallest adjusted p
         rank = pd.DataFrame({"n": -n_ch[sel], "p": padj.loc[sel].min(axis=1).fillna(1)}).sort_values(["n", "p"])
-        sel = rank.index[: int(k)]
+        sel = rank.index[: 300 if mine else int(k)]
         if len(rank) > len(sel):
             st.caption(f"Showing {len(sel)} of {len(rank):,} genes: changed in most datasets first, then the smallest "
                        "adjusted p.")
@@ -1402,7 +1406,7 @@ class Integrate(Module):
             st.session_state["ig_sum_gene"] = ids[0]
             st.session_state["ig_gene_next"] = ids[0].upper()
         c = st.columns([2, 2, 1.4], vertical_alignment="bottom")
-        nm = c[0].text_input("Name for this gene list", f"Changes: {label}"[:60], key=f"ig_sum_name_{mode}")
+        nm = c[0].text_input("Name for this gene list", f"Changes: {label}"[:60], key=f"ig_sum_name_{'own' if mine else mode}")
         if c[1].button(f"Save these {len(sel)} genes as a list", key="ig_sum_save", icon=":material/playlist_add:"):
             self._save_genes(ws, nm, list(sel), comb, "sum")
         tab = pd.concat({"change": m, "adjusted p": pv, "from": hv}, axis=1)

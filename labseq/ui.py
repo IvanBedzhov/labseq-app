@@ -646,7 +646,12 @@ def scatter_toolkit(ws: Workspace, key: str, d: pd.DataFrame, x: str, y: str, *,
     colors = colors or {}
     numeric = numeric or {}
     lab_key = f"{key}_labels"
-    with st.popover("Plot options", icon=":material/tune:"):
+    bar = st.columns([3, 1], vertical_alignment="bottom")
+    if name:
+        genes = name == "gene_name"
+        bar[0].text_area(f"Label your {'genes' if genes else what} (type or paste)", key=lab_key, height=68,
+                         placeholder="e.g. Ezh2, Suz12, Eed" if genes else None, help="Names separated by commas, spaces or new lines.")
+    with (bar[1] if name else bar[0]).popover("Plot options", icon=":material/tune:"):
         opts = list(colors) + list(numeric)
         cb = st.selectbox("Colour by", opts or ["nothing"], key=f"{key}_cby")
         c = st.columns(2)
@@ -656,7 +661,6 @@ def scatter_toolkit(ws: Workspace, key: str, d: pd.DataFrame, x: str, y: str, *,
         cont = c[0].toggle("Density contours", False, key=f"{key}_cont")
         marg = c[1].toggle("Box plots in the margins", False, key=f"{key}_marg", disabled=cb in numeric)
         if name:
-            st.text_area("Label these (names, one per line or comma-separated)", key=lab_key, height=80)
             if top_by:
                 c = st.columns([1, 2])
                 n_top = c[0].number_input("Label the top", 0, 100, 0, key=f"{key}_ntop")
@@ -811,41 +815,56 @@ def save_gene_list(ws: Workspace, name: str, genes: list[str], source: str = "")
     return final
 
 
+def paste_genes(ws: Workspace, key: str, gene_names: pd.Series, label: str = "Your genes (type or paste)",
+                help: str | None = None, target=None, note: str = "", save: bool = True) -> list[str]:
+    """A box for gene names that is always in sight. Returns the gene IDs found in ``gene_names``, says which names are
+    not there and (``save``) offers to save them as a list. ``note``: a line shown while the box is in use."""
+    from labseq.analysis.genelists import match_genes, parse_genes
+
+    c = target or st.container()
+    typed = parse_genes(c.text_area(label, key=f"{key}_paste", height=68,
+                                    help=help or "Symbols or IDs, one per line or separated by commas/spaces "
+                                                 "(e.g. paste a column from Excel).",
+                                    placeholder="e.g. Ezh2, Suz12, Eed"))
+    if not typed:
+        return []
+    ids, missing = match_genes(typed, gene_names)
+    msg = f"{len(typed) - len(missing)} of {len(typed)} genes found."
+    if missing:
+        msg += " Not found: " + ", ".join(missing[:15]) + ("…" if len(missing) > 15 else "") + "."
+    c.caption(msg + (f" {note}" if note and ids else ""))
+    if ids and save:
+        sc1, sc2 = c.columns([2, 1])
+        nm = sc1.text_input("Save as", "My genes", key=f"{key}_paste_name", label_visibility="collapsed")
+        if sc2.button("Save list", key=f"{key}_paste_save", icon=":material/bookmark_add:"):
+            used = save_gene_list(ws, nm, ids, "pasted")
+            st.toast(f"Saved gene list '{used}' ({len(ids)} genes)")
+    return ids
+
+
+ONLY_YOURS = "Only these are shown. Empty the box for the choices below."
+
+
 def gene_list_input(ws: Workspace, key: str, gene_names: pd.Series, label: str = "Gene lists",
-                    allow_sets: bool = True, help: str | None = None) -> dict[str, list[str]]:
+                    allow_sets: bool = True, help: str | None = None, paste: bool = True) -> dict[str, list[str]]:
     """Pick saved gene lists and/or paste genes. Returns name -> gene IDs (matched to ``gene_names``).
 
-    ``gene_names`` is indexed by gene ID with symbols as values (e.g. a DE table's ``gene_name``).
+    ``gene_names`` is indexed by gene ID with symbols as values (e.g. a DE table's ``gene_name``). ``paste`` = False:
+    without the box (the page shows :func:`paste_genes` itself).
     """
-    from labseq.analysis.genelists import match_genes, parse_genes
+    from labseq.analysis.genelists import match_genes
 
     out: dict[str, list[str]] = {}
     saved = ws.store("genelists")
-    c1, c2 = st.columns([1, 1])
+    c1, c2 = st.columns([1, 1]) if paste else (st.container(), None)
     picked = c1.multiselect(f"{label}: saved lists", list(saved), key=f"{key}_saved",
                             help="Lists you saved from a plot selection, heatmap clusters, overlaps or the "
                                  "Gene lists page.", placeholder="Choose saved lists")
-    text = c2.text_area(f"{label}: paste genes", key=f"{key}_paste", height=68,
-                        help=help or "Symbols or IDs, one per line or separated by commas/spaces "
-                                     "(e.g. paste a column from Excel).",
-                        placeholder="Ezh2\nSuz12\nEed")
     for name in picked:
         ids, _ = match_genes(saved[name].genes, gene_names)
         out[name] = ids
-    typed = parse_genes(text)
-    if typed:
-        ids, missing = match_genes(typed, gene_names)
-        out["Pasted genes"] = ids
-        msg = f"{len(ids)} of {len(typed)} pasted genes found."
-        if missing:
-            msg += " Not found: " + ", ".join(missing[:15]) + ("…" if len(missing) > 15 else "")
-        c2.caption(msg)
-        if ids:
-            sc1, sc2 = c2.columns([2, 1])
-            nm = sc1.text_input("Save as", "My genes", key=f"{key}_paste_name", label_visibility="collapsed")
-            if sc2.button("Save list", key=f"{key}_paste_save", icon=":material/bookmark_add:"):
-                used = save_gene_list(ws, nm, ids, "pasted")
-                st.toast(f"Saved gene list '{used}' ({len(ids)} genes)")
+    if paste:
+        out["Pasted genes"] = paste_genes(ws, key, gene_names, f"{label}: paste genes", help, c2)
     if allow_sets:
         with st.expander("Add a pathway or GO term", icon=":material/hub:"):
             picked_sets = gene_set_picker(f"{key}_gs", ws)
