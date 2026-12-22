@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from labseq import codegen, ui
+from labseq import codegen, trust, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
@@ -27,6 +27,8 @@ NUM = {
     "log2FoldChange_shrunk": st.column_config.NumberColumn("log2FC shrunk", format="%.2f",
                                                            help=ui.HELP["shrinkage"]),
     "lfcSE": st.column_config.NumberColumn(format="%.3f", help=ui.HELP["lfcSE"]),
+    "note": st.column_config.TextColumn("note", help="What to know about this row: few reads, signal in one group "
+                                        "only, or a single sample that makes the difference."),
     "stat": st.column_config.NumberColumn(format="%.2f", help=ui.HELP["stat"]),
 }
 
@@ -46,8 +48,9 @@ def guess_reference(levels: list[str]) -> int:
     return 0
 
 
-def de_table(res: DEResult) -> pd.DataFrame:
-    return res.table[[c for c in TABLE_COLS if c in res.table.columns]]
+def de_table(res: DEResult, notes: bool = False) -> pd.DataFrame:
+    t = res.table[[c for c in TABLE_COLS if c in res.table.columns]]
+    return t.assign(note=trust.row_notes(res)) if notes else t
 
 
 def run_and_store(ws: Workspace, s: DESettings) -> str:
@@ -236,6 +239,7 @@ class RnaseqDE(Module):
             st.rerun()
         st.caption(f"{ENGINES.get(s.engine, s.engine)} · {TESTS.get(s.test, s.test).split(' (')[0]} · model "
                    f"`{s.design}` · significant: adjusted p < {s.alpha:g} and |log2FC| ≥ {s.lfc_threshold:g}.")
+        trust.badge(res, "genes", key=f"de_{key}")
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
@@ -413,7 +417,7 @@ class RnaseqDE(Module):
     # -------------------------------------------------------------- table
     def _table(self, ws: Workspace, res: DEResult, key: str) -> None:
         s = res.settings
-        t = de_table(res)
+        t = de_table(res, notes=True)
         with st.container(border=True):
             c = st.columns(4)
             pmax = c[0].number_input("Adjusted p below", 0.0, 1.0, float(s.alpha), 0.01, format="%.3f",

@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import ui
+from labseq import trust, ui
 from labseq.core import chromatin as C
 from labseq.core import genomes as GN
 from labseq.core import methylation as ME
@@ -320,7 +320,8 @@ def overview(ws: Workspace) -> None:
         st.caption(md.source)
     if res:
         rows = [{"Comparison": n, "tested": r.summary()["tested"], "hyper": r.summary()["up"],
-                 "hypo": r.summary()["down"]} for n, r in res.items()]
+                 "hypo": r.summary()["down"],
+                 "Can I trust it?": trust.assess(r, "regions", md).label} for n, r in res.items()]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     other = [a for a in ws.chrom if a != ws.dataset_id()]
     if other or ws.counts is not None:

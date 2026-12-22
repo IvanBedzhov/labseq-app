@@ -626,3 +626,38 @@ def test_incomplete_project_file_is_refused(tmp_path):
     p.write_bytes(data[: len(data) // 2])
     with pytest.raises(ValueError, match="could not be read"):
         project.load(Workspace(), p)
+
+
+def test_trust_labels():
+    from labseq import trust
+
+    c, s = _counts(1500)
+    st = DESettings("group", "a", "b", shrink=False)
+    good = trust.assess(run_de(c, s, st))
+    assert good.level == "good", [x.text for x in good.checks]
+    two = trust.assess(run_de(c[["a1", "a2", "b1", "b2"]], s.loc[["a1", "a2", "b1", "b2"]], st))
+    assert two.level == "care" and "Two samples" in two.checks[0].text
+    # a swapped sample: real differences between the groups, then two labels exchanged
+    x = c.copy()
+    x.loc[x.index[:400], ["b1", "b2", "b3"]] *= 6
+    t = trust.assess(run_de(x[["a1", "a2", "b3", "b1", "b2", "a3"]].set_axis(list(c.columns), axis=1), s, st))
+    assert t.level == "poor" and any("a3 looks more like b" in k.text and "b3 looks more like a" in k.text for k in t.checks)
+    b = s.assign(batch=["1", "1", "1", "2", "2", "2"])
+    t = trust.assess(run_de(c, b, st))
+    assert t.level == "poor" and any("batch" in k.text for k in t.checks)
+    b["batch"] = ["1", "2", "1", "2", "1", "2"]
+    assert trust.assess(run_de(c, b, st)).level == "good"
+    low = trust.assess(run_de((c // 20), s, DESettings("group", "a", "b", min_count=1, shrink=False)))
+    assert low.level == "poor" and any("few reads" in k.text for k in low.checks)
+
+
+def test_row_notes_name_unreliable_genes():
+    from labseq import trust
+
+    c, s = _counts(300)
+    c.iloc[0] = [0, 0, 0, 300, 280, 310]
+    c.iloc[1] = [3, 4, 2, 5, 12, 11]
+    c.iloc[2] = [10, 12, 11, 12, 9, 2500]
+    n = trust.row_notes(run_de(c, s, DESettings("group", "a", "b", min_count=1, shrink=False)))
+    assert n["p0"] == "only detected in b" and n["p1"].startswith("few reads") and n["p2"] == "one b sample stands out"
+    assert (n.drop(["p0", "p1", "p2"]) == "").all()

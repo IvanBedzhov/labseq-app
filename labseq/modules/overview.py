@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from labseq import autosave, ui
+from labseq import autosave, trust, ui
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
@@ -64,7 +64,8 @@ def chrom_overview(ws: Workspace) -> None:
         if not store:
             st.caption("No comparison yet.")
         else:
-            rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()}} for n, r in store.items()]
+            rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()},
+                     "Can I trust it?": trust.assess(r, "peaks", cd).label} for n, r in store.items()]
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     other = [(f"cde@{a}", n) for a, n in ws.chrom.items() if a != ws.assay]
     if other or ws.counts is not None:
@@ -154,7 +155,8 @@ class Overview(Module):
                 for name, r in de.items():
                     s = r.summary()
                     rows.append({"Comparison": name, "Engine": getattr(r.settings, "engine", ""),
-                                 "Tested": s["tested"], "Up": s["up"], "Down": s["down"]})
+                                 "Tested": s["tested"], "Up": s["up"], "Down": s["down"],
+                                 "Can I trust it?": trust.assess(r).label})
                 st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
                     "Up": st.column_config.NumberColumn(help="padj and fold change past the cut-offs, higher in "
                                                              "the target group"),

@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import codegen, ui
+from labseq import codegen, trust, ui
 from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import static_plots as S
@@ -152,6 +152,7 @@ class MethDiff(Module):
         c[2].metric(f"Hypomethylated in {s.target}", f"{summ['down']:,}")
         c[3].metric("Median Δ of the changed", f"{res.significant()['delta'].median():+.1f} %"
                     if len(res.significant()) else "–")
+        trust.badge(res, "regions", md, key=f"mdiff_{ui.slug(res.name)}")
         for line in res.log:
             st.caption(line)
         if summ["tested"] == 0:

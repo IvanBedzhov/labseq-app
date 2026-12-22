@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import codegen, history, ui
+from labseq import codegen, history, trust, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
@@ -269,6 +269,7 @@ class ChromDiff(Module):
         st.caption(f"DESeq2 · model `{s.design}` · significant: adjusted p < {s.alpha:g} and |log2FC| ≥ "
                    f"{s.lfc_threshold:g}. {up_w} and {down_w.lower()} peaks are saved as peak sets for profile "
                    "plots, motifs and GO.")
+        trust.badge(res, "peaks", cd, key=CU.key(ws, "de", res.label))
         self._shift_note(cd, res)
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
@@ -287,7 +288,8 @@ class ChromDiff(Module):
                 self._scatter(ws, cd, res, table, plot_tbl, kind, tab, k)
         with tabs["Peak table"], ui.guarded("Peak table"):
             sig_only = st.toggle("Significant only", True, key=f"{k}_sigonly")
-            t = table.loc[res.significant().index] if sig_only else table
+            t = table.assign(note=trust.row_notes(res))
+            t = t.loc[res.significant().index] if sig_only else t
             picked = ui.gene_table(t, f"{k}_tbl", title=f"{len(t):,} peaks", column_config=NUM,
                                    search_cols=("nearest_gene", "gene_name"), what="peaks",
                                    download_name=f"differential peaks {res.label}")
