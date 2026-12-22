@@ -334,6 +334,14 @@ def _si(v: float) -> str:
     return f"{v:g}"
 
 
+def log_ticks(lo: float, hi: float) -> list[float]:
+    """Round numbers for a log axis over data from ``lo`` to ``hi`` (both >= 1)."""
+    span = np.log10(hi / lo)
+    steps = (1,) if span > 2.5 else (1, 2, 5) if span > 0.8 else (1, 1.5, 2, 3, 5, 7)
+    tv = [m * 10 ** e for e in range(int(np.floor(np.log10(lo))), int(np.ceil(np.log10(hi))) + 1) for m in steps]
+    return [v for v in tv if lo / 1.6 <= v <= hi * 1.6]
+
+
 def tidy_axes(fig: go.Figure) -> go.Figure:
     """Log axes with readable tick labels: plotly writes 20,000 as a small '2' between 10k and 100k. Counts (>= 1)
     get 1k / 2k / 5k style labels, smaller values powers of ten only."""
@@ -361,12 +369,7 @@ def tidy_axes(fig: go.Figure) -> go.Figure:
                         pass
         allv = np.concatenate(vals) if vals else np.array([])
         if len(allv) and allv.min() >= 1:
-            lo, hi = float(allv.min()), float(allv.max())
-            span = np.log10(hi / lo)
-            steps = (1,) if span > 2.5 else (1, 2, 5) if span > 0.8 else (1, 1.5, 2, 3, 5, 7)
-            tv = [m * 10 ** e for e in range(int(np.floor(np.log10(lo))), int(np.ceil(np.log10(hi))) + 1)
-                  for m in steps]
-            tv = [v for v in tv if lo / 1.6 <= v <= hi * 1.6]
+            tv = log_ticks(float(allv.min()), float(allv.max()))
             ax.update(tickvals=tv, ticktext=[_si(v) for v in tv])
         else:
             ax.update(exponentformat="power", dtick=1)
@@ -676,7 +679,7 @@ def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mappin
                                                      opacity=_op(1)),
                                          text=vals.index, hovertemplate="%{text}<br>%{y:.1f}<extra></extra>",
                                          showlegend=False, legendgroup=lvl), row=r, col=c)
-        fig.update_yaxes(type="log" if log else "linear", dtick="D2" if log else None, row=r, col=c)
+        fig.update_yaxes(type="log" if log else "linear", row=r, col=c)
     fig.update_yaxes(title=ylab, col=1)
     if kind.startswith("Bar"):
         fig.update_layout(barmode="overlay")

@@ -159,6 +159,22 @@ def _clear_legends(fig, axes) -> None:
             leg.set_loc("upper left")
 
 
+def _log_axis(axis) -> None:
+    """Counts on a log axis read 2k, 5k, 10k (as on screen) instead of 2 x 10^3."""
+    from matplotlib.ticker import FixedFormatter, FixedLocator, NullLocator
+
+    if axis.get_scale() != "log":
+        return
+    lo, hi = sorted(axis.get_view_interval())
+    if lo < 0.5:
+        return
+    ticks = [t for t in P.log_ticks(max(lo, 1.0), max(hi, 2.0)) if lo <= t <= hi]
+    if len(ticks) >= 2:
+        axis.set_major_locator(FixedLocator(ticks))
+        axis.set_major_formatter(FixedFormatter([P._si(t) for t in ticks]))
+        axis.set_minor_locator(NullLocator())
+
+
 def _finish(fig):
     """Apply the shared appearance settings (legend position, export height) after a plot is drawn."""
     s = ST.get()
@@ -166,6 +182,7 @@ def _finish(fig):
     # panels that share an axis share its number format: the one with the axis title decides
     for axis in sorted([a for ax in axes for a in (ax.xaxis, ax.yaxis)], key=lambda a: not a.get_label().get_text()):
         _positions(axis)
+        _log_axis(axis)
     _flat_colorbars(axes)
     legends = [ax.get_legend() for ax in _all_axes(fig)] + list(getattr(fig, "legends", []))
     for leg in [lg for lg in legends if lg is not None]:

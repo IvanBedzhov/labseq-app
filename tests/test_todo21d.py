@@ -383,3 +383,18 @@ def test_gene_card_names_the_peak_and_missing_data():
     fig = IP.gene_arrows(pd.DataFrame(info), "Snap47")
     shown = " ".join(a.text for a in fig.layout.annotations)
     assert "no data" in shown and "+9.60***" in shown and max(np.abs(fig.data[0].x)) == IP.LFC_END
+
+
+def test_log_axes_name_thousands():
+    """A log axis once read '2, 5, 10k' for 2k, 5k, 10k."""
+    import pandas as pd
+
+    from labseq import plots as P
+    from labseq import static_plots as S
+
+    smp = pd.DataFrame({"group": ["fb", "fb", "li", "li"]}, index=list("abcd"))
+    n = pd.DataFrame([[10800, 10100, 2100, 2000]], ["g"], list("abcd"))
+    fig = P.tidy_axes(P.gene_expression(n, "g", "Snap47", smp, "group"))
+    assert {"2k", "5k", "10k"} <= set(fig.layout.yaxis.ticktext) and "2" not in fig.layout.yaxis.ticktext
+    st = S.gene_expression(n, "g", "Snap47", smp, "group")
+    assert {"2k", "5k", "10k"} <= {t.get_text() for t in st.axes[0].get_yticklabels()}

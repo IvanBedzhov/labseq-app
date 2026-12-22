@@ -87,6 +87,15 @@ def _te_code(res, te: pd.DataFrame, genes: pd.DataFrame | None, name: str):
     return codegen.deseq(res, cnt, "TE groups", sf, title=f"TE expression: {name}")
 
 
+def _mark_name(ws, dsid: str) -> str:
+    """'H3K27ac' for a ChIP / CUT&RUN dataset, as on the Integrate page; "" when it is not known."""
+    from labseq.modules.integrate import _short_labels, sources
+
+    srcs = sources(ws)
+    chips = [k for k, s in srcs.items() if s.kind not in ("rna", "meth")]
+    return _short_labels(srcs, chips).get(dsid, "") if dsid in chips else ""
+
+
 def _col_name(ws, dsid: str, comparison: str) -> str:
     """Short column name: the assay (and the dataset's own name when the assay has several) and the comparison,
     which says the direction (test vs reference), e.g. 'ATAC-seq: liver vs forebrain'."""
@@ -95,6 +104,9 @@ def _col_name(ws, dsid: str, comparison: str) -> str:
     cd = ws.chrom.get(dsid)
     a = getattr(cd, "assay", dsid.split("-")[0])
     name = ASSAY_SHORT.get(a, a)
+    mark = _mark_name(ws, dsid) if a in ("chip", "cutrun") else ""
+    if mark:
+        return f"{mark}: {comparison}"
     if len(ws.datasets(a)) > 1:
         name += f" ({ws.describe(cd).removesuffix(' · example')[:24]})"
     return f"{name}: {comparison}"
