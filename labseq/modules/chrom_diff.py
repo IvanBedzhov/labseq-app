@@ -194,8 +194,9 @@ class ChromDiff(Module):
                                    help="Saved peak sets (e.g. peaks with a motif, peaks of one group).")
             c = ui.opt_cols(3, side)
             lab_hl = c[0].toggle("Label highlighted peaks", True, key=f"{kk}_labhl",
-                                 help="Up to 200 peaks are labelled.")
-            dim = c[1].toggle("Fade other peaks", False, key=f"{kk}_dim")
+                                 help="Up to 200 peaks are labelled. First pick peaks to highlight.",
+                                 disabled=not (lists or psets or picks))
+            dim = c[1].toggle("Fade other peaks", False, key=f"{kk}_dim", disabled=not (lists or psets or picks))
             short = c[2].toggle("Short labels (gene only)", True, key=f"{kk}_short",
                                 help="Label with the nearest gene instead of 'gene (peak ID)'.")
         highlight: dict[str, list[str]] = {}

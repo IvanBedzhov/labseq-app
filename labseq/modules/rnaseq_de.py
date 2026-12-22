@@ -288,8 +288,9 @@ class RnaseqDE(Module):
             highlight = ui.gene_list_input(ws, f"{k}_hl", names, "Highlight")
             c = ui.opt_cols(3, side)
             lab_hl = c[0].toggle("Label highlighted genes", True, key=f"{k}_labhl",
-                                 help="Up to 200 genes are labelled.")
-            dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim")
+                                 help="Up to 200 genes are labelled. First pick genes to highlight.",
+                                 disabled=not (highlight or picks))
+            dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim", disabled=not (highlight or picks))
         if picks:
             highlight = {**(highlight or {}), "Picked in table": picks}
         labels = ui.parse_list(st.session_state.get(lab_key, "")) + picks

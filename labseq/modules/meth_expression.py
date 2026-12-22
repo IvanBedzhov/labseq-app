@@ -107,9 +107,10 @@ class MethExpression(Module):
             nm = ui.save_gene_list(ws, f"{which} ({mname} / {rname})", ids, source="Methylation vs expression")
             st.toast(f"Saved '{nm}'.", icon=":material/bookmark_added:")
         show = j.sort_values(["class", "meth_padj"])
-        st.dataframe(show, width="stretch", height=320,
+        st.dataframe(rows.sort_values("meth_padj"), width="stretch", height=320,
                      column_config={c_: st.column_config.NumberColumn(format="%.2e") for c_ in ("meth_padj",
                                                                                                "rna_padj")})
+        st.caption(f"{len(rows):,} genes of the chosen class; the download has all {len(show):,}.")
         ui.table_download(show, "methylation vs expression", "mx_tbl")
 
     def _peaks(self, ws, md: ME.MethData) -> None:
