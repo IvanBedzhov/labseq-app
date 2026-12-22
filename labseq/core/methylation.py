@@ -497,6 +497,18 @@ def region_sums(md: MethData, regions: pd.DataFrame, cols: list[int] | None = No
     return Mr, Nr, ncpg
 
 
+def measured_windows(md: MethData, samples: list[str], min_frac: float = 0.5, min_cov: int = 5) -> pd.DataFrame:
+    """1 kb windows with at least ``min_cov`` reads on CpGs in ``min_frac`` of ``samples``: elsewhere the
+    methylation is unknown, not low. Same windows as the methylated ones of the import."""
+    tl = tiles(md, 1000, 3)
+    cols = [i for i, s in enumerate(md.samples.index) if s in set(samples)]
+    if not cols or tl.empty:
+        return tl.iloc[:0][["chrom", "start", "end"]]
+    _, N, _ = region_sums(md, tl, cols)
+    need = max(1, int(np.ceil(min_frac * len(cols))))
+    return tl.loc[(N >= min_cov).sum(axis=1) >= need, ["chrom", "start", "end"]]
+
+
 def tiles(md: MethData, size: int = 1000, min_cpg: int = 3) -> pd.DataFrame:
     """Windows of ``size`` bp along the covered genome with at least ``min_cpg`` CpGs."""
     pos = md.cpg["pos"].to_numpy(np.int64)

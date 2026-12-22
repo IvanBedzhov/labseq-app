@@ -14,6 +14,7 @@ from labseq import style as ST
 from labseq.analysis import methylation as MA
 from labseq.analysis.methylation import STATES
 
+SEGMENT_COLORS = {"UMR": "#1b9e77", "LMR": "#d95f02", "PMD": "#7570b3"}
 STATE_COLORS = {"unmethylated": "#d9d9d9", "5mC": "#2166ac", "5hmC": "#e08214", "5mC + 5hmC": "#8e44ad"}
 MARK_COLORS = {"total": "#4d4d4d", "5mC": "#2166ac", "5hmC": "#e08214", "5mC+5hmC": "#4d4d4d"}
 
@@ -199,14 +200,13 @@ def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=Non
     if labels:
         top = pd.concat([top, d[sym.isin({x.upper() for x in labels})].nsmallest(50, "pvalue")])
         top = top[~top.index.duplicated()]
-    for _, r in top.iterrows():
-        ax.annotate(str(r["gene_name"])[:24], (r["delta"], r["nlp"]), fontsize="x-small")
     for x in (delta, -delta):
         ax.axvline(x, color="#999999", ls=":", lw=0.8)
     ax.set_xlim(-105, 105)
+    S.label_points(fig, ax, top["delta"], top["nlp"], [str(g)[:24] for g in top["gene_name"]], d["delta"], d["nlp"], 0.9)
     ax.set_xlabel("Δ methylation (percentage points)")
     ax.set_ylabel("-log10 p-value")
-    ax.legend(frameon=False, fontsize="x-small")
+    S._legend_below(ax)
     S._title(ax, title or "Differential methylation")
     return fig
 
@@ -270,7 +270,7 @@ def meth_heatmap(beta: pd.DataFrame, groups: pd.Series, title: str = "", scale: 
     lo, hi, cb = _heat_limits(scale, b)
     x = [str(c) for c in cols]
     xi = list(range(len(cols)))  # numeric columns: the Direction strip can sit left of them at -0.9
-    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=xi, y=list(b.index.astype(str)), zmin=lo, zmax=hi,
+    fig = go.Figure(go.Heatmap(z=b.to_numpy(), x=xi, y=P.unique_labels(b.index), zmin=lo, zmax=hi,
                                colorscale="RdBu_r", colorbar=dict(title=cb), customdata=[x] * len(b),
                                hovertemplate="%{y}<br>%{customdata}: %{z:.1f}<extra></extra>"))
     gc = _gc(g.reindex(cols))
@@ -1008,6 +1008,11 @@ def s_profile_heatmap(mats, scaled, title="", start="start", end="end", split=No
                 axp.plot(x, mu, color=pal[j % len(pal)], lw=1, label=str(lv))
             axp.set_ylim(*((-dlim, dlim) if isd else zrange))
             axp.tick_params(labelbottom=False, labelsize="xx-small")
+            if isd and i:  # its own scale, on the free side; the other panels share the first one's
+                axp.yaxis.tick_right()
+                axp.tick_params(labelright=i == len(panels) - 1 or panels[i + 1] not in delta)
+            elif i:
+                axp.tick_params(labelleft=False)
             axp.set_title(g, fontsize="small")
             if i == 0:
                 axp.set_ylabel("mean %", fontsize="x-small")
@@ -1423,9 +1428,11 @@ def rich_scatter(d: pd.DataFrame, x: str, y: str, color: str | None = None, titl
     if color and not numeric_color:
         cats = list(dict.fromkeys(d[color].astype(str)))
         cats = [c for c in cats if c not in GREY_LEVELS] + [c for c in cats if c in GREY_LEVELS]
+        if set(cats) <= set(SEGMENT_COLORS):  # segment types keep their colours, whichever comes first in a group
+            cats = [c for c in SEGMENT_COLORS if c in cats]
         k = 0
         for c in cats:
-            col = P.ns() if c in GREY_LEVELS else pal[k % len(pal)]
+            col = P.ns() if c in GREY_LEVELS else SEGMENT_COLORS.get(c, pal[k % len(pal)])
             k += c not in GREY_LEVELS
             groups.append((c, d[d[color].astype(str) == c], col))
         for c, g, col in groups:
@@ -1514,10 +1521,12 @@ def s_rich_scatter(d, x, y, color=None, title="", xlab="", ylab="", name=None, l
     if color and not numeric_color:
         cats = list(dict.fromkeys(d[color].astype(str)))
         cats = [c for c in cats if c not in GREY_LEVELS] + [c for c in cats if c in GREY_LEVELS]
+        if set(cats) <= set(SEGMENT_COLORS):  # segment types keep their colours, whichever comes first in a group
+            cats = [c for c in SEGMENT_COLORS if c in cats]
         k = 0
         for c in cats:
             g = d[d[color].astype(str) == c]
-            col = P.ns() if c in GREY_LEVELS else pal[k % len(pal)]
+            col = P.ns() if c in GREY_LEVELS else SEGMENT_COLORS.get(c, pal[k % len(pal)])
             k += c not in GREY_LEVELS
             ax.scatter(g[x], g[y], s=s, lw=0, alpha=op, c=col, label=f"{c} ({len(g):,})", rasterized=len(g) > 5000)
         ax.legend(frameon=False, fontsize="xx-small", bbox_to_anchor=(1, 1), loc="upper left")
@@ -1534,12 +1543,13 @@ def s_rich_scatter(d, x, y, color=None, title="", xlab="", ylab="", name=None, l
             ax.axhline(v, color="#999999", ls=":", lw=0.8)
             ax.text(ax.get_xlim()[1], v, label, fontsize="xx-small", color="#777777", ha="left", va="center")
     want = {str(v).upper() for v in labels}
-    if want and name:
-        for _, r in d[d[name].astype(str).str.upper().isin(want)].iterrows():
-            ax.annotate(str(r[name]), (r[x], r[y]), fontsize="xx-small", xytext=(3, 3), textcoords="offset points")
     if log_x:
         ax.set_xscale("log")
+    if want and name:
+        lab = d[d[name].astype(str).str.upper().isin(want)]
+        S.label_points(fig, ax, lab[x], lab[y], list(lab[name]), d[x], d[y], 0.9)
     ax.set_xlabel(xlab or x)
     ax.set_ylabel(ylab or y)
-    S._title(ax, title)
+    # the names of vertical cut-offs stand just above the plot, the title above them
+    S._title(ax, title, pad=6 + 1.2 * ST.get().export_font_size if any(a == "x" for a, *_ in cutoffs) else 6)
     return fig

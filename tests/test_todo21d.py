@@ -72,3 +72,153 @@ def test_mds_runs_and_keeps_distances():
     xy, _ = _mds(m)
     d = lambda p, q: float(np.hypot(*(xy.loc[p] - xy.loc[q])))  # noqa: E731
     assert list(xy.index) == list(m.columns) and d("a0", "a1") * 5 < d("a0", "b0")
+
+
+# --------------------------------------------------------------------------- 0.9.0 bug check
+
+
+@pytest.fixture
+def bigwig(tmp_path):
+    """Three CpG-like entries: most positions are not in the file at all."""
+    import pybigtools
+
+    path = str(tmp_path / "t.bw")
+    pybigtools.open(path, "w").write({"chr1": 1000}, [("chr1", 10, 12, 50.0), ("chr1", 30, 31, 100.0),
+                                                      ("chr1", 210, 212, 80.0)])
+    return path
+
+
+def test_signal_gaps_are_zero_reads_but_unknown_methylation(bigwig):
+    from labseq.analysis import signal as SG
+
+    cov = SG.values(bigwig, "chr1", 0, 400, 4)
+    assert np.allclose(cov, [2.0, 0, 1.6, 0])  # 200 units over 100 bp, not the mean of the 3 covered positions
+    meth = SG.values(bigwig, "chr1", 0, 400, 4, missing=np.nan)
+    assert np.allclose(meth, [200 / 3, np.nan, 80, np.nan], equal_nan=True)
+    reg = pd.DataFrame({"chrom": "chr1", "start": [0], "end": [100]})
+    assert SG.counts_from_bigwig({"s": bigwig}, reg, fragment=1).iloc[0, 0] == 200
+
+
+def test_methylation_profile_leaves_out_positions_without_cpg(bigwig):
+    from labseq import chrom_plots as CP
+    from labseq.analysis import signal as SG
+
+    reg = pd.DataFrame({"chrom": "chr1", "start": [0, 200], "end": [40, 240]})
+    sm = SG.compute_matrix({"s": bigwig}, reg, 20, 20, 10, missing=np.nan)
+    prof = sm.profile("s")
+    assert np.nanmin(prof) >= 50 and np.isnan(prof).any()
+    assert CP.profile_plot(sm, ["s"]).data and CP.s_profile_plot(sm, ["s"])
+
+
+def test_states_without_methylation_data_are_not_unmethylated():
+    def bed(*r):
+        return pd.DataFrame(r, columns=["chrom", "start", "end"])
+
+    k27 = bed(("1", 0, 500), ("1", 5000, 5500), ("1", 9000, 9500))
+    present = {"H3K27ac": {"a": k27, "b": k27}, "DNA methylation": {"a": bed(("1", 0, 1000)), "b": bed()}}
+    covered = {"DNA methylation": {c: bed(("1", 0, 1000), ("1", 5000, 6000)) for c in "ab"}}
+    st = IG.chromatin_states(present, covered=covered)
+    assert list(st["state a"]) == ["Active enhancer, methylated", "Active enhancer, unmethylated",
+                                   "Active enhancer, no methylation data"]
+    assert st["state b"].iloc[0] == "Active enhancer, unmethylated"
+
+
+def test_peak_with_several_summits_counts_once():
+    from labseq.analysis import peaks as PK
+
+    p = pd.DataFrame({"chrom": "1", "start": [10, 10, 90], "end": [50, 50, 95], "signal": [2.0, 9.0, 1.0],
+                      "summit": [5, 30, 1]})
+    assert PK.peak_stats({"s": p}).loc["s", "peaks"] == 2
+    assert PK.unique_peaks(p)["summit"].tolist() == [30, 1]
+
+
+def test_motif_sites_with_repeated_region_names(tmp_path):
+    from labseq.analysis import motifs as MO
+
+    fa = tmp_path / "g.fa"
+    fa.write_text(">1\n" + "A" * 100 + "TGACGTCA" + "A" * 100 + "\n")
+    m = MO.Motif("M", "TEST", "vertebrates", "", np.eye(4)[:, [3, 2, 0, 1, 2, 3, 1, 0]] * 100)
+    reg = pd.DataFrame({"chrom": "1", "start": [54, 54], "end": [154, 154]}, index=["p", "p"])
+    s = MO.motif_sites(MO.Sequences(str(fa)), reg, m, 0.95, 100)
+    assert len(s) >= 2 and set(s["region"]) == {"p"}
+
+
+def test_labels_stay_apart():
+    from labseq import plots as P
+    from labseq import static_plots as S
+
+    long = "a very long name of a comparison between two tissues"
+    lab = P.unique_labels([f"{long} up", f"{long} down", "Hgs", "Hgs"], 30)
+    assert len(set(lab)) == 4 and lab[2:] == ["Hgs", "Hgs (2)"] and all(len(x) <= 30 for x in lab)
+    m = pd.DataFrame(np.arange(8.0).reshape(4, 2), index=[f"{long} up", f"{long} down", "Hgs", "Hgs"], columns=list("ab"))
+    fig = P.matrix_heatmap(m, text=m.astype(str), label_len=30)
+    assert len(set(fig.data[-1].y)) == 4
+    assert np.allclose(np.array(fig.data[-1].text, float), np.array(fig.data[-1].z, float))
+    S.matrix_heatmap(m, text=m.astype(str), label_len=30)
+
+
+def test_same_comparison_on_both_axes():
+    from labseq.analysis import compare as C
+
+    t = pd.DataFrame({"gene_name": list("abc"), "log2FoldChange": [2.0, -2, 0], "padj": [0.01, 0.01, 0.9]})
+    m = C.fc_table(t, t)
+    assert list(m["category"]) == ["Both", "Both", "Neither"] and m.columns.is_unique
+
+
+def _undo_panel():
+    import streamlit as st
+
+    from labseq import ui
+
+    ui.undo_reset("pan_")
+    st.button("Clear", key="pan_tbl_clear")
+    st.slider("n", 0, 10, 3, key="pan_n")
+
+
+def test_undo_with_a_button_in_the_panel():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_function(_undo_panel, default_timeout=60).run()
+    at.slider(key="pan_n").set_value(7).run()
+    at.slider(key="pan_n").set_value(9).run()
+    at.button(key="pan_undo").click().run()
+    assert not at.exception, at.exception
+    assert at.slider(key="pan_n").value == 7
+
+
+def test_group_colours_are_the_same_in_every_plot():
+    from labseq import chrom_plots as CP
+    from labseq import plots as P
+
+    P.ST.get().assign_levels(["liver", "forebrain"])
+    want = P.group_colors(["forebrain", "liver"])
+    assert CP._colors(["forebrain", "liver"]) == want
+
+
+def test_app_errors_are_not_blamed_on_the_data():
+    from labseq import plots as P
+
+    assert "problem in the app" in P.friendly(TypeError("unexpected keyword argument 'dissimilarity'"))
+    assert "problem in the app" not in P.friendly(ZeroDivisionError("division by zero"))
+
+
+def test_export_labels_do_not_cover_each_other():
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    from labseq import static_plots as S
+
+    for log in (False, True):
+        fig, ax = plt.subplots(figsize=(4, 4))
+        x, y = np.array([10.0, 10.2, 10.1, 60.0]), np.array([200.0, 201.0, 199.0, 50.0])
+        ax.scatter(np.r_[x, 100.0, 1.0], np.r_[y, 0.0, 10.0])
+        if log:
+            ax.set_xscale("log")
+        S.label_points(fig, ax, x, y, ["Zfp36l2", "Gm20511", "Mir7235", "Alb"], np.r_[x, 100.0, 1.0], np.r_[y, 0, 10])
+        fig.canvas.draw()
+        # matplotlib's annotation extent includes the line to the point, so compare the text boxes
+        import matplotlib.text as mt
+
+        boxes = [mt.Text.get_window_extent(t) for t in ax.texts]
+        assert not any(a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+        plt.close(fig)

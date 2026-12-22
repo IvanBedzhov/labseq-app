@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import ui
+from labseq.analysis import peaks as PK
 from labseq.core.chromatin import ASSAY_SHORT, ASSAYS, ChromData
 from labseq.core.workspace import Workspace
 
@@ -119,6 +120,9 @@ def peak_sets(ws: Workspace, include_all: bool = True) -> dict[str, pd.DataFrame
     for n, p in store(ws, "peaksets").items():
         out[n] = p.regions
     for s, p in cd.peaks.items():
+        p = PK.unique_peaks(p)
+        if "summit" in p.columns and p["summit"].notna().any():
+            p = p.assign(summit_pos=p["start"] + p["summit"])
         out.setdefault(f"Peaks of {s}", p.set_index(p["chrom"] + ":" + p["start"].astype(str) + "-"
                                                     + p["end"].astype(str)))
     return out
@@ -296,7 +300,7 @@ def dataset_chip(ws: Workspace) -> None:
             src = str(getattr(cnt, "source", "") or ws.ui.get("rna_source", ""))
             c[0].html(_chip(f"{name} · {cnt.counts.shape[1]} samples", "rna", "xample" in src or
                             bool(ws.ui.get("rna_example"))))
-        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+        with c[1].popover("Change", icon=":material/dataset:", width="stretch",
                           help="Load other data for this assay"):
             st.button("Load another dataset", key="ds_load_rna", icon=":material/upload_file:", width="stretch",
                       on_click=_open_page, args=(imp,))
@@ -304,7 +308,7 @@ def dataset_chip(ws: Workspace) -> None:
     ids = ws.datasets()
     if not ids:
         c[0].html(_chip("none loaded yet", ws.assay, False, "#9a9a9a"))
-        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch"):
+        with c[1].popover("Change", icon=":material/dataset:", width="stretch"):
             st.button("Load a dataset", key=f"ds_load_{ws.assay}", icon=":material/upload_file:", width="stretch",
                       on_click=_open_page, args=(imp,))
         return
@@ -314,7 +318,7 @@ def dataset_chip(ws: Workspace) -> None:
     example = text.endswith(" · example")
     c[0].html(_chip(text.removesuffix(" · example") + (f"  ({ids.index(cur) + 1} of {len(ids)})" if len(ids) > 1
                                                        else ""), ws.assay, example))
-    with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+    with c[1].popover("Change", icon=":material/dataset:", width="stretch",
                       help="Switch, rename or remove the dataset, or load another"):
         if len(ids) >= 2:
             st.session_state["_ws_for_switch"] = ws

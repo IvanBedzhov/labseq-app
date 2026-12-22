@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -22,11 +23,14 @@ import pandas as pd
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "plotcheck-out").resolve()
 FIGS = OUT / "json"
 FIGS.mkdir(parents=True, exist_ok=True)
-for f in FIGS.glob("*.json"):
+EXPORTS = OUT / "gallery" / "export"
+EXPORTS.mkdir(parents=True, exist_ok=True)
+for f in [*FIGS.glob("*.json"), *EXPORTS.glob("*.png")]:
     f.unlink()
 os.environ.setdefault("LABSEQ_STRICT", "")  # pages explain problems instead of raising: those are reported too
 HOME = Path(os.environ.get("LABSEQ_HOME") or OUT / "home")
 os.environ["LABSEQ_HOME"] = str(HOME)
+ONLY = os.environ.get("PLOTCHECK_ONLY", "")  # regex of steps ("rna/", "run/gsea"): a quick look while fixing
 NET = OUT / "net.pkl"
 LOG = OUT / "pages.jsonl"
 
@@ -37,7 +41,8 @@ from labseq.modules import integrate as INT  # noqa: E402
 from labseq.modules import transposons as TP  # noqa: E402
 
 HEAD = '''
-import json, re, pandas as pd
+import json, re, sys, pandas as pd
+sys.path.insert(0, {tools!r})
 import streamlit as st
 from labseq import ui
 from labseq.app import workspace
@@ -46,6 +51,20 @@ from labseq.analysis import activity as A
 A.collectri = lambda *a, **k: pd.read_pickle({net!r})
 if not hasattr(ui, "_plotcheck_orig"):
     ui._plotcheck_orig = ui.figure
+def export(static, name):
+    """Draw and check the exported version of the plot."""
+    if static is None:
+        return dict()
+    import static_check
+    import matplotlib.pyplot as plt
+    try:
+        f = static()
+        found = static_check.check(f)
+        f.savefig({exports!r} + "/" + name + ".png", dpi=110, bbox_inches="tight", facecolor="white")
+        plt.close(f)
+    except Exception as e:
+        return dict(export_err=["could not be drawn: " + repr(e)[:200]])
+    return dict(export=name + ".png", export_err=found)
 def rec(ws, key, fig, static=None, section="", title="", caption="", select=False, kind=None):
     ev = ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)  # tidies the axes first
     name = re.sub(r"[^A-Za-z0-9_]+", "_", "{assay}__{mod}__" + key)[:150]
@@ -54,7 +73,7 @@ def rec(ws, key, fig, static=None, section="", title="", caption="", select=Fals
         d = json.loads(fig.to_json())
         d["_check"] = dict(page="{mod}", assay="{assay}", key=key, title=title or key, kind=kind or ui.figure_kind(fig),
                            static=static is not None, select=select,
-                           code=st.session_state.get(ui._CODE_KEY) is not None)
+                           code=st.session_state.get(ui._CODE_KEY) is not None, **export(static, name))
         open(path, "w").write(json.dumps(d))
     return ev
 ui.figure = rec
@@ -103,7 +122,8 @@ def page(ws, mod: str, assay: str) -> AppTest:
         ds = [d for d in ws.chrom if getattr(ws.chrom[d], "assay", "") == assay]
         if ds:
             ws.active[assay] = ds[0]
-    return AppTest.from_string(HEAD.format(mod=mod, assay=assay, figs=str(FIGS), net=str(NET)), default_timeout=900)
+    return AppTest.from_string(HEAD.format(mod=mod, assay=assay, figs=str(FIGS), net=str(NET), exports=str(EXPORTS),
+                                            tools=str(Path(__file__).resolve().parent)), default_timeout=900)
 
 
 def log(name: str, at=None, err: str = "") -> None:
@@ -114,6 +134,8 @@ def log(name: str, at=None, err: str = "") -> None:
 
 
 def step(name, fn):
+    if ONLY and not re.search(ONLY, name):
+        return
     try:
         log(name, fn())
     except Exception as e:  # noqa: BLE001 - reported, the other pages still run

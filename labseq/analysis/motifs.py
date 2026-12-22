@@ -278,7 +278,9 @@ def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: fl
                 width: int | None = None, max_regions: int = 20000) -> pd.DataFrame:
     """Every match of ``motif`` in the regions: chrom, start, end, score (0-1 of the motif's range), the region
     and the offset of the site's centre from the region's centre/summit (for positional plots)."""
-    reg = regions.head(max_regions)
+    # region names can repeat (e.g. one row per summit): rows are looked up by position
+    names = regions.index[:max_regions]
+    reg = regions.head(max_regions).reset_index(drop=True)
     seqs, idx = region_sequences(src, reg, width)
     if not seqs:
         return pd.DataFrame(columns=["chrom", "start", "end", "score", "region", "offset"])
@@ -304,7 +306,7 @@ def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: fl
             a = int(r["start"])
             c = (int(r["start"]) + int(r["end"])) // 2
         st_ = a + off
-        rows.append((str(r["chrom"]), st_, st_ + w, float(rel[p_]), idx[k], st_ + w // 2 - c))
+        rows.append((str(r["chrom"]), st_, st_ + w, float(rel[p_]), names[idx[k]], st_ + w // 2 - c))
     return pd.DataFrame(rows, columns=["chrom", "start", "end", "score", "region", "offset"])
 
 

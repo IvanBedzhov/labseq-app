@@ -17,7 +17,6 @@ from labseq.modules import meth_import as MI
 from labseq.modules.meth_regions import _mark_pick
 
 SECTION = "Methylation tools"
-SEG_COLORS = {"UMR": "#1b9e77", "LMR": "#d95f02", "PMD": "#7570b3"}
 
 
 class MethTools(Module):

@@ -121,8 +121,8 @@ def matrix(track: dict, sm, data_sizes: dict[str, int], progress=None) -> np.nda
         if size is None or b <= 0 or a >= size or k <= 0:
             return np.zeros(max(k, 0))
         a2, b2 = max(0, a), min(size, b)
-        v = np.nan_to_num(np.asarray(bw.values(c, a2, b2, bins=k, summary="mean", exact=False, fillna=0.0), float))
-        return v
+        v = bw.values(c, a2, b2, bins=k, summary="mean", exact=False, fillna=0.0, uncovered=0.0)
+        return np.nan_to_num(np.asarray(v, float))
 
     order = np.lexsort((ref, reg["chrom"].astype(str).to_numpy()))  # in file order: far fewer reads
     up, dn, bs = sm.upstream, sm.downstream, sm.bin_size

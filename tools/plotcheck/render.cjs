@@ -121,6 +121,7 @@ function judge(m, fig) {
       await p.locator('#g').screenshot({ path: path.join(img, png) });
       res = judge(m, fig);
     } catch (e) { res = { err: ['could not be drawn: ' + String(e).slice(0, 160)], warn: [] }; }
+    for (const x of meta.export_err || []) res.err.push('export: ' + x);
     rep.push({ file: f, png, ...meta, ...res });
     if (res.err.length) console.log('ERROR', f, res.err.join('; '));
   }
@@ -128,7 +129,7 @@ function judge(m, fig) {
   fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(rep, null, 1));
   const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nE = rep.filter(r => r.err.length).length, nW = rep.filter(r => r.warn.length).length;
-  const cards = rep.map(r => `<div class="c ${r.err.length ? 'e' : r.warn.length ? 'w' : ''}"><div class="h"><b>${esc(r.title || r.file)}</b><span>${esc((r.assay || '') + ' · ' + (r.page || '') + ' · ' + (r.key || ''))}</span></div><a href="img/${r.png}"><img loading="lazy" src="img/${r.png}"></a>${r.err.map(x => `<div class="er">✖ ${esc(x)}</div>`).join('')}${r.warn.map(x => `<div class="wr">▲ ${esc(x)}</div>`).join('')}</div>`).join('\n');
+  const cards = rep.map(r => `<div class="c ${r.err.length ? 'e' : r.warn.length ? 'w' : ''}"><div class="h"><b>${esc(r.title || r.file)}</b><span>${esc((r.assay || '') + ' · ' + (r.page || '') + ' · ' + (r.key || ''))}</span></div><a href="img/${r.png}"><img loading="lazy" src="img/${r.png}"></a>${r.export ? `<details><summary>export</summary><img loading="lazy" src="export/${r.export}"></details>` : ''}${r.err.map(x => `<div class="er">✖ ${esc(x)}</div>`).join('')}${r.warn.map(x => `<div class="wr">▲ ${esc(x)}</div>`).join('')}</div>`).join('\n');
   fs.writeFileSync(path.join(gal, 'index.html'), `<!doctype html><meta charset="utf-8"><title>IBlabSeq plot gallery</title><style>
 body{font:14px system-ui,sans-serif;margin:16px;background:#f4f4f5;color:#1c1c1e}h1{font-size:20px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:14px}
 .c{background:#fff;border:1px solid #ddd;border-radius:8px;padding:8px}.c.e{border:2px solid #d64545}.c.w{border-color:#e0a100}.h{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}.h span{color:#777;font-size:12px}

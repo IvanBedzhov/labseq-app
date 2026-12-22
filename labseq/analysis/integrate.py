@@ -426,9 +426,12 @@ def state_label(marks: set[str], promoter: bool) -> str:
 
 
 def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: pd.DataFrame | None = None,
-                     learned: bool = False) -> pd.DataFrame:
+                     learned: bool = False, covered: Mapping[str, Mapping[str, pd.DataFrame]] | None = None
+                     ) -> pd.DataFrame:
     """``present``: mark -> condition -> regions where the mark is present. Returns union regions with one
-    ``state <condition>`` column per condition (standard names, or the plain combination when ``learned``)."""
+    ``state <condition>`` column per condition (standard names, or the plain combination when ``learned``).
+    ``covered``: methylation layer -> condition -> regions where it was measured; other regions are labelled
+    "no methylation data" instead of "unmethylated"."""
     # DNA methylation is a layer on the other marks' regions (methylated / unmethylated), not regions of its own
     layer = {m for m in present if mark_key(m) == "METH"}
     allr = pd.concat([r[["chrom", "start", "end"]] for m, c in present.items() if m not in layer for r in c.values()
@@ -446,6 +449,10 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
             hit = set(overlaps(union, r)["a"]) if r is not None and len(r) else set()
             have[mark] = union.index.isin(list(hit))
             union[f"{mark} {c}"] = have[mark]
+        known = np.zeros(len(union), bool)
+        for m in layer:
+            r = (covered or {}).get(m, {}).get(c)
+            known |= True if r is None else union.index.isin(overlaps(union, r)["a"].unique() if len(r) else [])
         labels = []
         for i in range(len(union)):
             on = {mark_key(m) for m, v in have.items() if v[i] and m not in layer}
@@ -454,7 +461,8 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
             else:
                 lab = state_label(on, bool(prom.iloc[i]))
                 if layer and lab != "Quiet":
-                    lab += ", methylated" if any(have[m][i] for m in layer) else ", unmethylated"
+                    lab += (", methylated" if any(have[m][i] for m in layer) else
+                            ", unmethylated" if known[i] else ", no methylation data")
                 labels.append(lab)
         union[f"state {c}"] = labels
     union["promoter"] = prom.to_numpy()

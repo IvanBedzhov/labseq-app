@@ -362,7 +362,7 @@ class MethDiff(Module):
                                                             title=f"Enrichment: {res.name}"),
                           lambda: MP.s_enrich_bars(e, "label", color_by="direction", title=f"Enrichment: {res.name}"),
                           section=SECTION, title=f"Feature enrichment: {res.name}",
-                          caption="Changed regions in each feature compared with all tested regions (log2 observed / "
+                          caption=f"Changed regions in each feature compared with {counts.index[-1]} (log2 observed / "
                                   "expected; * adjusted p < 0.05, Fisher's exact test).")
 
     def _go(self, ws, md, res, sig, key) -> None:
@@ -374,7 +374,7 @@ class MethDiff(Module):
                        what="No gene models")
             return
         st.caption("Genes near the changed regions (GREAT: each gene's regulatory domain is its promoter plus up to "
-                   "1 Mb to the next genes), compared with all tested regions.")
+                   f"1 Mb to the next genes), compared with {MA.background_regions(md, res, 1)[1]}.")
         c = st.columns([1, 2])
         which = c[0].radio("Regions", ["Hypermethylated", "Hypomethylated", "All changed"], key=f"{key}_go_dir")
         with c[1]:
@@ -388,7 +388,7 @@ class MethDiff(Module):
             try:
                 ws.cache[rk] = ui.long_task("GREAT", GR.great, rows[["chrom", "start", "end"]], md.genes.genes, sets,
                                             chrom_sizes(md) or md.chrom_sizes(), "basal_plus_ext", 1_000_000, 3,
-                                            2000, f"{which}: {res.name}", lib, res.table[["chrom", "start", "end"]],
+                                            2000, f"{which}: {res.name}", lib, MA.background_regions(md, res)[0],
                                             estimate=15)
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="GO could not run")

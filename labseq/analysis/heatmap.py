@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -83,6 +83,29 @@ def cluster(values: pd.DataFrame, method: str = "average", metric: str = "euclid
     return Clustering(order, clusters, z)
 
 
+def unique_labels(names, width: int | None = None) -> list[str]:
+    """Axis labels that stay apart: two rows with the same label would be drawn as one. Names longer than ``width``
+    are cut at the end, or in the middle when that would make two of them equal; true repeats (two genes with one
+    symbol) are numbered."""
+    full = [str(x) for x in names]
+    out = [x if width is None or len(x) <= width else x[: width - 1] + "…" for x in full]
+    raw_of: dict[str, set[str]] = {}
+    for x, lab in zip(full, out, strict=True):
+        raw_of.setdefault(lab, set()).add(x)
+    if width:
+        half = (width - 1) // 2
+        out = [f"{x[:width - 1 - half]}…{x[-half:]}" if len(raw_of[lab]) > 1 and len(x) > width else lab
+               for x, lab in zip(full, out, strict=True)]
+    used: set[str] = set()
+    for i, lab in enumerate(out):
+        k, new = 2, lab
+        while new in used:
+            new, k = f"{lab} ({k})", k + 1
+        used.add(new)
+        out[i] = new
+    return out
+
+
 @dataclass
 class HeatmapData:
     values: pd.DataFrame  # genes (drawn order) x samples (drawn order)
@@ -91,6 +114,7 @@ class HeatmapData:
     row_linkage: np.ndarray | None
     col_linkage: np.ndarray | None
     scale: str
+    names: list[str] = field(default_factory=list)  # gene names as they are (labels number repeated ones)
 
 
 def prepare(normalized: pd.DataFrame, gene_ids: list[str], gene_names: pd.Series, *,
@@ -125,13 +149,13 @@ def prepare(normalized: pd.DataFrame, gene_ids: list[str], gene_names: pd.Series
             s = samples.reindex(cols)[keys].astype(str)
             cols = list(s.sort_values(keys, kind="stable").index)
     v = v[cols]
-    labels = [str(gene_names.get(i, i)) for i in v.index]
-    return HeatmapData(v, labels, clusters, row_z, col_z, scale)
+    names = [str(gene_names.get(i, i)) for i in v.index]
+    return HeatmapData(v, unique_labels(names), clusters, row_z, col_z, scale, names)
 
 
 def cluster_table(hm: HeatmapData) -> pd.DataFrame:
     """Gene -> cluster table for export (empty when no cut was made)."""
     if hm.clusters is None:
         return pd.DataFrame(columns=["gene_id", "gene_name", "cluster"])
-    return pd.DataFrame({"gene_id": hm.values.index, "gene_name": hm.row_labels,
+    return pd.DataFrame({"gene_id": hm.values.index, "gene_name": hm.names or hm.row_labels,
                          "cluster": hm.clusters.values})

@@ -1506,9 +1506,22 @@ class guarded:  # noqa: N801 - used like a function: ``with tabs[x], ui.guarded(
 # --------------------------------------------------------------------------- undo / reset of settings panels
 
 
+def _is_trigger(k: str) -> bool:
+    """Buttons, uploads and the like: they have no setting to go back to and Streamlit refuses to set them."""
+    try:
+        from streamlit.runtime.state import get_session_state
+
+        state = get_session_state()._state
+        wid = state._key_id_mapper.get_id_from_key(k)
+        md = state._new_widget_state.widget_metadata.get(wid) if wid else None
+        return md is not None and md.value_type not in _KEEP_TYPES
+    except Exception:  # noqa: BLE001 - Streamlit internals changed
+        return False
+
+
 def _in_panel(k: Any, prefix: str, exclude: tuple[str, ...], keys: tuple[str, ...] | None) -> bool:
     return (isinstance(k, str) and k.startswith(prefix) and k not in exclude and not _READ_ONLY.search(k)
-            and (keys is None or k in keys))
+            and (keys is None or k in keys) and not _is_trigger(k))
 
 
 def _apply_settings(prefix: str, values: dict[str, Any], exclude: tuple[str, ...],

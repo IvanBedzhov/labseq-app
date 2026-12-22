@@ -677,10 +677,38 @@ def shelves(cgi: pd.DataFrame, inner: int = 2000, outer: int = 4000) -> pd.DataF
     return out[~out.index.duplicated()]
 
 
+def background_regions(md: ME.MethData, res, n: int = 20_000, seed: int = 0) -> tuple[pd.DataFrame, str]:
+    """What changed regions are compared with, and its name. For fixed regions (promoters, windows…): all tested
+    ones. DMRs are only drawn where CpGs change, so the other DMR candidates say nothing about the genome: they are
+    compared with regions of the same lengths around randomly chosen CpGs that were tested."""
+    t = res.table.dropna(subset=["delta"])
+    meta = (res.diagnostics or {}).get("methylation", {})
+    if meta.get("kind") != "dmr" or t.empty:
+        return t[["chrom", "start", "end"]], "all tested regions"
+    s = res.settings
+    grp = md.samples[s.factor].astype(str)
+    ok = md.cov >= meta.get("min_cov", 5)
+    has = [ok[:, [i for i, x in enumerate(md.samples.index) if x in set(res.samples.index) and grp[x] == g]].any(axis=1)
+           for g in (s.target, s.reference)]
+    tested = np.flatnonzero(has[0] & has[1])
+    if not len(tested):
+        return t[["chrom", "start", "end"]], "all tested regions"
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(tested, n)
+    width = rng.choice((t["end"] - t["start"]).to_numpy(np.int64), n)
+    pos = md.cpg["pos"].to_numpy(np.int64)[pick]
+    start = np.maximum(pos - (rng.random(n) * width).astype(np.int64), 0)
+    bg = pd.DataFrame({"chrom": md.cpg["chrom"].astype(str).to_numpy()[pick], "start": start, "end": start + width})
+    bg.index = [f"bg_{i}" for i in range(n)]
+    # like a DMR, each needs enough CpGs
+    _, _, ncpg = ME.region_sums(md, bg, [0])
+    return bg[ncpg >= meta.get("min_cpg", 3)], "random tested regions"
+
+
 def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float | None = None
                   ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Counts of hyper / hypo / all tested regions per feature, and enrichment of the changed ones vs all tested
-    (log2 observed / expected, Fisher's exact test)."""
+    """Counts of hyper / hypo / background regions per feature, and enrichment of the changed ones vs the background
+    of :func:`background_regions` (log2 observed / expected, Fisher's exact test)."""
     from scipy import stats as _st
 
     t = res.table.dropna(subset=["delta"])
@@ -691,7 +719,11 @@ def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float
     direction = np.where(sig & (t["delta"] > 0), "hypermethylated", np.where(sig, "hypomethylated", "not changed"))
     counts = pd.crosstab(pd.Series(direction, index=t.index), feat).reindex(columns=[f for f in FEATURES
                                                                                      if f in set(feat)])
-    tested = feat.value_counts()
+    bg, bg_name = background_regions(md, res)
+    own = bg_name == "all tested regions"  # the changed regions are part of the background
+    bg_feat = feat if own else annotate_regions(md, bg)
+    tested = bg_feat.value_counts()
+    counts = counts.reindex(columns=[f for f in FEATURES if f in set(feat) | set(bg_feat)])
     rows = []
     for dname in ("hypermethylated", "hypomethylated"):
         sel = direction == dname
@@ -700,14 +732,15 @@ def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float
             continue
         for f in tested.index:
             x = int((feat[sel] == f).sum())
-            exp = tested[f] / len(t) * n
-            odds, p = _st.fisher_exact([[x, n - x], [int(tested[f]) - x, len(t) - n - (int(tested[f]) - x)]])
+            exp = tested[f] / len(bg) * n
+            rest, nrest = int(tested[f]) - x * own, len(bg) - n * own
+            odds, p = _st.fisher_exact([[x, n - x], [rest, nrest - rest]])
             rows.append({"direction": dname, "feature": f, "n": x, "expected": exp,
                          "log2 obs/exp": np.log2((x + 0.5) / (exp + 0.5)), "pvalue": p})
     enr = pd.DataFrame(rows)
     if len(enr):
         enr["padj"] = bh(enr["pvalue"].to_numpy())
-    counts.loc["all tested"] = tested.reindex(counts.columns).fillna(0).astype(int)
+    counts.loc[bg_name] = tested.reindex(counts.columns).fillna(0).astype(int)
     return counts.fillna(0).astype(int), enr
 
 

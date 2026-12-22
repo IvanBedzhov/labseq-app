@@ -149,6 +149,9 @@ def _state_color(name: str, i: int) -> str:
     if base and str(name).endswith(", methylated"):  # the same state with DNA methylation: a darker shade
         r, g, b = (int(base[k:k + 2], 16) for k in (1, 3, 5))
         return "#{:02x}{:02x}{:02x}".format(*(int(v * 0.6) for v in (r, g, b)))
+    if base and str(name).endswith(", no methylation data"):  # not measured: a pale shade
+        r, g, b = (int(base[k:k + 2], 16) for k in (1, 3, 5))
+        return "#{:02x}{:02x}{:02x}".format(*(int(v * 0.4 + 255 * 0.6) for v in (r, g, b)))
     return base or ST.get().colors[i % len(ST.get().colors)]
 
 
@@ -931,9 +934,9 @@ def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both
         for xs, ys in zip(ic, dc, strict=True):
             fig.add_trace(go.Scatter(x=[-v for v in ys], y=(np.array(xs) - 5) / 10, mode="lines",
                                      line=dict(color=ink, width=1), hoverinfo="skip", showlegend=False), row=2, col=1)
-    fig.update_xaxes(tickvals=list(range(nc)), ticktext=[P._short(str(c), 40) for c in m.columns], tickangle=-35,
+    fig.update_xaxes(tickvals=list(range(nc)), ticktext=P.unique_labels(m.columns, 40), tickangle=-35,
                      row=2, col=2)
-    fig.update_yaxes(tickvals=list(range(nr)), ticktext=[P._short(str(r), 30) for r in m.index], side="right",
+    fig.update_yaxes(tickvals=list(range(nr)), ticktext=P.unique_labels(m.index, 30), side="right",
                      autorange="reversed", row=2, col=2)
     fig.update_yaxes(autorange="reversed", row=2, col=1)
     for r, c in ((1, 1), (1, 2), (2, 1)):
@@ -943,7 +946,7 @@ def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both
     fig.update_yaxes(showgrid=False, zeroline=False, visible=True, showticklabels=True, ticks="", row=2, col=2,
                      tickfont=dict(size=max(7, min(11, 700 / max(nr, 1)))))
     fig = P._layout(fig, title or "Changes across datasets", height=max(360, 20 * nr + 260))
-    names = [P._short(str(r), 30) for r in m.index]
+    names = P.unique_labels(m.index, 30)
     return P.heat_side(fig, P._names_px(names, max(7, min(11, 700 / max(nr, 1)))))
 
 
@@ -965,12 +968,13 @@ def s_clustered_lfc_heatmap(m, title="", cluster="both", dendrograms=True, metho
     ax = fig.add_subplot(gs[1, 1])
     im = ax.imshow(m.values, aspect="auto", cmap=s.div_cmap, vmin=-lim, vmax=lim, interpolation="nearest")
     ax.set_xticks(range(nc), [str(c) for c in m.columns], rotation=45, ha="right")
-    ax.set_yticks(range(nr), [str(r) for r in m.index], fontsize=max(4, 7 - nr / 40))
+    ax.set_yticks(range(nr), P.unique_labels(m.index, 30), fontsize=max(4, 7 - nr / 40))
     ax.yaxis.tick_right()
     for sp in ax.spines.values():
         sp.set_visible(False)
     cax = fig.add_subplot(gs[1, 2])
     fig.colorbar(im, cax=cax, label="log2FC")
+    S._beside_labels(fig, ax, cax)
     if top:
         axt = fig.add_subplot(gs[0, 1])
         dg(zc, ax=axt, color_threshold=0, above_threshold_color="#444444", no_labels=True)

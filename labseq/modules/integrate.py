@@ -727,8 +727,10 @@ class Integrate(Module):
                 st.markdown(f"**{p.label}**")
                 if ck not in cache:
                     bws = {s_: f for s_, f in p.cd.bigwigs.items() if s_ in p.cd.samples.index}
+                    # methylation is only known at CpGs: other positions are missing, not 0 %
                     cache[ck] = SG.compute_matrix(bws, regions, int(flank), int(flank), max(10, int(flank) // 50),
-                                                  "center", max_regions=2000)
+                                                  "center", max_regions=2000,
+                                                  missing=np.nan if p.kind == "meth" else 0.0)
                 sm = cache[ck]
                 groups = dict(p.cd.groups())
                 yl = "% methylation (mean)" if getattr(p.cd, "assay", "") == "meth" else "Mean signal (CPM)"
@@ -1791,13 +1793,17 @@ class Integrate(Module):
         frac = c[1].slider("Peak in at least (% of replicates)", 25, 100, 50, 25, key="ig_st_frac")
         test, ref = comb.conds
         present: dict[str, dict[str, pd.DataFrame]] = {}
+        covered: dict[str, dict[str, pd.DataFrame]] = {}
         for p in comb.chrom:
             gr = p.cd.groups()
             by = {}
             for cond, name in ((p.test, test), (p.ref, ref)):
                 samples = [s_ for s_ in gr.index if gr[s_].lower() == cond.lower()]
                 by[name] = IG.group_presence(p.cd.peaks, samples, frac / 100)
-            present[f"{p.label} [{marks.get(p.key) or 'Other'}]"] = by
+            lab = f"{p.label} [{marks.get(p.key) or 'Other'}]"
+            present[lab] = by
+            if p.kind == "meth":  # where methylation was measured at all
+                covered[lab] = {n: self._measured(ws, p, c_, frac / 100) for c_, n in ((p.test, test), (p.ref, ref))}
         if all(len(r) == 0 for v in present.values() for r in v.values()):
             ui.problem("No per-sample peaks to build states from.")
             return
@@ -1805,7 +1811,7 @@ class Integrate(Module):
         cache = ws.cache.setdefault("ig_states_c", {})
         if ck not in cache:
             cache[ck] = ui.long_task("Calling chromatin states", IG.chromatin_states, present, comb.genes,
-                                     naming.startswith("Plain"), estimate=10)
+                                     naming.startswith("Plain"), covered, estimate=10)
         states = cache[ck]
         ws.cache["ig_states"] = states
         if all(mark_key == "OTHER" for mark_key in (IG.mark_key(m) for m in marks.values())) and \
@@ -1865,6 +1871,19 @@ class Integrate(Module):
             ws.ui["ig_st_gb_done"] = [ref, test]
         if ws.ui.get("ig_st_gb_done"):
             self._state_goto(ws, comb)
+
+    @staticmethod
+    def _measured(ws, p: Pick, cond: str, frac: float) -> pd.DataFrame:
+        """1 kb windows where the methylation of ``cond`` was measured."""
+        from labseq.core import methylation as ME
+
+        gr = p.cd.groups()
+        samples = [s_ for s_ in gr.index if gr[s_].lower() == cond.lower() and s_ in p.cd.peaks]
+        ck = (p.key, tuple(samples), frac)
+        cache = ws.cache.setdefault("ig_meth_measured", {})
+        if ck not in cache:
+            cache[ck] = ME.measured_windows(p.cd, samples, frac)
+        return cache[ck]
 
     def _state_rna(self, ws, comb, states, ref, test, setup) -> None:
         prom = states[states["promoter"]]

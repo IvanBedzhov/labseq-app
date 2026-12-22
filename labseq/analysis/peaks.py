@@ -126,9 +126,22 @@ def group_peak_sets(regions: pd.DataFrame, peaks: Mapping[str, pd.DataFrame], gr
     return out
 
 
+def unique_peaks(p: pd.DataFrame) -> pd.DataFrame:
+    """One row per peak, at its strongest summit. MACS writes a peak with several summits
+    (``--call-summits``) once per summit."""
+    if not p.duplicated(["chrom", "start", "end"]).any():
+        return p
+    if "signal" in p.columns and p["signal"].notna().any():
+        top = p.sort_values("signal", ascending=False, kind="stable").drop_duplicates(["chrom", "start", "end"])
+        return p.loc[p.index.isin(top.index)] if p.index.is_unique else top
+    return p.drop_duplicates(["chrom", "start", "end"])
+
+
 def peak_stats(peaks: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Peaks per sample (each counted once, however many summits it has), widths and signal."""
     rows = []
     for s, p in peaks.items():
+        p = unique_peaks(p)
         w = width(p)
         rows.append({"sample": s, "peaks": len(p), "median_width": float(w.median()) if len(p) else np.nan,
                      "total_bp": int(w.sum()), "mean_signal": float(p["signal"].mean()) if len(p) else np.nan})

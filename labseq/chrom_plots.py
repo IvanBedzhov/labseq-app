@@ -14,12 +14,17 @@ from labseq import plots as P
 from labseq import static_plots as S
 from labseq import style as ST
 from labseq.analysis.peaks import ANNOT_ORDER, TSS_LABELS
+from labseq.analysis.signal import nanmean
 
 
 def _colors(names: list[str], groups: Mapping[str, str] | None = None) -> dict[str, str]:
     if groups:
         gc = P.group_colors(pd.Series([groups.get(n, n) for n in names]))
         return {n: gc[str(groups.get(n, n))] for n in names}
+    known = ST.get().group_order
+    if names and all(str(n) in known for n in names):  # the names are groups themselves: their fixed colours
+        gc = P.group_colors(list(names))
+        return {n: gc[str(n)] for n in names}
     pal = ST.get().colors
     return {n: pal[i % len(pal)] for i, n in enumerate(names)}
 
@@ -206,7 +211,7 @@ def _profile_traces(sm, samples, clusters, groups, by_group):
             gs = list(dict.fromkeys(groups.get(s, s) for s in samples))
             for g in gs:
                 mem = [s for s in samples if groups.get(s, s) == g]
-                lines.append((c, g, np.mean([sm.profile(s, rows) for s in mem], axis=0)))
+                lines.append((c, g, nanmean([sm.profile(s, rows) for s in mem], axis=0)))
         else:
             for s in samples:
                 lines.append((c, s, sm.profile(s, rows)))
@@ -222,7 +227,7 @@ def profile_plot(sm, samples: list[str], clusters: np.ndarray | None = None, gro
     lines = _profile_traces(sm, samples, clusters, groups, by_group)
     ncl = len(np.unique(clusters)) if clusters is not None else 1
     names = list(dict.fromkeys(n for _, n, _ in lines))
-    cols = _colors(names, None if by_group else groups) if not by_group else _colors(names)
+    cols = _colors(names, {n: n for n in names} if by_group and groups else groups)
     nrow = 1 + len(external)
     titles = ([f"Cluster {i + 1} ({int((clusters == i).sum())})" for i in range(ncl)] if ncl > 1 else [""])
     titles += [("<br>".join(_wrap(t, 60)) if i == 0 else "") for t in external.values() for i in range(ncl)]
@@ -260,7 +265,7 @@ def s_profile_plot(sm, samples, clusters=None, groups=None, by_group=False, titl
     lines = _profile_traces(sm, samples, clusters, groups, by_group)
     ncl = len(np.unique(clusters)) if clusters is not None else 1
     names = list(dict.fromkeys(n for _, n, _ in lines))
-    cols = _colors(names, None if by_group else groups) if not by_group else _colors(names)
+    cols = _colors(names, {n: n for n in names} if by_group and groups else groups)
     nrow = 1 + len(external)
     fig, axes = S._subplots((min(2.4 * ncl + 1.5, 9), 2.8 + 1.4 * len(external)), nrow, ncl, sharex=True,
                             squeeze=False, gridspec_kw={"height_ratios": [2] + [1] * len(external)})
@@ -292,9 +297,9 @@ def _heat_order(sm, samples, clusters, sort_by: str = "mean"):
     """Row order: by cluster, then by mean signal of all samples (``mean``), of one panel (its name), or kept
     in the regions' order (``none``)."""
     if sort_by in sm.values and sort_by not in ("mean", "none"):
-        score = sm.values[sort_by].mean(axis=1)
+        score = nanmean(sm.values[sort_by], axis=1)
     else:
-        score = np.mean([sm.values[s].mean(axis=1) for s in samples], axis=0)
+        score = nanmean([nanmean(sm.values[s], axis=1) for s in samples], axis=0)
     cl = clusters if clusters is not None else np.zeros(len(score), int)
     if sort_by == "none":
         return np.lexsort((np.arange(len(score)), cl)), cl
@@ -304,7 +309,7 @@ def _heat_order(sm, samples, clusters, sort_by: str = "mean"):
 def _vmax(sm, samples, order, zmax, pct: float = 98) -> float:
     if zmax:
         return float(zmax)
-    return float(np.quantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), pct / 100)) or 1.0
+    return float(np.nanquantile(np.concatenate([sm.values[s][order].ravel() for s in samples]), pct / 100)) or 1.0
 
 
 def _wrap(text: str, width: int) -> list[str]:
@@ -333,7 +338,7 @@ def group_matrix(sm, samples: list[str], groups: Mapping[str, str] | None):
     vals = {k: v for k, v in sm.values.items() if k not in samples}
     for g in gs:
         mem = [s for s in samples if str(groups.get(s, s)) == g]
-        vals[g] = np.mean([sm.values[s] for s in mem], axis=0)
+        vals[g] = nanmean([sm.values[s] for s in mem], axis=0)
     out = replace(sm, values=vals)
     if hasattr(sm, "ref_points"):
         out.ref_points = sm.ref_points
@@ -475,13 +480,15 @@ def motif_dots(table: pd.DataFrame, top: int = 20, title: str = "") -> go.Figure
 def s_motif_dots(table, top=20, title=""):
     d = table.head(top).iloc[::-1]
     fig, ax = S._subplots((4.5, max(2.2, 0.2 * len(d) + 1)))
+    score = -np.log10(d["padj"].clip(lower=1e-300))
     sc = ax.scatter(d["log2_fold"], range(len(d)), s=np.clip(d["pct_target"], 2, None) * 1.5,
-                    c=-np.log10(d["padj"].clip(lower=1e-300)), cmap=ST.get().seq_cmap, edgecolors="#333333",
+                    c=score, vmin=0, vmax=max(2.0, float(score.max()) if len(d) else 2.0), cmap=ST.get().seq_cmap, edgecolors="#333333",
                     linewidths=0.3)
     ax.set_yticks(range(len(d)), list(d.index))
     ax.set_xlabel("log2 enrichment over background")
     fig.colorbar(sc, ax=ax, label="-log10 padj", shrink=0.6)
-    S._title(ax, title or "Enriched motifs")
+    note = "\nNothing significant: every motif has adjusted p ≥ 0.05" if len(d) and (d["padj"] >= 0.05).all() else ""
+    S._title(ax, (title or "Enriched motifs") + note)
     return fig
 
 
@@ -995,9 +1002,9 @@ def s_motif_volcano(table, n_labels=10, alpha=0.05, title=""):
                             (d["dep"], "depleted", s.down)):
         x = d[mask]
         ax.scatter(x["log2_fold"], x["neg_log10_p"], s=S._ps(8), color=col, label=name, lw=0)
-    for _, r in d[d["sig"] | d["dep"]].sort_values("pvalue").head(n_labels).iterrows():
-        ax.annotate(str(r["motif"]), (r["log2_fold"], r["neg_log10_p"]), fontsize="x-small", xytext=(3, 3),
-                    textcoords="offset points")
+    lab = d[d["sig"] | d["dep"]].sort_values("pvalue").head(n_labels)
+    S.label_points(fig, ax, lab["log2_fold"], lab["neg_log10_p"], list(lab["motif"]), d["log2_fold"],
+                   d["neg_log10_p"], 0.9)
     ax.set_xlabel("log2 enrichment over background")
     ax.set_ylabel("-log10 p")
     ax.legend(frameon=False, fontsize="small")

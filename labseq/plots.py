@@ -15,7 +15,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from labseq import style as ST
-from labseq.analysis.heatmap import HeatmapData, zscore_rows  # noqa: F401 - re-exported
+from labseq.analysis.heatmap import HeatmapData, unique_labels, zscore_rows  # noqa: F401 - re-exported
 from labseq.labels import repel
 
 SYMBOLS = ["circle", "square", "diamond", "triangle-up", "x", "cross", "star", "hexagon"]
@@ -27,6 +27,12 @@ def _tag(fig: go.Figure) -> go.Figure:
     if k and fig.layout.meta is None:
         fig.update_layout(meta={"kind": k})
     return fig
+
+
+def is_app_problem(e: BaseException) -> bool:
+    """Errors that no data or setting should cause: a renamed library argument, a missing function or module."""
+    return isinstance(e, (TypeError, AttributeError, NameError, ImportError, NotImplementedError, AssertionError,
+                          UnboundLocalError))
 
 
 def friendly(e: BaseException) -> str:
@@ -41,8 +47,11 @@ def friendly(e: BaseException) -> str:
     if isinstance(e, (KeyError, IndexError)):
         return ("Something this step needs is missing (for example a gene, sample or group that is no longer in "
                 "the data). Check the sample sheet and the settings above, or run the analysis again.")
-    return ("This could not be done with the current data and settings. Try other settings (fewer genes, other "
-            "groups) or run the analysis again.")
+    if is_app_problem(e):
+        return ("This is a problem in the app, not in your data. The rest of the page and your results still work; "
+                "another option of the same plot may work too. Please send the technical details below.")
+    return ("This could not be done with the current data and settings. Try another setting on this page, or run the "
+            "analysis again.")
 
 
 def placeholder(e: BaseException, name: str = "") -> go.Figure:
@@ -865,6 +874,12 @@ def _short(term: str, n: int = 60) -> str:
     return term if len(term) <= n else term[: n - 1] + "…"
 
 
+def _by_term(terms, n: int) -> dict[str, str]:
+    """Shortened label per distinct term (tables that list a term once per gene list)."""
+    uniq = list(dict.fromkeys(str(t) for t in terms))
+    return dict(zip(uniq, unique_labels(uniq, n), strict=True))
+
+
 ORA_X = {"gene_ratio": "Gene ratio", "neg_log10_padj": "-log10 adjusted p", "odds_ratio": "Odds ratio",
          "combined_score": "Combined score", "n_overlap": "Genes in term"}
 
@@ -888,7 +903,7 @@ def ora_dotplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "g
                 label_len: int = 60, dot_scale: float = 1.0) -> go.Figure:
     d = _ora_prepare(table).head(top).sort_values(x, kind="stable")  # the top terms, ordered along the x axis
     fig = go.Figure(go.Scatter(
-        x=d[x], y=[_short(t, label_len) for t in d["term"]], mode="markers", showlegend=False,
+        x=d[x], y=unique_labels(d["term"], label_len), mode="markers", showlegend=False,
         marker=dict(size=dot_sizes(d["n_overlap"], dot_scale), sizemode="diameter",
                     color=d["neg_log10_padj"], colorscale=ST.get().seq_scale, cmin=0,
                     cmax=max(2.0, float(d["neg_log10_padj"].max()) if len(d) else 2.0),
@@ -907,7 +922,7 @@ def ora_barplot(table: pd.DataFrame, top: int = 15, title: str = "", x: str = "n
                 label_len: int = 60) -> go.Figure:
     d = _ora_prepare(table).head(top).iloc[::-1]
     fig = go.Figure(go.Bar(
-        x=d[x], y=[_short(t, label_len) for t in d["term"]], orientation="h",
+        x=d[x], y=unique_labels(d["term"], label_len), orientation="h",
         marker=dict(color=d["neg_log10_padj"], colorscale=ST.get().seq_scale, colorbar=dict(title="-log10 padj"),
                     cmin=0, cmax=max(2.0, float(d["neg_log10_padj"].max()) if len(d) else 2.0)),
         text=d["n_overlap"], textposition="inside",
@@ -933,15 +948,16 @@ def ora_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = "
         for term, r in sub.iterrows():
             rows.append(dict(list=name, term=term, gene_ratio=r["gene_ratio"], padj=r["padj"], n=r["n_overlap"]))
     d = pd.DataFrame(rows, columns=["list", "term", "gene_ratio", "padj", "n"])
+    lab = _by_term(terms, label_len)
     fig = go.Figure(go.Scatter(
-        x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers", showlegend=False,
+        x=d["list"], y=[lab[str(t)] for t in d["term"]], mode="markers", showlegend=False,
         marker=dict(size=np.clip(d["gene_ratio"].astype(float), 0.005, None) ** 0.5 * 60 * ST.get().point_size,
                     color=-np.log10(d["padj"].astype(float).clip(lower=1e-300)), colorscale=ST.get().seq_scale,
                     colorbar=dict(title="-log10 padj"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["padj"], d["n"]], axis=-1) if len(d) else None,
         hovertemplate="%{y}<br>%{x}<br>padj %{customdata[0]:.2e} · %{customdata[1]} genes<extra></extra>",
     ))
-    fig.update_yaxes(categoryorder="array", categoryarray=[_short(t, label_len) for t in terms][::-1])
+    fig.update_yaxes(categoryorder="array", categoryarray=[lab[str(t)] for t in terms][::-1])
     fig.update_xaxes(title="")
     fig = _layout(fig, title or "Enrichment by gene list", height=max(380, 24 * len(terms) + 140))
     size_legend(fig, d["gene_ratio"].astype(float),
@@ -974,7 +990,7 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
         cvals = -np.log10(t[pcol].astype(float).clip(lower=1e-300)).values
         cs, cmid, ctitle = ST.get().seq_scale, None, f"-log10 {pcol}"
     fig.add_trace(go.Scatter(
-        x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=[_short(x, label_len) for x in sim.index],
+        x=pos[:, 0], y=pos[:, 1], mode="markers+text", text=unique_labels(sim.index, label_len),
         textposition="top center", textfont=dict(size=ST.get().font_size * 0.7),
         marker=dict(size=sizes, color=cvals, colorscale=cs, cmid=cmid, colorbar=dict(title=ctitle),
                     line=dict(width=0.6, color=ST.ink())),
@@ -988,7 +1004,7 @@ def term_network(table: pd.DataFrame, sim: pd.DataFrame, pos: np.ndarray, thresh
 def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) -> go.Figure:
     """Terms x genes; cell colour = log2FC of the gene where it belongs to the term."""
     lim = float(np.nanmax(np.abs(m.values))) if np.isfinite(m.values).any() else 1
-    fig = go.Figure(go.Heatmap(z=m.values, x=list(m.columns), y=[_short(t, label_len) for t in m.index],
+    fig = go.Figure(go.Heatmap(z=m.values, x=list(m.columns), y=unique_labels(m.index, label_len),
                                colorscale=ST.get().div_scale, zmid=0, zmin=-lim, zmax=lim,
                                colorbar=dict(title="log2FC"), hoverongaps=False,
                                hovertemplate="%{x}<br>%{y}<br>log2FC %{z:.2f}<extra></extra>"))
@@ -1009,7 +1025,7 @@ def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int
     dn = d[d["NES"] < 0].sort_values("fdr").head(top)
     d = pd.concat([up_, dn]).sort_values("NES")
     fig = go.Figure(go.Bar(
-        x=d["NES"], y=[_short(t, label_len) for t in d["term"]], orientation="h",
+        x=d["NES"], y=unique_labels(d["term"], label_len), orientation="h",
         marker_color=[up() if v > 0 else down() for v in d["NES"]],
         marker_opacity=[1.0 if f < 0.25 else 0.4 for f in d["fdr"]],
         customdata=d["fdr"], hovertemplate="%{y}<br>NES %{x:.2f}<br>FDR %{customdata:.3f}<extra></extra>",
@@ -1032,7 +1048,7 @@ def gsea_dotplot(table: pd.DataFrame, top: int = 10, title: str = "", label_len:
     d = d.sort_values("NES")
     le = _le_count(d)
     fig = go.Figure(go.Scatter(
-        x=d["NES"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
+        x=d["NES"], y=unique_labels(d["term"], label_len), mode="markers",
         marker=dict(size=np.clip(le, 1, None) ** 0.5 * 4 * ST.get().point_size,
                     color=-np.log10(d["fdr"].clip(lower=1e-4)), colorscale=ST.get().seq_scale, cmin=0, cmax=4,
                     colorbar=dict(title="-log10 FDR"), line=dict(width=0.5, color=ST.ink())),
@@ -1102,13 +1118,14 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
     rk = pd.Series(ranking.values, index=ranking.index.astype(str).str.upper())
     genes = term_genes(d) if core_only else {t: set(map(str, (sets or {}).get(t, []))) for t in d["term"]}
     fig = go.Figure()
+    lab = _by_term(d["term"], label_len)
     for _, r in d.iterrows():
         gs = genes.get(r["term"]) or set()
         vals = rk.reindex([g.upper() for g in gs]).dropna()
         col = up() if r["NES"] > 0 else down()
-        fig.add_trace(go.Violin(x=vals, y=[_short(r["term"], label_len)] * len(vals), orientation="h", side="positive",
+        fig.add_trace(go.Violin(x=vals, y=[lab[str(r["term"])]] * len(vals), orientation="h", side="positive",
                                 line_color=col, fillcolor=col, opacity=0.6, points=False, width=1.6,
-                                name=_short(r["term"], label_len), showlegend=False,
+                                name=lab[str(r["term"])], showlegend=False,
                                 hovertemplate=f"{r['term']}<br>NES {r['NES']:.2f}<extra></extra>"))
     for nm, c in (("enriched among up genes (NES > 0)", up()), ("enriched among down genes (NES < 0)", down())):
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=nm,
@@ -1195,16 +1212,25 @@ def _names_px(labels, size: float, show: bool = True) -> int:
     return int(max(len(str(x)) for x in labels) * size * 0.6) + 12
 
 
+def heat_order(m: pd.DataFrame, text: pd.DataFrame | None, cluster_rows: bool, cluster_cols: bool):
+    """Values and cell texts in the drawn order. Row names may repeat (two genes with one symbol)."""
+    m = m.astype(float)
+    if text is not None:
+        text = (text if text.index.equals(m.index) and text.columns.equals(m.columns)
+                else text.reindex(index=m.index, columns=m.columns))
+    if cluster_rows and len(m) >= 3:
+        o = _cluster_order(np.nan_to_num(m.values))
+        m, text = m.iloc[o], None if text is None else text.iloc[o]
+    if cluster_cols and m.shape[1] >= 3:
+        o = _cluster_order(np.nan_to_num(m.values.T))
+        m, text = m.iloc[:, o], None if text is None else text.iloc[:, o]
+    return m, text
+
+
 def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: pd.DataFrame | None,
                     samples: pd.DataFrame | None, annotate: list[str] | None, label_len: int,
                     cluster_rows: bool, cluster_cols: bool, zmax: float | None = None) -> go.Figure:
-    m = m.astype(float)
-    if cluster_rows and len(m) >= 3:
-        m = m.iloc[_cluster_order(np.nan_to_num(m.values))]
-    if cluster_cols and m.shape[1] >= 3:
-        m = m.iloc[:, _cluster_order(np.nan_to_num(m.values.T))]
-    if text is not None:
-        text = text.reindex(index=m.index, columns=m.columns)
+    m, text = heat_order(m, text, cluster_rows, cluster_cols)
     s = ST.get()
     lim = zmax or (float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0) or 1.0
     annot = _annotation_codes(samples, list(m.columns), annotate or [])
@@ -1220,8 +1246,8 @@ def _matrix_heatmap(m: pd.DataFrame, title: str, center: bool, cbar: str, text: 
             fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=lvl, legendgroup=name,
                                      legendgrouptitle_text=name, marker=dict(color=col, size=10, symbol="square")))
     fig.add_trace(go.Heatmap(
-        z=m.values, x=[_short(str(c), 30) for c in m.columns] if not annot else list(m.columns),
-        y=[_short(str(r), label_len) for r in m.index],
+        z=m.values, x=unique_labels(m.columns, 30) if not annot else list(m.columns),
+        y=unique_labels(m.index, label_len),
         colorscale=s.div_scale if center else s.seq_scale, zmid=0 if center else None,
         zmin=-lim if center else None, zmax=lim if center else None, colorbar=dict(title=cbar),
         text=text.values if text is not None else None, texttemplate="%{text}" if text is not None else None,
@@ -1419,7 +1445,7 @@ def trend_lines(mat: pd.DataFrame, clusters: pd.Series, title: str = "", scaled:
     nr = int(np.ceil(len(ks) / nc)) or 1
     fig = make_subplots(rows=nr, cols=nc, subplot_titles=[f"Cluster {k} ({int((clusters == k).sum())} genes)"
                                                           for k in ks], shared_yaxes=True)
-    x = [_short(str(c), 25) for c in m.columns]
+    x = unique_labels(m.columns, 25)
     cols = cluster_colors(len(ks))
     for i, k in enumerate(ks):
         r, c = i // nc + 1, i % nc + 1
@@ -1448,14 +1474,15 @@ def gsea_compare(tables: Mapping[str, pd.DataFrame], top: int = 8, title: str = 
             rows.append(dict(list=name, term=term, NES=r["NES"], fdr=r["fdr"]))
     d = pd.DataFrame(rows, columns=["list", "term", "NES", "fdr"])
     lim = float(np.nanmax(np.abs(d["NES"]))) if len(d) else 2
+    lab = _by_term(terms, label_len)
     fig = go.Figure(go.Scatter(
-        x=d["list"], y=[_short(t, label_len) for t in d["term"]], mode="markers",
+        x=d["list"], y=[lab[str(t)] for t in d["term"]], mode="markers",
         marker=dict(size=np.clip(-np.log10(d["fdr"].astype(float).clip(lower=1e-4)), 0.3, None) * 7 * ST.get().point_size,
                     color=d["NES"], colorscale=ST.get().div_scale, cmid=0, cmin=-lim, cmax=lim,
                     colorbar=dict(title="NES"), line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["NES"], d["fdr"]], axis=-1) if len(d) else None,
         hovertemplate="%{y}<br>%{x}<br>NES %{customdata[0]:.2f} · FDR %{customdata[1]:.3f}<extra></extra>"))
-    fig.update_yaxes(categoryorder="array", categoryarray=[_short(t, label_len) for t in terms][::-1])
+    fig.update_yaxes(categoryorder="array", categoryarray=[lab[str(t)] for t in terms][::-1])
     return _layout(fig, title or "GSEA across comparisons", height=max(380, 24 * len(terms) + 140))
 
 
@@ -1895,7 +1922,7 @@ def module_expression(z: pd.DataFrame, eigengene: pd.Series, groups: pd.Series |
                                      name=g, showlegend=True), row=1, col=1)
         fig.update_yaxes(showticklabels=False, row=2, col=1)
         r = 3
-    ylab = [labels.get(g, g) if labels else g for g in z.index]
+    ylab = unique_labels(labels.get(g, g) if labels else g for g in z.index)
     fig.add_trace(go.Heatmap(z=z.values, x=samples, y=ylab, colorscale=ST.get().div_scale, zmid=0, zmin=-2.5,
                              zmax=2.5, colorbar=dict(title="z-score", len=0.55, y=0.3),
                              hovertemplate="%{y} · %{x}<br>z %{z:.2f}<extra></extra>"), row=r, col=1)
@@ -1983,6 +2010,7 @@ def nes_compare(tables: Mapping[str, pd.DataFrame], top: int = 10, title: str = 
     """Dot plot: gene sets x comparisons, colour = NES, size = -log10 FDR (empty = not tested)."""
     nes, fd = nes_matrix(tables, top)
     xs, ys, c, sz, txt = [], [], [], [], []
+    lab = _by_term(nes.index, label_len)
     for term in nes.index:
         for comp in nes.columns:
             v = nes.loc[term, comp]
@@ -1990,7 +2018,7 @@ def nes_compare(tables: Mapping[str, pd.DataFrame], top: int = 10, title: str = 
                 continue
             f = float(fd.loc[term, comp]) if pd.notna(fd.loc[term, comp]) else 1.0
             xs.append(comp)
-            ys.append(_short(term, label_len))
+            ys.append(lab[str(term)])
             c.append(float(v))
             sz.append(6 + 4 * min(4.0, -np.log10(max(f, 1e-4))) * ST.get().point_size)
             txt.append(f"{term}<br>{comp}<br>NES {v:.2f}, FDR {f:.3f}")
