@@ -146,7 +146,7 @@ def combined_bigwig(paths: Mapping[str, str], weights: Mapping[str, float], size
             for s, r in readers.items():
                 if c in r.chroms():
                     acc += weights[s] * np.asarray(r.values(c, 0, nb * bs, bins=nb, summary="mean", exact=False,
-                                                            fillna=0.0), dtype=np.float64)
+                                                            fillna=0.0, uncovered=0.0), dtype=np.float64)
             acc = np.round(acc, 4)
             idx = np.flatnonzero(acc != 0)
             if len(idx):

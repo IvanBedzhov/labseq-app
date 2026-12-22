@@ -381,6 +381,24 @@ def search_index(cd, genome: Genome) -> dict[str, tuple[str, int, int]]:
     return idx
 
 
+def _no_methylation(cd, chrom: str, start: int, end: int) -> str:
+    """Why the methylation tracks are empty in this window ("" when there are CpGs, or for other data)."""
+    cpg = getattr(cd, "cpg", None)
+    if cpg is None or not len(cpg):
+        return ""
+    pos = cpg.loc[cpg["chrom"].astype(str) == chrom, "pos"].to_numpy()
+    if len(pos) and ((pos >= start) & (pos <= end)).any():
+        return ""
+    if not len(pos):
+        have = list(dict.fromkeys(cpg["chrom"].astype(str)))
+        return f"No methylation data on {chrom}: the files cover {', '.join(have[:6])}{'…' if len(have) > 6 else ''}."
+    lo, hi = int(pos.min()), int(pos.max())
+    if end < lo or start > hi:
+        return (f"No methylation data here: the files cover {chrom}:{lo:,}-{hi:,}. The tracks are empty because "
+                "nothing was measured, not because the DNA is unmethylated.")
+    return "No CpG with reads in this window, so the methylation tracks are empty here."
+
+
 def build_spec(ws, cd, genome: Genome, samples, sets, diff, show, scale, rng, diff_pair, roi) -> dict:
     groups = cd.groups().to_dict()
     colors = CP._colors(list(cd.bigwigs), groups)
@@ -412,8 +430,8 @@ class ChromBrowser(Module):
     def _show(self, ws: Workspace, cd) -> None:
         sizes = chrom_sizes(cd)
         if not sizes:
-            st.info("The genome browser needs bigWigs, peaks, gene models or a built-in genome (Import page) to "
-                    "know the chromosomes.", icon=":material/info:")
+            ui.note("The genome browser needs bigWigs, peaks, gene models or a built-in genome (Import page) to "
+                    "know the chromosomes.")
             return
         k = CU.key(ws, "gb")
         seq_on = st.session_state.get(f"{k}_seq", False)
@@ -442,6 +460,9 @@ class ChromBrowser(Module):
         _, notes = _extra_tracks(cd)
         for n in notes:
             st.caption(f":material/info: {n}")
+        gap = _no_methylation(cd, chrom, start, end)
+        if gap:
+            st.info(gap, icon=":material/info:")
         st.caption("Drag to move, scroll or + / − to zoom, type a gene in igv's search box (all chromosomes), "
                    "choose **All** for the whole genome. Click a feature for details; the camera icon saves SVG/PNG.")
         self._tools(ws, cd, k, genome, chrom, start, end, samples, sets, diff, show, scale)
@@ -861,8 +882,8 @@ class ChromBrowser(Module):
     def _encode(self, ws, cd, k) -> None:
         build = cd.genome_build
         if build not in EN.ASSEMBLY:
-            st.info("ENCODE has human (hg38) and mouse (mm10) data. Choose one of those genomes on the Import page "
-                    "to search it.", icon=":material/info:")
+            ui.note("ENCODE has human (hg38) and mouse (mm10) data. Choose one of those genomes on the Import page "
+                    "to search it.")
             return
         c = st.columns([2, 2, 2, 1])
         assay = c[0].selectbox("Assay", list(EN.ASSAYS), key=f"{k}_enc_assay")

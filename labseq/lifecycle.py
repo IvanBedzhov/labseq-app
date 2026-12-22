@@ -42,9 +42,19 @@ def _forget_running() -> None:
 def _exit_soon(delay: float) -> None:
     def go() -> None:
         time.sleep(delay)
+        save_last_changes()
         os._exit(0)
 
     threading.Thread(target=go, daemon=True).start()
+
+
+def save_last_changes(timeout: float = 60.0) -> None:
+    """Write the changes that automatic saving has not written yet (at most ``timeout`` seconds)."""
+    from labseq import autosave
+
+    t = threading.Thread(target=autosave.flush, daemon=True)
+    t.start()
+    t.join(timeout)
 
 
 def quit_app(delay: float = 1.5) -> None:

@@ -3,11 +3,12 @@ RNA-seq, gained / lost peak sets and a click-through to the genome browser."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import codegen, history, ui
+from labseq import codegen, history, trust, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
@@ -22,6 +23,7 @@ COLS = ["gene_name", "nearest_gene", "distance_to_tss", "feature", "chrom", "sta
         "log2FoldChange", "log2FoldChange_shrunk", "pvalue", "padj"]
 WORD = {"atac": ("Opening", "Closing", "accessibility"), "chip": ("Gained", "Lost", "binding"),
         "cutrun": ("Gained", "Lost", "signal")}
+NORMS = {"peaks": "Reads in peaks (DESeq2)", "library": "Library size (all mapped reads)", "spikein": "Spike-in reads"}
 
 
 def peak_de_table(cd, res: DEResult) -> pd.DataFrame:
@@ -46,8 +48,7 @@ class ChromDiff(Module):
             samples["group"] = cd.groups()
         factors = cd.factor_columns() or (["group"] if samples["group"].nunique() >= 2 else [])
         if not factors:
-            st.info("Differential peaks need at least two groups. Fill in the *group* column on the Import page.",
-                    icon=":material/info:")
+            ui.note("Differential peaks need at least two groups. Fill in the *group* column on the Import page.")
             return
         reps = samples["group"].value_counts()
         if reps.max() < 2:
@@ -80,22 +81,38 @@ class ChromDiff(Module):
             lfc = c[1].number_input("|log2 fold change| at least", 0.0, 10.0, 1.0, 0.25, key=CU.key(ws, "de_lfc"))
             minc = c[2].number_input("Min. reads per peak", 0, 1000, 10, key=CU.key(ws, "de_minc"))
             shrink = c[3].toggle("Shrink fold changes", True, key=CU.key(ws, "de_shrink"))
-            st.caption("DESeq2 on the consensus peak counts (as DiffBind does by default), normalised by "
-                       "reads in peaks. Positive log2FC = more signal in the test group.")
+            norms = C.norm_choices(cd) if cd.counts is not None else ["peaks"]
+            c = st.columns([2, 3], vertical_alignment="bottom")
+            norm = c[0].selectbox("Make samples comparable by", norms, format_func=NORMS.get,
+                                  key=CU.key(ws, "de_norm"),
+                                  help="Reads in peaks (DESeq2's own way) assumes that most peaks do not change. It "
+                                       "corrects for a better or worse signal-to-noise, but hides a change of all "
+                                       "peaks at once. Library size (all mapped reads, what DiffBind 3 uses by "
+                                       "default) keeps such a change, but also keeps differences in "
+                                       "signal-to-noise. Spike-in reads are the only way to tell the two apart.")
+            if len(norms) == 1:
+                c[1].caption("Library size and spike-in can be chosen when the mapped reads of every sample are "
+                             "known (Import page: *Library size and spike-in*).")
+            st.caption("DESeq2 on the reads per consensus peak. Positive log2FC = more signal in the test group.")
+            if cd.counts is not None and cd.counts_source.startswith("estimated"):
+                st.caption(":orange[●] The reads per peak are estimated from the bigWig signal. That is good enough to "
+                           "find strong changes; for a publication load the pipeline's count table (nf-core: "
+                           "consensus_peaks.*.featureCounts.txt) on the Import page.")
             c = st.columns([1, 2])
             go = c[0].button("Run", type="primary", icon=":material/play_arrow:", key=CU.key(ws, "de_run"),
                              disabled=cd.counts is None)
             go_all = c[1].button(f"All groups against {ref}", key=CU.key(ws, "de_all"),
                                  icon=":material/grid_view:", disabled=len(levels) < 3)
             if cd.counts is None:
-                st.info("No counts: load the consensus count table, or bigWigs to estimate counts.",
+                st.info("There are no read counts per peak yet, and the test needs them: add the consensus count table (nf-core: consensus_peaks.*.featureCounts.txt) or bigWig files, from which counts are estimated, on the Import page.",
                         icon=":material/info:")
             if go or go_all:
                 pairs = [(ref, tgt)] if go else all_pairs(levels, ref)
                 for a, b in pairs:
-                    s = DESettings(factor, a, b, list(covs), int(minc), None, float(alpha), float(lfc), bool(shrink))
+                    s = DESettings(factor, a, b, list(covs), int(minc), None, float(alpha), float(lfc), bool(shrink),
+                                   norm=norm)
                     try:
-                        sf = C.spikein_size_factors(cd) if cd.use_spikein else None
+                        sf = C.size_factors(cd, norm)
                         res = ui.long_task(f"DESeq2 on peaks: {b} vs {a}", run_de, cd.counts, samples, s,
                                            cd.peak_labels(), estimate=20, size_factors=sf,
                                            memory_gb=RS.estimate_deseq2(*cd.counts.shape))
@@ -103,12 +120,30 @@ class ChromDiff(Module):
                         st.warning(f"The comparison {b} vs {a} could not be run: {e}. This usually means too few "
                                    "replicates or too few peaks with reads.", icon=":material/info:")
                         continue
-                    res.label = s.name + (f" (+{', '.join(covs)})" if covs else "")
+                    res.label = s.name + (f" (+{', '.join(covs)})" if covs else "") + (
+                        f" [{NORMS[norm].split(' (')[0].lower()}]" if norm != norms[0] else "")
                     CU.store(ws, "cde")[res.label] = res
                     history.record(ws, ws.chrom_kind("cde"), res.label, res)
                     self._auto_sets(ws, cd, res)
                     st.session_state[CU.key(ws, "de_pick")] = res.label
                 st.rerun()
+
+    @staticmethod
+    def _shift_note(cd, res: DEResult) -> None:
+        """Warn when the typical peak differs between the groups per mapped read: normalisation then decides."""
+        s = res.settings
+        col = cd.samples[s.factor].astype(str) if s.factor in cd.samples.columns else cd.groups().astype(str)
+        d = C.global_shift(cd, list(col.index[col == s.reference]), list(col.index[col == s.target]))
+        norm = C.norm_of(cd, getattr(s, "norm", ""))
+        if d is None or abs(d) < np.log2(1.5) or norm == "spikein":
+            return
+        more, less = (s.target, s.reference) if d > 0 else (s.reference, s.target)
+        st.warning(f"The typical peak has {2 ** abs(d):.1f}x more reads per mapped read in {more} than in {less}. "
+                   "Either the signal really changed almost everywhere, or the samples differ in signal-to-noise. "
+                   + ("This comparison is normalised by reads in peaks, which removes the difference: compare it with "
+                      "*Library size* above." if norm == "peaks" else "This comparison is normalised by library size, "
+                      "which keeps the difference: compare it with *Reads in peaks* above.")
+                   + " Only spike-in reads can tell which is right.", icon=":material/balance:")
 
     @staticmethod
     def _auto_sets(ws, cd, res: DEResult) -> None:
@@ -159,8 +194,9 @@ class ChromDiff(Module):
                                    help="Saved peak sets (e.g. peaks with a motif, peaks of one group).")
             c = ui.opt_cols(3, side)
             lab_hl = c[0].toggle("Label highlighted peaks", True, key=f"{kk}_labhl",
-                                 help="Up to 200 peaks are labelled.")
-            dim = c[1].toggle("Fade other peaks", False, key=f"{kk}_dim")
+                                 help="Up to 200 peaks are labelled. First pick peaks to highlight.",
+                                 disabled=not (lists or psets or picks))
+            dim = c[1].toggle("Fade other peaks", False, key=f"{kk}_dim", disabled=not (lists or psets or picks))
             short = c[2].toggle("Short labels (gene only)", True, key=f"{kk}_short",
                                 help="Label with the nearest gene instead of 'gene (peak ID)'.")
         highlight: dict[str, list[str]] = {}
@@ -235,11 +271,13 @@ class ChromDiff(Module):
         st.caption(f"DESeq2 · model `{s.design}` · significant: adjusted p < {s.alpha:g} and |log2FC| ≥ "
                    f"{s.lfc_threshold:g}. {up_w} and {down_w.lower()} peaks are saved as peak sets for profile "
                    "plots, motifs and GO.")
+        trust.badge(res, "peaks", cd, key=CU.key(ws, "de", res.label))
+        self._shift_note(cd, res)
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
         ui.analysis_code(CU.key(ws, "code", res.label), lambda: codegen.deseq(
-            res, cd.counts, "peaks", C.spikein_size_factors(cd) if cd.use_spikein else None))
+            res, cd.counts, "peaks", C.size_factors(cd, getattr(s, "norm", ""))))
         table = peak_de_table(cd, res)
         plot_tbl = table.copy()
         plot_tbl["padj"] = res.table["padj"]
@@ -252,7 +290,8 @@ class ChromDiff(Module):
                 self._scatter(ws, cd, res, table, plot_tbl, kind, tab, k)
         with tabs["Peak table"], ui.guarded("Peak table"):
             sig_only = st.toggle("Significant only", True, key=f"{k}_sigonly")
-            t = table.loc[res.significant().index] if sig_only else table
+            t = table.assign(note=trust.row_notes(res))
+            t = t.loc[res.significant().index] if sig_only else t
             picked = ui.gene_table(t, f"{k}_tbl", title=f"{len(t):,} peaks", column_config=NUM,
                                    search_cols=("nearest_gene", "gene_name"), what="peaks",
                                    download_name=f"differential peaks {res.label}")

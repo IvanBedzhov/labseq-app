@@ -41,7 +41,7 @@ class ChromQC(Module):
             self._corr(ws, cd)
         with tabs["Peak widths"], ui.guarded("Peak widths"):
             if not cd.peaks:
-                st.info("No peak files loaded.", icon=":material/info:")
+                ui.note("No peak files are loaded, so there are no peak numbers to show. Add the peak file of each sample (.narrowPeak, .broadPeak, .bed) on the Import page.")
             else:
                 ui.figure(ws, CU.key(ws, "widths"), CP.peak_widths(cd.peaks, groups),
                           lambda: CP.s_peak_widths(cd.peaks, groups), section=SECTION, title="Peak widths")
@@ -72,14 +72,15 @@ class ChromQC(Module):
         from labseq.analysis import bam as BM
 
         ins = dict(cd.insert_sizes or {})
-        source = "Picard insert-size reports"
+        example = str(cd.source or "").startswith("Example")
+        source = "read pairs on chromosome 11 (ENCODE alignments)" if example else "Picard insert-size reports"
         if not ins:
             bams = dict(getattr(cd, "bams", {}) or {})
             if not bams:
-                st.info("No fragment-size reports and no indexed BAM files are loaded. nf-core writes the reports "
-                        "as Picard `*.CollectMultipleMetrics.insert_size_metrics` files; load the results folder, "
-                        "or add indexed BAM files (.bam with .bai) and the fragment sizes are computed from them.",
-                        icon=":material/info:")
+                ui.note("Fragment lengths are not part of the loaded files. They need **paired-end** sequencing, and "
+                        "one of these: the results folder of nf-core/atacseq, chipseq or cutandrun (with its "
+                        "`*insert_size_metrics*` files), or indexed BAM files (.bam with the .bai next to it), "
+                        "from which they are computed here. Add them on the Import page.")
                 return
             ck = CU.key(ws, "frag_from_bam")
             done = ws.cache.get(ck, {})
@@ -136,7 +137,7 @@ class ChromQC(Module):
         if "FRiP" in t:
             t["FRiP check"] = [CU.badge(v, "frip", ws.assay).split("[")[1].rstrip("]") for v in t["FRiP"]]
         if "TSS enrichment" in t:
-            t["TSS check"] = [CU.badge(v, "tss", ws.assay).split("[")[1].rstrip("]") for v in t["TSS enrichment"]]
+            t["TSS check"] = [CU.badge(v, "tss", ws.assay, CU.is_mouse(cd)).split("[")[1].rstrip("]") for v in t["TSS enrichment"]]
         st.dataframe(t, width="stretch", column_config={
             "FRiP": st.column_config.ProgressColumn("Fraction of reads in peaks (FRiP)", format="%.3f", min_value=0,
                                                     max_value=1, help=CU.HELP["frip"]),
@@ -151,9 +152,12 @@ class ChromQC(Module):
             st.caption(CU.HELP["frip"])
         if "TSS enrichment" in t:
             mn = float(np.nanmin(t["TSS enrichment"])) if t["TSS enrichment"].notna().any() else float("nan")
-            cols[1].markdown(f"**TSS enrichment** {CU.badge(mn, 'tss', ws.assay)}  \nLowest: {mn:.1f}")
-            cols[1].caption("The cut-offs are ENCODE's for human and mouse. Small, gene-dense genomes such as yeast "
-                            "have peaks at almost every promoter and much lower values.")
+            cols[1].markdown(f"**TSS enrichment** {CU.badge(mn, 'tss', ws.assay, CU.is_mouse(cd))}  \nLowest: {mn:.1f}")
+            good, ok = CU.limits("tss", ws.assay, CU.is_mouse(cd))
+            cols[1].caption(f"Good from {good:g}, acceptable from {ok:g}"
+                            + (f" (ENCODE, {'mouse' if CU.is_mouse(cd) else 'human'})" if ws.assay == "atac" else "")
+                            + ". This is a guide, not a pass mark: the value depends on the gene list, and small, "
+                            "gene-dense genomes such as yeast give much lower ones.")
         elif cd.genes is None or not cd.bigwigs:
             cols[1].caption("TSS enrichment needs bigWigs and gene models (GTF).")
         if "peaks" in t:
@@ -170,8 +174,7 @@ class ChromQC(Module):
 
     def _tss(self, ws, cd, groups) -> None:
         if cd.genes is None or not cd.bigwigs:
-            st.info("TSS enrichment needs bigWig files and gene models (GTF). Add them on the Import page.",
-                    icon=":material/info:")
+            ui.note("TSS enrichment needs bigWig files and gene models (GTF). Add them on the Import page.")
             return
         st.caption(CU.HELP["tss"])
         tss = self._tss_scores(ws, cd)
@@ -197,7 +200,7 @@ class ChromQC(Module):
         from labseq.analysis.qc import pca
 
         if cd.counts is None or cd.counts.shape[1] < 3:
-            st.info("PCA needs a consensus count table with at least 3 samples.", icon=":material/info:")
+            ui.note("PCA needs read counts per peak for at least 3 samples: add the consensus count table or bigWig files on the Import page.")
             return
         vals = self._values(ws, cd)
         c = st.columns(4)
@@ -221,7 +224,7 @@ class ChromQC(Module):
         from labseq.analysis.qc import sample_correlation
 
         if cd.counts is None or cd.counts.shape[1] < 2:
-            st.info("The correlation heatmap needs a consensus count table with at least 2 samples.",
+            st.info("The correlation heatmap needs read counts per peak for at least 2 samples: add the consensus count table or bigWig files on the Import page.",
                     icon=":material/info:")
             return
         vals = self._values(ws, cd)

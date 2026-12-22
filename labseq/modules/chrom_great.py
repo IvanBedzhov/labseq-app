@@ -25,8 +25,7 @@ class ChromGreat(Module):
         if cd is None:
             return
         if cd.genes is None:
-            st.info("Region GO links peaks to genes, so it needs gene models (GTF) from the Import page.",
-                    icon=":material/info:")
+            ui.note("Region GO links peaks to genes, so it needs gene models (GTF) from the Import page.")
             return
         st.caption(CU.HELP["great"])
         k = CU.key(ws, "gr")

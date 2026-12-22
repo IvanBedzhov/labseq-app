@@ -249,6 +249,15 @@ class Workspace:
         keep = [c for c in self.counts.counts.columns if c not in self.excluded]
         return self.counts.counts[keep]
 
+    def test_counts(self) -> pd.DataFrame | None:
+        """Counts for statistical tests, without the excluded samples: the original ones when a batch correction is
+        in use. Corrected counts look less variable than they are, which gives too small p-values; the batch goes
+        into the model instead (*Account for*)."""
+        src = self.raw_counts if self.raw_counts is not None else self.counts
+        if src is None:
+            return None
+        return src.counts[[c for c in src.counts.columns if c not in self.excluded]]
+
     def active_samples(self) -> pd.DataFrame | None:
         if self.samples is None:
             return None

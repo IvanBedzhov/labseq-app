@@ -159,7 +159,7 @@ KNOWN = {"RNA", "DNA", "GO", "PNG", "SVG", "PDF", "CSV", "TSV", "BED", "BAM", "G
          "UCSC", "NCBI", "MGI", "HGNC", "MSIGDB", "KEGG", "DOI", "PP", "LFC", "UI", "CPU", "GB", "RAM", "NA", "TSS",
          "TES", "ES", "MM", "HG", "GRC", "VS", "MPI", "II", "III", "XLSX", "JSON", "MAD", "FC", "LRT", "CI", "NB", "BH",
          "MAX", "MIN", "SNP", "SNPS", "ATAC", "CHIP", "WGS", "NF", "IQR", "XY", "CDS", "UTR", "BETA", "PMDS", "LMRS",
-         "UMRS", "DMRS", "DMCS", "TEX", "ICRS", "HCPS", "LCPS", "ICPS", "ERVS", "LINES", "SINES", "LTRS",
+         "UMRS", "DMRS", "DMCS", "TEX", "ICRS", "HCPS", "LCPS", "ICPS", "ERVS", "ERVK", "MT", "LINES", "SINES", "LTRS",
          "CPG", "CPGS", "H3K27AC", "H3K4ME3", "H3K27ME3", "H3K9ME3", "H3K36ME3", "H3K4ME1", "IAPS", "PE", "MSE", "AUC", "LOC", "ML", "CORE", "MODULE", "GMT", "SIF", "VCF", "GFF", "TXT", "DMSO", "K562", "YY1", "KLF4", "ZFP57", "CEBPB", "ETS", "J02459", "L09137", "B1", "B2", "B6", "CAST", "C57BL", "E14", "E15", "E16", "SJ", "MACS3", "SEACR", "PC1", "PC2", "PC3", "TSSS", "ACE", "AP", "CH", "CHH", "CHG", "XM", "NH", "OB", "OT", "CUT", "RUN", "EM", "ROC", "N", "X", "Y", "M", "A", "B", "C", "D"}
 
 

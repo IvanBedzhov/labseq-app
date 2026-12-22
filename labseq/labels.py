@@ -43,6 +43,8 @@ def repel(x: np.ndarray, y: np.ndarray, texts: list[str], *, xlim: tuple[float, 
             ox, oy = ox[keep], oy[keep]
     allx = np.concatenate([px, ox])
     ally = np.concatenate([py, oy])
+    # labels at exactly the same height or side (e.g. both stopped at the edge) are pushed opposite ways
+    tie = np.where(np.arange(n)[:, None] > np.arange(n)[None, :], 1e-6, -1e-6)
     for it in range(iterations):
         fx = np.zeros(n)
         fy = np.zeros(n)
@@ -53,8 +55,8 @@ def repel(x: np.ndarray, y: np.ndarray, texts: list[str], *, xlim: tuple[float, 
         ovy = (h[:, None] + h[None, :]) / 2 + 0.006 - np.abs(dy)
         overlap = (ovx > 0) & (ovy > 0)
         np.fill_diagonal(overlap, False)
-        push_y = np.where(overlap & (ovy <= ovx * 2), np.sign(dy + 1e-9) * ovy, 0)
-        push_x = np.where(overlap & (ovy > ovx * 2), np.sign(dx + 1e-9) * ovx, 0)
+        push_y = np.where(overlap & (ovy <= ovx * 2), np.sign(dy + tie) * ovy, 0)
+        push_x = np.where(overlap & (ovy > ovx * 2), np.sign(dx + tie) * ovx, 0)
         fx += push_x.sum(axis=1) * 0.5
         fy += push_y.sum(axis=1) * 0.5
         # label-point overlap (points act as small boxes)
@@ -78,4 +80,14 @@ def repel(x: np.ndarray, y: np.ndarray, texts: list[str], *, xlim: tuple[float, 
         ly += np.clip(fy, -0.03, 0.03) * step
         lx = np.clip(lx, w / 2, 1 - w / 2)
         ly = np.clip(ly, h / 2, 1 - h / 2)
+    # whatever still overlaps (crowded points at an edge) is stacked downwards, highest label first
+    done: list[int] = []
+    for i in np.argsort(-ly, kind="stable"):
+        y_new = ly[i]
+        for j in sorted(done, key=lambda k: -ly[k]):
+            if abs(lx[i] - lx[j]) < (w[i] + w[j]) / 2 and abs(y_new - ly[j]) < (h[i] + h[j]) / 2:
+                y_new = ly[j] - (h[i] + h[j]) / 2 - 0.004
+        if y_new >= h[i] / 2:
+            ly[i] = y_new
+        done.append(int(i))
     return np.column_stack([lx * sx + x0, ly * sy + y0])

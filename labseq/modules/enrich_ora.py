@@ -85,7 +85,7 @@ def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, labe
     else:
         m = T.gene_term_matrix(t, lfc, int(top))
         if m.empty:
-            st.info("No genes to show.")
+            st.info("No genes to show: pick a term with genes in your list, or another gene list.")
             return
         ui.figure(ws, f"{k}_heat", P.gene_concept_heatmap(m, label), lambda: S.gene_concept_heatmap(m, label),
                   section=SECTION, title=f"{name} (genes in terms)",
@@ -107,8 +107,8 @@ class EnrichORA(Module):
         if source == "Saved gene lists":
             saved = ws.store("genelists")
             if not saved:
-                st.info("No saved gene lists yet. Save one from a plot selection, heatmap clusters, an overlap or "
-                        "the Gene lists page.", icon=":material/info:")
+                ui.note("No saved gene lists yet. Save one from a plot selection, heatmap clusters, an overlap or "
+                        "the Gene lists page.")
                 return
             chosen = st.multiselect("Lists", list(saved), key="ora_lists", default=list(saved)[-min(3, len(saved)):])
         picked = ui.gene_set_picker("ora", ws)

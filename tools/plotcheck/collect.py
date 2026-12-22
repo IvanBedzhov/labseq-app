@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -22,11 +23,14 @@ import pandas as pd
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "plotcheck-out").resolve()
 FIGS = OUT / "json"
 FIGS.mkdir(parents=True, exist_ok=True)
-for f in FIGS.glob("*.json"):
+EXPORTS = OUT / "gallery" / "export"
+EXPORTS.mkdir(parents=True, exist_ok=True)
+for f in [*FIGS.glob("*.json"), *EXPORTS.glob("*.png")]:
     f.unlink()
 os.environ.setdefault("LABSEQ_STRICT", "")  # pages explain problems instead of raising: those are reported too
 HOME = Path(os.environ.get("LABSEQ_HOME") or OUT / "home")
 os.environ["LABSEQ_HOME"] = str(HOME)
+ONLY = os.environ.get("PLOTCHECK_ONLY", "")  # regex of steps ("rna/", "run/gsea"): a quick look while fixing
 NET = OUT / "net.pkl"
 LOG = OUT / "pages.jsonl"
 
@@ -37,7 +41,8 @@ from labseq.modules import integrate as INT  # noqa: E402
 from labseq.modules import transposons as TP  # noqa: E402
 
 HEAD = '''
-import json, re, pandas as pd
+import json, re, sys, pandas as pd
+sys.path.insert(0, {tools!r})
 import streamlit as st
 from labseq import ui
 from labseq.app import workspace
@@ -46,6 +51,20 @@ from labseq.analysis import activity as A
 A.collectri = lambda *a, **k: pd.read_pickle({net!r})
 if not hasattr(ui, "_plotcheck_orig"):
     ui._plotcheck_orig = ui.figure
+def export(static, name):
+    """Draw and check the exported version of the plot."""
+    if static is None:
+        return dict()
+    import static_check
+    import matplotlib.pyplot as plt
+    try:
+        f = static()
+        found = static_check.check(f)
+        f.savefig({exports!r} + "/" + name + ".png", dpi=110, bbox_inches="tight", facecolor="white")
+        plt.close(f)
+    except Exception as e:
+        return dict(export_err=["could not be drawn: " + repr(e)[:200]])
+    return dict(export=name + ".png", export_err=found)
 def rec(ws, key, fig, static=None, section="", title="", caption="", select=False, kind=None):
     ev = ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)  # tidies the axes first
     name = re.sub(r"[^A-Za-z0-9_]+", "_", "{assay}__{mod}__" + key)[:150]
@@ -54,7 +73,7 @@ def rec(ws, key, fig, static=None, section="", title="", caption="", select=Fals
         d = json.loads(fig.to_json())
         d["_check"] = dict(page="{mod}", assay="{assay}", key=key, title=title or key, kind=kind or ui.figure_kind(fig),
                            static=static is not None, select=select,
-                           code=st.session_state.get(ui._CODE_KEY) is not None)
+                           code=st.session_state.get(ui._CODE_KEY) is not None, **export(static, name))
         open(path, "w").write(json.dumps(d))
     return ev
 ui.figure = rec
@@ -103,7 +122,8 @@ def page(ws, mod: str, assay: str) -> AppTest:
         ds = [d for d in ws.chrom if getattr(ws.chrom[d], "assay", "") == assay]
         if ds:
             ws.active[assay] = ds[0]
-    return AppTest.from_string(HEAD.format(mod=mod, assay=assay, figs=str(FIGS), net=str(NET)), default_timeout=900)
+    return AppTest.from_string(HEAD.format(mod=mod, assay=assay, figs=str(FIGS), net=str(NET), exports=str(EXPORTS),
+                                            tools=str(Path(__file__).resolve().parent)), default_timeout=900)
 
 
 def log(name: str, at=None, err: str = "") -> None:
@@ -114,6 +134,8 @@ def log(name: str, at=None, err: str = "") -> None:
 
 
 def step(name, fn):
+    if ONLY and not re.search(ONLY, name):
+        return
     try:
         log(name, fn())
     except Exception as e:  # noqa: BLE001 - reported, the other pages still run
@@ -153,7 +175,7 @@ def main() -> None:
         at.selectbox(key="act_org").set_value("Other (match symbols only)").run()
         at.button(key="act_run").click().run()
         for view in ["Dots", "Volcano", "Per sample (heatmap)", "Per group", "Target network", "Bar"]:
-            seg = next((w for w in at.get("button_group") if (w.key or "").startswith("act_view_")), None)
+            seg = next((w for w in at.selectbox if (w.key or "").startswith("act_view_")), None)
             if seg is None:
                 break
             seg.set_value(view).run()
@@ -198,9 +220,32 @@ def main() -> None:
         next(b for b in at.button if b.label == "Run").click().run()
         return at
 
+    def coexpression():
+        """The example has 4 samples, too few for modules: 18 simulated ones with 5 modules. Replaces the RNA data, so
+        it runs last."""
+        import dataclasses
+
+        r = np.random.default_rng(0)
+        cond, hours = np.repeat(["control", "drug", "drug + washout"], 6), np.tile([0, 0, 6, 6, 24, 24], 3)
+        base = ws.counts.counts.mean(axis=1)
+        base = base[base > 50].head(1100)
+        prog = r.normal(size=(6, 18))
+        prog[0] += 2 * (cond == "drug")
+        prog[1] -= 2 * (hours == 24)
+        prog[5] = 0  # the last genes follow no programme
+        mod = np.repeat(np.arange(6), [200, 170, 140, 110, 80, 400])[: len(base)]
+        mu = np.outer(base, r.uniform(0.7, 1.4, 18)) * 2 ** (prog[mod] * r.uniform(0.6, 1.2, len(base))[:, None])
+        c = pd.DataFrame(r.negative_binomial(15, 15 / (15 + mu)), index=base.index, columns=[f"s{i + 1}" for i in range(18)])
+        smp = pd.DataFrame({"condition": cond, "hours": hours.astype(str)}, index=pd.Index(c.columns, name="sample"))
+        ws.set_data(dataclasses.replace(ws.counts, counts=c, gene_names=ws.counts.gene_names.loc[c.index]), smp)
+        at = page(ws, "coexpression", "rna").run()
+        at.button(key="cx_run").click().run()
+        at.button(key="cx_go_run").click().run()
+        return at.run()
+
     for n, f in [("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
-                 ("run/great", lambda: great("atac"))]:
+                 ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:
         step(n, f)
     print(len(list(FIGS.glob("*.json"))), "figures in", FIGS)
     bad = [json.loads(x) for x in LOG.read_text().splitlines() if x.strip()]

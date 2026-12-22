@@ -5,12 +5,15 @@ Nelder scaling, as ``calculateDiffMeth(overdispersion="MN")``), written out in c
 of CpGs at once:
 
 * per CpG or region, the methylated and total reads of each sample; groups are pooled (the binomial MLE)
-* the change is a Wald test of the logit difference between the groups, its variance scaled by the Pearson
-  dispersion of the replicates (floored at 1), so replicates that disagree give larger p-values
+* the change is a test of the logit difference between the groups, its variance scaled by the Pearson dispersion
+  of the replicates (floored at 1), so replicates that disagree give larger p-values
+* 2 or 3 replicates can't tell the dispersion of one row, so it is moderated with that of all rows of similar depth
+  (empirical Bayes, as limma and DSS do) and the test is a t-test with the matching degrees of freedom
 * Benjamini-Hochberg FDR; the effect size is Δ methylation in percentage points (test − reference)
 
-DMRs are merged from significant CpGs in the same direction (at most ``gap`` bp apart, at least ``min_cpg``
-CpGs) and tested again as one region, the way DSS ``callDMR`` and methylKit tiling are used in practice.
+For DMRs each CpG is tested together with its neighbours (500 bp, as DSS smooths). DMRs are merged from significant
+CpGs in the same direction (at most ``gap`` bp apart, at least ``min_cpg`` CpGs) and tested again as one region, the
+way DSS ``callDMR`` and methylKit tiling are used in practice.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import pandas as pd
 from scipy import stats
 
 from labseq.analysis.deseq import DEResult, DESettings
+from labseq.analysis.limma import squeeze_var
 from labseq.core import methylation as ME
 from labseq.core.io import InputError
 
@@ -50,40 +54,115 @@ class TestOut:
     log: list[str] = field(default_factory=list)
 
 
-def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 5, min_per_group: int = 1
-              ) -> pd.DataFrame:
-    """Quasi-binomial Wald test per row: pooled % per group, Δ (pp), dispersion, p-value (see module doc)."""
-    M = np.asarray(M, dtype=float)
-    N = np.asarray(N, dtype=float)
-    ok = N >= min_cov
-    Mg = np.where(ok, M, 0.0)
-    Ng = np.where(ok, N, 0.0)
-    t, r = is_test, ~is_test
+def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 5, min_per_group: int = 2,
+              share: bool = True) -> pd.DataFrame:
+    """Quasi-binomial test per row: pooled % per group, Δ (pp), dispersion, p-value (see module doc). ``share``: the
+    dispersion of each row is moderated with that of all rows; without it each row stands alone (too few samples to
+    know its own dispersion, so too many false hits). ``min_per_group``: samples of each group with enough reads
+    (never more than the group has)."""
+    t = np.asarray(is_test, dtype=bool)
+    need_t, need_r = (min(min_per_group, int(g.sum())) for g in (t, ~t))
+    step = 1_000_000  # in blocks: a whole genome has 20 million CpGs and more
+    r: dict[str, np.ndarray] = {}
+    for a in range(0, max(len(M), 1), step):
+        for k, x in _row_stats(M[a:a + step], N[a:a + step], t, min_cov).items():
+            if k not in r:  # half precision is plenty for what is only shown or averaged; the test itself keeps it
+                r[k] = np.empty(len(M), dtype=np.int32 if k in ("n_t", "n_r") else
+                                np.float64 if k in ("logit", "v") else np.float32)
+            r[k][a:a + len(x)] = x
+    n_t, n_r, s2 = r["n_t"], r["n_r"], r["s2"]
+    keep = (n_t >= need_t) & (n_r >= need_r)
+    df_ = n_t + n_r - 2
+    if share:
+        phi, d0 = share_dispersion(s2, df_, r["cov"], keep & (r["few"] >= 5))
+        dof = np.where(df_ > 0, df_ + d0, np.inf)
+    else:
+        phi, dof = s2, np.full(len(s2), np.inf)
+    phi = np.where(df_ > 0, np.maximum(phi, 1.0), 1.0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        z = r.pop("logit") / np.sqrt(phi * r.pop("v"))
+    p = 2 * stats.t.sf(np.abs(z), dof)
+    p0, p1, cov = r["p0"], r["p1"], r["cov"]
+    p[~keep | ~np.isfinite(z)] = np.nan
+    out = pd.DataFrame({"meth_ref": p0 * 100, "meth_test": p1 * 100, "delta": (p1 - p0) * 100,
+                        "coverage": cov, "n_test": n_t, "n_ref": n_r, "dispersion": phi, "pvalue": p})
+    out.loc[~keep, ["delta"]] = np.nan
+    out["padj"] = bh(out["pvalue"].to_numpy())
+    return out
+
+
+def _row_stats(M: np.ndarray, N: np.ndarray, t: np.ndarray, min_cov: int) -> dict[str, np.ndarray]:
+    """What :func:`diff_test` needs of each row: pooled fractions, logit difference, its binomial variance and the
+    Pearson dispersion over the samples (k - 2 degrees of freedom)."""
+    ok = np.asarray(N) >= min_cov
+    Mg = np.where(ok, M, 0).astype(float)
+    Ng = np.where(ok, N, 0).astype(float)
+    r = ~t
     n_t, n_r = ok[:, t].sum(axis=1), ok[:, r].sum(axis=1)
     m1, c1 = Mg[:, t].sum(axis=1), Ng[:, t].sum(axis=1)
     m0, c0 = Mg[:, r].sum(axis=1), Ng[:, r].sum(axis=1)
-    keep = (n_t >= min_per_group) & (n_r >= min_per_group)
     with np.errstate(invalid="ignore", divide="ignore"):
-        p1 = m1 / c1
-        p0 = m0 / c0
         # 0.5 pseudo-reads so fully (un)methylated groups get finite logits
         q1 = (m1 + 0.5) / (c1 + 1)
         q0 = (m0 + 0.5) / (c0 + 1)
         v = 1 / (c1 * q1 * (1 - q1)) + 1 / (c0 * q0 * (1 - q0))
-        # Pearson dispersion over the samples, k - 2 degrees of freedom
-        exp = np.where(t[None, :], q1[:, None], q0[:, None])
-        x2 = np.where(ok, (Mg - Ng * exp) ** 2 / (Ng * exp * (1 - exp)), 0.0).sum(axis=1)
+        x2 = np.zeros(len(Mg))
+        for k in range(Mg.shape[1]):
+            e = q1 if t[k] else q0
+            x2 += np.where(ok[:, k], (Mg[:, k] - Ng[:, k] * e) ** 2 / (Ng[:, k] * e * (1 - e)), 0.0)
         df_ = n_t + n_r - 2
-        phi = np.where(df_ > 0, np.maximum(x2 / np.maximum(df_, 1), 1.0), 1.0)
-        z = (np.log(q1 / (1 - q1)) - np.log(q0 / (1 - q0))) / np.sqrt(phi * v)
-    p = 2 * stats.norm.sf(np.abs(z))
-    p[~keep | ~np.isfinite(z)] = np.nan
-    out = pd.DataFrame({"meth_ref": p0 * 100, "meth_test": p1 * 100, "delta": (p1 - p0) * 100,
-                        "coverage": (c0 + c1) / np.maximum(n_t + n_r, 1), "n_test": n_t, "n_ref": n_r,
-                        "dispersion": phi, "pvalue": p})
-    out.loc[~keep, ["delta"]] = np.nan
-    out["padj"] = bh(out["pvalue"].to_numpy())
+        return {"n_t": n_t, "n_r": n_r, "p0": m0 / c0, "p1": m1 / c1, "cov": (c0 + c1) / np.maximum(n_t + n_r, 1),
+                "logit": np.log(q1 / (1 - q1)) - np.log(q0 / (1 - q0)), "v": v,
+                "s2": np.where(df_ > 0, x2 / np.maximum(df_, 1), np.nan),
+                # the rarer kind of read in either group: rows with hardly any say nothing about the dispersion
+                "few": np.minimum(np.minimum(m0, c0 - m0), np.minimum(m1, c1 - m1))}
+
+
+def neighbour_sum(chrom: np.ndarray, pos: np.ndarray, X: np.ndarray, span: int = 500) -> np.ndarray:
+    """Reads around each CpG: the sum over all CpGs within ``span`` / 2 bp on either side, itself included (rows
+    sorted by chromosome and position). Neighbouring CpGs share their methylation, so together they show changes
+    that ~10 reads per CpG can't."""
+    out = np.zeros(X.shape, dtype=np.int32)
+    ends = np.append(np.flatnonzero(chrom[1:] != chrom[:-1]) + 1, len(chrom))
+    a = 0
+    for b in ends:
+        ps = pos[a:b]
+        lo = np.searchsorted(ps, ps - span // 2, "left")
+        hi = np.searchsorted(ps, ps + span // 2, "right")
+        for k in range(X.shape[1]):
+            cs = np.concatenate([[0], np.cumsum(X[a:b, k], dtype=np.int64)])
+            out[a:b, k] = cs[hi] - cs[lo]
+        a = b
     return out
+
+
+def share_dispersion(s2: np.ndarray, df: np.ndarray, coverage: np.ndarray, use: np.ndarray, max_fit: int = 200_000
+                     ) -> tuple[np.ndarray, float]:
+    """Moderated dispersion per row and the prior's degrees of freedom (limma's empirical Bayes, Smyth 2004).
+
+    Differences between animals weigh more the deeper a row is read (beta-binomial: dispersion = 1 + rho x
+    (reads - 1)), so the typical dispersion for the row's depth is the prior, not one number for all rows.
+    ``use``: rows with enough reads of both kinds to judge the dispersion."""
+    s2 = np.asarray(s2, dtype=float)
+    deep = np.maximum(np.asarray(coverage, dtype=float) - 1, 0)
+    ok = use & np.isfinite(s2) & (df > 0)
+    if ok.sum() < 50:  # too few rows to learn from: each row on its own, with a t-test for its few samples
+        return s2, 0.0
+    d = int(np.bincount(df[ok]).argmax())  # prior from the rows with the usual number of samples
+    rows = np.flatnonzero(ok & (df == d))
+    if len(rows) > max_fit:
+        rows = np.random.default_rng(0).choice(rows, max_fit, replace=False)
+    top = np.quantile(s2[rows], 0.99)
+    x, y = deep[rows], np.minimum(s2[rows], top)
+    rho = max(0.0, float((x * (y - 1)).sum() / max((x * x).sum(), 1e-12)))
+    trend = 1 + rho * deep
+    ratio = s2[rows] / trend[rows]
+    lo, hi = np.quantile(ratio, [0.01, 0.99])  # a few odd rows must not decide the prior
+    _, d0, s0 = squeeze_var(np.clip(ratio, max(lo, 1e-4), hi), d)
+    prior = s0 * trend
+    if not np.isfinite(d0):
+        return prior, 1e6
+    return (d0 * prior + df * np.nan_to_num(s2)) / (d0 + df), d0
 
 
 def _settings(group_col: str, ref: str, test: str, alpha: float, delta: float) -> DESettings:
@@ -140,7 +219,7 @@ def region_test(md: ME.MethData, regions: pd.DataFrame, mark: str, group_col: st
     beta = pd.DataFrame(b, columns=names)
     tested = int(tab["pvalue"].notna().sum())
     log = [f"{len(regions):,} regions, {int(enough.sum()):,} with ≥ {min_cpg} CpGs; {tested:,} tested (≥ {min_cov} "
-           f"reads in ≥ 1 sample per group). Left out: {len(regions) - tested:,} with too few CpGs or reads."]
+           f"reads in ≥ 2 samples per group, or in all of a smaller group). Left out: {len(regions) - tested:,} with too few CpGs or reads."]
     reps = min(int(is_t.sum()), int((~is_t).sum()))
     if reps < 2:
         log.append("Fewer than two replicates in a group: p-values can't account for differences between "
@@ -152,10 +231,16 @@ def region_test(md: ME.MethData, regions: pd.DataFrame, mark: str, group_col: st
 
 
 def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min_cov: int = 5,
-            alpha: float = 0.05, delta: float = 10.0, gap: int = 300, min_cpg: int = 3, progress=None
+            alpha: float = 0.05, delta: float = 10.0, gap: int = 300, min_cpg: int = 3, progress=None,
+            span: int = 500
             ) -> tuple[pd.DataFrame, DEResult]:
-    """Single-CpG test (DMCs) and DMRs merged from them; returns (DMC table, DMR result)."""
-    Mm, Nm, names = ME.mark_counts(md, mark, md.meth, md.cov)
+    """CpG test (DMCs) and DMRs merged from them; returns (DMC table, DMR result). Each CpG is tested with the reads
+    of its neighbours (``span`` bp around it, like the smoothing of DSS; 0: every CpG alone)."""
+    M0, N0 = md.meth, md.cov
+    if span:
+        where = md.cpg["chrom"].cat.codes.to_numpy(), md.cpg["pos"].to_numpy(np.int64)
+        M0, N0 = (neighbour_sum(*where, x, span) for x in (M0, N0))
+    Mm, Nm, names = ME.mark_counts(md, mark, M0, N0)
     if not names:
         raise InputError(f"No {ME.MARK_SHORT.get(mark, mark)} samples in this dataset.")
     grp = md.samples.loc[names, group_col].astype(str)
@@ -167,13 +252,23 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
     Mm, Nm = Mm[:, use], Nm[:, use]
     names = [n for n, u in zip(names, use, strict=True) if u]
     is_t = is_t[use]
+    if span:
+        # ``min_cov`` counts the CpG's own reads: neighbours add power, they don't replace missing data
+        Mo, No, _n = ME.mark_counts(md, mark, md.meth, md.cov)
+        Mo, No = Mo[:, use], No[:, use]
+        Mm, Nm = np.where(No >= min_cov, Mm, 0), np.where(No >= min_cov, Nm, 0)
     if progress:
         progress(0.2, "Testing every CpG")
     dmc = diff_test(Mm, Nm, is_t, min_cov=min_cov)
     dmc.insert(0, "chrom", md.cpg["chrom"].astype(str).to_numpy())
     dmc.insert(1, "pos", md.cpg["pos"].to_numpy())
     tested = dmc["pvalue"].notna()
-    sig = tested & (dmc["padj"] < alpha) & (dmc["delta"].abs() >= delta)
+    sig = np.array(tested & (dmc["padj"] < alpha) & (dmc["delta"].abs() >= delta))
+    if span:  # its own reads must point the same way, or the DMR would run on into its unchanged surroundings
+        with np.errstate(invalid="ignore", divide="ignore"):
+            own = 100 * (Mo[:, is_t].sum(axis=1) / No[:, is_t].sum(axis=1) - Mo[:, ~is_t].sum(axis=1)
+                         / No[:, ~is_t].sum(axis=1))
+        sig &= np.nan_to_num(own * np.sign(dmc["delta"].to_numpy())) >= delta / 2
     if progress:
         progress(0.6, "Merging CpGs into regions")
     # merge significant CpGs (same direction, same chromosome, within gap)
@@ -193,7 +288,8 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
         regions["gene_name"] = nearest_gene(regions, md.genes.genes)
     s = _settings(group_col, ref, test, alpha, delta)
     lab = f"{ME.MARK_SHORT.get(mark, mark)} {test} vs {ref} (DMRs)"
-    log = [f"{int(tested.sum()):,} CpGs tested (≥ {min_cov} reads in ≥ 1 sample per group), {int(sig.sum()):,} "
+    log = [f"{int(tested.sum()):,} CpGs tested (≥ {min_cov} reads in ≥ 2 samples per group"
+           + (f", with their neighbours within {span // 2} bp" if span else "") + f"), {int(sig.sum()):,} "
            f"differentially methylated (FDR < {alpha:g}, |Δ| ≥ {delta:g} %); merged into {len(regions):,} DMRs "
            f"(≥ {min_cpg} CpGs, gaps ≤ {gap} bp)."]
     if regions.empty:
@@ -213,7 +309,7 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
     tab["n_cpg"] = ncpg
     with np.errstate(invalid="ignore", divide="ignore"):
         beta = pd.DataFrame(np.where(Nr >= min_cov, Mr / Nr * 100, np.nan), columns=names)
-    meta = {"mark": mark, "level": "DMRs", "min_cov": min_cov, "min_cpg": min_cpg, "gap": gap, "kind": "dmr",
+    meta = {"mark": mark, "level": "DMRs", "min_cov": min_cov, "min_cpg": min_cpg, "gap": gap, "span": span, "kind": "dmr",
             "n_dmc": int(sig.sum()), "n_tested_cpg": int(tested.sum())}
     return dmc, _result(md, tab, regions, beta, names, s, lab, log, meta)
 
@@ -677,10 +773,38 @@ def shelves(cgi: pd.DataFrame, inner: int = 2000, outer: int = 4000) -> pd.DataF
     return out[~out.index.duplicated()]
 
 
+def background_regions(md: ME.MethData, res, n: int = 20_000, seed: int = 0) -> tuple[pd.DataFrame, str]:
+    """What changed regions are compared with, and its name. For fixed regions (promoters, windows…): all tested
+    ones. DMRs are only drawn where CpGs change, so the other DMR candidates say nothing about the genome: they are
+    compared with regions of the same lengths around randomly chosen CpGs that were tested."""
+    t = res.table.dropna(subset=["delta"])
+    meta = (res.diagnostics or {}).get("methylation", {})
+    if meta.get("kind") != "dmr" or t.empty:
+        return t[["chrom", "start", "end"]], "all tested regions"
+    s = res.settings
+    grp = md.samples[s.factor].astype(str)
+    ok = md.cov >= meta.get("min_cov", 5)
+    has = [ok[:, [i for i, x in enumerate(md.samples.index) if x in set(res.samples.index) and grp[x] == g]].any(axis=1)
+           for g in (s.target, s.reference)]
+    tested = np.flatnonzero(has[0] & has[1])
+    if not len(tested):
+        return t[["chrom", "start", "end"]], "all tested regions"
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(tested, n)
+    width = rng.choice((t["end"] - t["start"]).to_numpy(np.int64), n)
+    pos = md.cpg["pos"].to_numpy(np.int64)[pick]
+    start = np.maximum(pos - (rng.random(n) * width).astype(np.int64), 0)
+    bg = pd.DataFrame({"chrom": md.cpg["chrom"].astype(str).to_numpy()[pick], "start": start, "end": start + width})
+    bg.index = [f"bg_{i}" for i in range(n)]
+    # like a DMR, each needs enough CpGs
+    _, _, ncpg = ME.region_sums(md, bg, [0])
+    return bg[ncpg >= meta.get("min_cpg", 3)], "random tested regions"
+
+
 def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float | None = None
                   ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Counts of hyper / hypo / all tested regions per feature, and enrichment of the changed ones vs all tested
-    (log2 observed / expected, Fisher's exact test)."""
+    """Counts of hyper / hypo / background regions per feature, and enrichment of the changed ones vs the background
+    of :func:`background_regions` (log2 observed / expected, Fisher's exact test)."""
     from scipy import stats as _st
 
     t = res.table.dropna(subset=["delta"])
@@ -691,7 +815,11 @@ def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float
     direction = np.where(sig & (t["delta"] > 0), "hypermethylated", np.where(sig, "hypomethylated", "not changed"))
     counts = pd.crosstab(pd.Series(direction, index=t.index), feat).reindex(columns=[f for f in FEATURES
                                                                                      if f in set(feat)])
-    tested = feat.value_counts()
+    bg, bg_name = background_regions(md, res)
+    own = bg_name == "all tested regions"  # the changed regions are part of the background
+    bg_feat = feat if own else annotate_regions(md, bg)
+    tested = bg_feat.value_counts()
+    counts = counts.reindex(columns=[f for f in FEATURES if f in set(feat) | set(bg_feat)])
     rows = []
     for dname in ("hypermethylated", "hypomethylated"):
         sel = direction == dname
@@ -700,14 +828,15 @@ def feature_table(md: ME.MethData, res, alpha: float | None = None, delta: float
             continue
         for f in tested.index:
             x = int((feat[sel] == f).sum())
-            exp = tested[f] / len(t) * n
-            odds, p = _st.fisher_exact([[x, n - x], [int(tested[f]) - x, len(t) - n - (int(tested[f]) - x)]])
+            exp = tested[f] / len(bg) * n
+            rest, nrest = int(tested[f]) - x * own, len(bg) - n * own
+            odds, p = _st.fisher_exact([[x, n - x], [rest, nrest - rest]])
             rows.append({"direction": dname, "feature": f, "n": x, "expected": exp,
                          "log2 obs/exp": np.log2((x + 0.5) / (exp + 0.5)), "pvalue": p})
     enr = pd.DataFrame(rows)
     if len(enr):
         enr["padj"] = bh(enr["pvalue"].to_numpy())
-    counts.loc["all tested"] = tested.reindex(counts.columns).fillna(0).astype(int)
+    counts.loc[bg_name] = tested.reindex(counts.columns).fillna(0).astype(int)
     return counts.fillna(0).astype(int), enr
 
 

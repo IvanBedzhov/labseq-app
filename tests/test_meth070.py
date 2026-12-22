@@ -264,6 +264,12 @@ def test_expression_tabs_and_transposons():
     keys = _keys(at)
     for k in ("te_an_bars", "te_volc", "te_cls", "te_pk_enr", "te_me_bars_total", "te_me_age_total", "te_x_heat"):
         assert f"plot_{k}" in keys, (k, keys)
+    for key, v in (("te_x_level", "name"), ("te_x_order", "cluster"), ("te_x_show", "values")):
+        at.selectbox(key=key).set_value(v).run()
+        assert not at.exception, (key, at.exception)
+        assert "plot_te_x_heat" in _keys(at)
+    at.toggle(key="te_x_rel").set_value(True).run()
+    assert not at.exception, at.exception
     res = next(iter(ws.te["results"].values()))
     assert res.table["padj"].notna().sum() > 50
     from labseq import project, report

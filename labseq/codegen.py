@@ -223,12 +223,12 @@ def deseq(res, counts: pd.DataFrame, what: str = "genes", size_factors: pd.Serie
                "#> refit_cooks: samples with outlier counts in a gene (Cook's distance) are replaced and refitted.",
                f'dds = DeseqDataSet(counts=counts.T, metadata=samples, design="{design}", refit_cooks=True)']
         if size_factors is not None:
-            py += ["#> Size factors come from outside (gene counts of the same samples, as TEtranscripts does, or",
-                   "#> spike-in reads), not from these counts.",
+            py += ["#> Size factors come from outside (gene counts of the same samples, as TEtranscripts does,",
+                   "#> spike-in reads or library sizes), not from these counts.",
                    'sf = pd.read_csv("size_factors.tsv", sep="\\t", index_col=0)["size_factor"].loc[counts.columns]',
                    "dds.fit_size_factors()",
                    "sf = sf.to_numpy() / np.exp(np.mean(np.log(sf.to_numpy())))",
-                   'dds.obsm["size_factors"] = sf',
+                   'dds.obs["size_factors"] = sf',
                    'dds.layers["normed_counts"] = np.asarray(dds.X) / sf[:, None]',
                    "for step in (dds.fit_genewise_dispersions, dds.fit_dispersion_trend, dds.fit_dispersion_prior,",
                    "             dds.fit_MAP_dispersions, dds.fit_LFC, dds.calculate_cooks, dds.refit, "
@@ -359,15 +359,19 @@ def methylation(res, md) -> Script:
     if kind != "dmr":
         inputs["regions.tsv"] = _csv(res.table[["chrom", "start", "end", "gene_name", "n_cpg"]], gz=False)
     files = list(inputs)
-    src = inspect.getsource(MA.diff_test) + "\n\n" + inspect.getsource(MA.bh)
-    src = src.replace("stats.norm.sf", "norm.sf")
+    from labseq.analysis import limma
+
+    span = int(meta.get("span", 0)) if kind == "dmr" else 0  # results of older versions tested each CpG alone
+    parts = [limma.trigamma_inverse, limma.squeeze_var, MA.bh, MA._row_stats, MA.share_dispersion, MA.diff_test]
+    src = "\n\n".join(inspect.getsource(f) for f in parts + ([MA.neighbour_sum] if span else []))
     py = [_header(title, "python", files), "", "# %% Setup",
           f"#> numpy {version('numpy')}, pandas {version('pandas')}, scipy {version('scipy')} (as in the app).",
-          "import numpy as np", "import pandas as pd", "from scipy.stats import norm", "",
+          "import numpy as np", "import pandas as pd", "from scipy import special, stats", "",
           "# %% The test used by the app (copied from IBlabSeq)",
           "#> Per row (CpG or region): reads pooled per group, log-odds difference, and its variance inflated by",
           "#> the overdispersion phi from the Pearson statistic of the replicates (as methylKit's 'MN' correction),",
-          "#> floored at 1. Wald z -> two-sided p; Benjamini-Hochberg adjustment.",
+          "#> floored at 1. A few replicates can't tell phi for one row, so it is moderated with that of all rows of",
+          "#> similar depth (empirical Bayes, as limma and DSS). t-test, two-sided; Benjamini-Hochberg adjustment.",
           src, "", "# %% Read the counts",
           f"#> Methylated and total reads per {unit} and sample ({ME.MARK_SHORT.get(mark, mark)}; "
           + ("5mC = total − 5hmC of the paired libraries" if mark == "5mC" else "as loaded") + ").",
@@ -376,8 +380,15 @@ def methylation(res, md) -> Script:
           'groups = pd.read_csv("samples.tsv", sep="\\t", index_col=0, dtype=str)["group"].loc[M.columns]',
           f'is_test = (groups == {s.target!r}).to_numpy()  #> {s.target} vs {s.reference}',
           "", "# %% Test",
-          f"#> A sample counts for a {unit} with at least {min_cov} reads there.",
-          f"res = diff_test(M.to_numpy(), N.to_numpy(), is_test, min_cov={min_cov})",
+          f"#> A sample counts for a {unit} with at least {min_cov} reads there; 2 such samples per group are needed.",
+          *([f"#> Each CpG is tested with the reads of its neighbours within {span // 2} bp (as the smoothing of DSS)."
+             + (" The app smooths total and 5hmC before taking 5mC from them, so a few CpGs can differ here."
+                if mark == "5mC" else ""),
+             'chrom = M.index.str.rsplit(":", n=1).str[0].to_numpy()',
+             'pos = M.index.str.rsplit(":", n=1).str[1].astype(int).to_numpy()',
+             f"Mw, Nw = (neighbour_sum(chrom, pos, x.to_numpy(), {span}) for x in (M, N))",
+             f"res = diff_test(Mw, Nw, is_test, min_cov={min_cov})"] if span else
+            [f"res = diff_test(M.to_numpy(), N.to_numpy(), is_test, min_cov={min_cov})"]),
           "res.index = M.index"]
     if kind == "dmr":
         gap = int(meta.get("gap", 300))
@@ -385,9 +396,16 @@ def methylation(res, md) -> Script:
                f"#> Significant CpGs (FDR < {s.alpha:g}, |Δ| >= {s.lfc_threshold:g} percentage points) in the same "
                f"direction, at most {gap} bp apart,",
                f"#> become a DMR when there are at least {min_cpg}. DMRs are then tested again as regions.",
-               'chrom = M.index.str.rsplit(":", n=1).str[0].to_numpy()',
-               'pos = M.index.str.rsplit(":", n=1).str[1].astype(int).to_numpy()',
+               *([] if span else ['chrom = M.index.str.rsplit(":", n=1).str[0].to_numpy()',
+                                  'pos = M.index.str.rsplit(":", n=1).str[1].astype(int).to_numpy()']),
                f'sig = (res["padj"] < {s.alpha}) & (res["delta"].abs() >= {s.lfc_threshold})',
+               *(["#> The CpG's own reads must point the same way (at least half the difference): keeps DMR ends sharp.",
+                   "m, n = M.to_numpy(), N.to_numpy()",
+                   "with np.errstate(invalid='ignore', divide='ignore'):",
+                   "    own = 100 * (m[:, is_test].sum(axis=1) / n[:, is_test].sum(axis=1)",
+                   "                 - m[:, ~is_test].sum(axis=1) / n[:, ~is_test].sum(axis=1))",
+                   f'sig &= np.nan_to_num(own * np.sign(res["delta"].to_numpy())) >= {s.lfc_threshold} / 2']
+                 if span else []),
                "d = np.flatnonzero(sig.to_numpy())",
                "rows = []",
                "if len(d):",

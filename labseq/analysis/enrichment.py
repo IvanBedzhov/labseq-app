@@ -162,7 +162,7 @@ def gsea_prerank(ranking: pd.Series, gene_sets: dict[str, list[str]], library: s
 
     r = ranking.copy()
     r.index = r.index.astype(str).str.upper()
-    r = r[~r.index.duplicated()].dropna().sort_values(ascending=False)
+    r = r[~r.index.duplicated()].dropna().sort_values(ascending=False, kind="stable")
     # Break ties so the ranking is deterministic.
     r = r + np.linspace(1e-9, 0, len(r))
     sets = {t: g for t, g in _upper_sets(gene_sets, set(r.index)).items() if min_size <= len(g) <= max_size}

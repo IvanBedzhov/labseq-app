@@ -7,6 +7,7 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
 from labseq import plots as P
 from labseq import static_plots as S
@@ -149,6 +150,9 @@ def _state_color(name: str, i: int) -> str:
     if base and str(name).endswith(", methylated"):  # the same state with DNA methylation: a darker shade
         r, g, b = (int(base[k:k + 2], 16) for k in (1, 3, 5))
         return "#{:02x}{:02x}{:02x}".format(*(int(v * 0.6) for v in (r, g, b)))
+    if base and str(name).endswith(", no methylation data"):  # not measured: a pale shade
+        r, g, b = (int(base[k:k + 2], 16) for k in (1, 3, 5))
+        return "#{:02x}{:02x}{:02x}".format(*(int(v * 0.4 + 255 * 0.6) for v in (r, g, b)))
     return base or ST.get().colors[i % len(ST.get().colors)]
 
 
@@ -158,7 +162,8 @@ def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Fig
     left = list(dict.fromkeys(trans.sort_values("n", ascending=False)["from"]))
     right = list(dict.fromkeys(trans.sort_values("n", ascending=False)["to"]))
     labels = [f"{x} ({a})" for x in left] + [f"{x} ({b})" for x in right]
-    colors = [_state_color(x, i) for i, x in enumerate(left)] + [_state_color(x, i) for i, x in enumerate(right)]
+    names = list(dict.fromkeys([*left, *right]))  # one colour per state on both sides
+    colors = [_state_color(x, names.index(x)) for x in [*left, *right]]
     src = [left.index(f) for f in trans["from"]]
     dst = [len(left) + right.index(t) for t in trans["to"]]
     link_col = [("rgba(150,150,150,0.25)" if f == t else "rgba(230,120,40,0.45)") for f, t in
@@ -184,17 +189,50 @@ def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Fig
 
 @ST.styled("compare", after=S._finish)
 def s_state_sankey(trans, a, b, title=""):
-    """Static version: stacked bars of each starting state split by its end state."""
-    piv = trans.pivot_table(index="from", columns="to", values="n", aggfunc="sum", fill_value=0)
-    piv = piv.loc[piv.sum(axis=1).sort_values().index]
-    fig, ax = S._subplots((5, max(2.2, 0.35 * len(piv) + 1)))
-    left = np.zeros(len(piv))
-    for i, col in enumerate(piv.columns):
-        ax.barh(range(len(piv)), piv[col], left=left, color=_state_color(col, i), label=col, lw=0)
-        left += piv[col].to_numpy()
-    ax.set_yticks(range(len(piv)), list(piv.index))
-    ax.set_xlabel(f"Regions (state in {a}, coloured by state in {b})")
-    ax.legend(frameon=False, fontsize="x-small", bbox_to_anchor=(1, 1), loc="upper left", title=b)
+    """The same flow diagram as on screen, drawn with matplotlib."""
+    from matplotlib.patches import PathPatch, Rectangle
+    from matplotlib.path import Path as MPath
+
+    t = trans[trans["n"] > 0].sort_values("n", ascending=False)
+    left, right = list(dict.fromkeys(t["from"])), list(dict.fromkeys(t["to"]))
+    tot = float(t["n"].sum()) or 1.0
+    gap = 0.03
+    height = 1 + gap * (max(len(left), len(right)) - 1)
+    fig, ax = S._subplots((6.4, max(3.2, 0.42 * max(len(left), len(right)) + 1.4)))
+    tops: dict[tuple[int, str], float] = {}
+    every = list(dict.fromkeys([*left, *right]))
+    for side, (names, col) in enumerate(((left, "from"), (right, "to"))):
+        size = t.groupby(col)["n"].sum() / tot
+        y = height - (height - 1 - gap * (len(names) - 1)) / 2  # both columns centred
+        x = side * 0.96
+        for n in names:
+            h = float(size[n])
+            ax.add_patch(Rectangle((x, y - h), 0.04, h, color=_state_color(n, every.index(n)), lw=0))
+            if h >= 0.025:  # smaller states have no room for a name, as on screen
+                ax.text(x + (0.05 if side else -0.01), y - h / 2, n, va="center", ha="left" if side else "right",
+                        fontsize="x-small")
+            tops[side, n] = y
+            y -= h + gap
+    hidden = sum(1 for col in ("from", "to") for v in t.groupby(col)["n"].sum() if v / tot < 0.025)
+    for f in left:  # links leave and arrive in the order of the states, so that they cross as little as possible
+        for g in right:
+            n = float(t.loc[(t["from"] == f) & (t["to"] == g), "n"].sum()) / tot
+            if not n:
+                continue
+            y0, y1 = tops[0, f], tops[1, g]
+            tops[0, f], tops[1, g] = y0 - n, y1 - n
+            path = MPath([(0.04, y0), (0.5, y0), (0.5, y1), (0.96, y1), (0.96, y1 - n), (0.5, y1 - n), (0.5, y0 - n),
+                          (0.04, y0 - n), (0.04, y0)], [1, 4, 4, 4, 2, 4, 4, 4, 79])
+            ax.add_patch(PathPatch(path, facecolor="#969696" if f == g else "#e6782a", alpha=0.25 if f == g else 0.45,
+                                   lw=0))
+    ax.set_xlim(-0.45, 1.45)
+    ax.set_ylim(-0.02, height + 0.08)
+    ax.text(0.02, height + 0.03, a, ha="center", va="bottom", fontweight="bold")
+    ax.text(0.98, height + 0.03, b, ha="center", va="bottom", fontweight="bold")
+    ax.text(-0.45, -0.04, "Orange: regions that change state; grey: same state."
+            + (f" {hidden} small state(s) are unlabelled." if hidden else ""), fontsize="xx-small", color="#777777",
+            va="top")
+    ax.axis("off")
     S._title(ax, title or f"Chromatin states: {a} → {b}")
     return fig
 
@@ -241,7 +279,7 @@ def transition_grid(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.
                                             line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["n"], d["from"] + " → " + d["to"]], axis=-1),
         hovertemplate="%{y} → %{x}<br>%{customdata[0]:,} regions<extra>click to pick</extra>"))
-    fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-30)
+    fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-45)
     fig.update_yaxes(title=f"State in {a}", categoryorder="array", categoryarray=order[::-1])
     fig.update_layout(clickmode="event+select", dragmode="select")
     for nm, col in (("changed state", "#e6782a"), ("same state", "#b0b0b0")):
@@ -404,7 +442,7 @@ def tf_network(edges: pd.DataFrame, tf_lfc: Mapping[str, float] | None = None, t
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     tfs_of = edges.groupby("gene")["tf"].apply(lambda x: ", ".join(dict.fromkeys(x)))
     vals = [float(lfc.get(n[1], 0)) for n in genes]
-    lim = max(max(abs(v) for v in vals), 0.5)
+    lim = lfc_limit(vals)
     top = set(sorted(genes, key=lambda n: -abs(lfc.get(n[1], 0)))[: int(label_genes)])
     fig.add_trace(go.Scatter(
         x=[pos[n][0] for n in genes], y=[pos[n][1] for n in genes], mode="markers+text" if top else "markers",
@@ -453,7 +491,7 @@ def s_tf_network(edges, tf_lfc=None, title="", layout="spring", modules=None, la
     genes = [n for n in g.nodes if n[0] == "gene"]
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     vals = np.array([lfc.get(n[1], 0) for n in genes], dtype=float)
-    lim = max(float(np.abs(vals).max()), 0.5)
+    lim = lfc_limit(vals)
     sc = ax.scatter([pos[n][0] for n in genes], [pos[n][1] for n in genes], c=vals, cmap=s.div_cmap, vmin=-lim,
                     vmax=lim, s=[S._ps(10 + 5 * g.degree(n)) for n in genes], edgecolors="#333333", linewidths=0.3,
                     zorder=2)
@@ -477,15 +515,15 @@ def s_tf_network(edges, tf_lfc=None, title="", layout="spring", modules=None, la
 
 
 def tf_target_matrix(edges: pd.DataFrame, max_genes: int = 60) -> pd.DataFrame:
-    """TF x target gene: the gene's RNA log2FC where the TF's motif is in a linked peak, blank otherwise; genes
-    with most TFs first (then largest change), both axes ordered by shared pattern."""
+    """TF x target gene: number of changed peaks linked to the gene that carry the TF's motif, blank without one;
+    genes with most TFs first (then largest change), both axes ordered by shared pattern."""
     if edges.empty:
         return pd.DataFrame()
     e = edges.drop_duplicates(["tf", "gene"])
     ntf = e.groupby("gene")["tf"].nunique()
     lfc = e.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     keep = sorted(ntf.index, key=lambda gn: (-ntf[gn], -abs(lfc[gn])))[: int(max_genes)]
-    m = e[e["gene"].isin(keep)].pivot(index="tf", columns="gene", values="rna_lfc")
+    m = e[e["gene"].isin(keep)].pivot(index="tf", columns="gene", values="n_peaks")
     b = m.notna().astype(float)
     if len(b) > 2:
         from scipy.cluster.hierarchy import leaves_list, linkage
@@ -498,42 +536,84 @@ def tf_target_matrix(edges: pd.DataFrame, max_genes: int = 60) -> pd.DataFrame:
     return m
 
 
+def lfc_limit(values, cap: float = 5.0) -> float:
+    """Colour range for log2 fold changes: the largest one, but at most ``cap`` (a gene with next to no reads in one
+    group reaches 10 and would make every other colour pale)."""
+    v = np.abs(np.asarray(values, dtype=float))
+    v = v[np.isfinite(v)]
+    return float(np.clip(v.max() if len(v) else 0.5, 0.5, cap))
+
+
+def _tf_target_parts(edges: pd.DataFrame, max_genes: int):
+    m = tf_target_matrix(edges, max_genes)
+    lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"].reindex(m.columns) if len(m) else None
+    return m, lfc
+
+
 @ST.styled("compare", after=P._tag)
 def tf_target_heatmap(edges: pd.DataFrame, max_genes: int = 60, title: str = "") -> go.Figure:
+    """TF x target genes: colour = peaks behind the link; the strip on top = the gene's own RNA change."""
+
     s = ST.get()
-    m = tf_target_matrix(edges, max_genes)
+    m, lfc = _tf_target_parts(edges, max_genes)
     if m.empty:
         return P.placeholder(ValueError("No TF-target links with these settings."))
-    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
-    fig = go.Figure(go.Heatmap(z=m.to_numpy(), x=list(m.columns), y=list(m.index), colorscale=s.div_scale,
-                               zmin=-lim, zmax=lim, colorbar=dict(title="RNA log2FC"), xgap=1, ygap=1,
-                               customdata=np.array([[c] * len(m.index) for c in m.columns]).T,
-                               hovertemplate="%{y} → %{x}<br>RNA log2FC %{z:.2f}<extra></extra>"))
-    fig.update_xaxes(tickangle=-60, tickfont=dict(size=9))
-    fig.update_yaxes(autorange="reversed")
-    return P._layout(fig, title or "TF × target genes", height=max(320, 26 * len(m) + 160))
+    lim = lfc_limit(lfc)
+    top = max(1.0, float(np.nanmax(m.to_numpy())))
+    h = max(380, 26 * len(m) + 200)
+    strip = 20 / (h - 160)
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[strip, 1 - strip],
+                        vertical_spacing=8 / (h - 160))
+    bar = dict(lenmode="pixels", len=110, thickness=14, yanchor="top", x=1.02, xanchor="left")
+    genes = list(m.columns)
+    fig.add_trace(go.Heatmap(z=[lfc.to_numpy()], x=genes, y=["RNA change"], colorscale=s.div_scale, zmin=-lim,
+                             zmax=lim, xgap=1, colorbar=dict(title="RNA log2FC", y=1.0, **bar), customdata=[genes],
+                             hovertemplate="%{x}<br>RNA log2FC %{z:.2f}<extra></extra>"), row=1, col=1)
+    fig.add_trace(go.Heatmap(z=m.to_numpy(), x=genes, y=list(m.index), xgap=1, ygap=1, zmin=0, zmax=top,
+                             colorscale=[[0, _mix(ST.ink(), "#ffffff", 0.9)], [1, s.colors[0]]],
+                             colorbar=dict(title="Peaks with<br>the motif", y=1 - 150 / (h - 160),
+                                           **({"dtick": 1} if top < 6 else {}), **bar),
+                             customdata=np.array([[g] * len(m.index) for g in genes]).T,
+                             hovertemplate="%{y} → %{x}<br>%{z:.0f} changed peaks with the motif<extra></extra>"),
+                  row=2, col=1)
+    fig.update_xaxes(showticklabels=False, ticks="", row=1, col=1)
+    fig.update_xaxes(tickangle=-60, tickfont=dict(size=9), row=2, col=1)
+    fig.update_yaxes(autorange="reversed", row=2, col=1)
+    fig.update_yaxes(ticks="", row=1, col=1)
+    return P._layout(fig, title or "TF × target genes", height=h)
 
 
 @ST.styled("compare", after=S._finish)
 def s_tf_target_heatmap(edges, max_genes=60, title=""):
+    from matplotlib.colors import LinearSegmentedColormap
+
     s = ST.get()
-    m = tf_target_matrix(edges, max_genes)
-    fig, ax = S._subplots((max(4, 0.16 * m.shape[1] + 2), max(2.5, 0.22 * len(m) + 1.2)))
+    m, lfc = _tf_target_parts(edges, max_genes)
+    height = max(2.8, 0.22 * len(m) + 1.5)
+    fig, axs = S._subplots((max(4.5, 0.16 * m.shape[1] + 2.2), height), nrows=2, sharex=True,
+                           gridspec_kw={"height_ratios": [1, max(len(m), 1)]})
     if m.empty:
-        ax.text(0.5, 0.5, "No TF-target links", ha="center")
-        ax.set_axis_off()
+        for ax in axs:
+            ax.set_axis_off()
+        axs[1].text(0.5, 0.5, "No TF-target links", ha="center")
         return fig
-    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
-    im = ax.imshow(np.ma.masked_invalid(m.to_numpy(float)), cmap=s.div_cmap, vmin=-lim, vmax=lim, aspect="auto",
-                   interpolation="nearest")
-    ax.set_facecolor("#f1f1f1")
-    ax.set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=5.5, style="italic")
-    ax.set_yticks(range(len(m)), m.index, fontsize="x-small")
-    ax.tick_params(length=0)
-    for sp in ax.spines.values():
-        sp.set_visible(False)
-    fig.colorbar(im, ax=ax, label="RNA log2FC", shrink=0.6)
-    S._title(ax, title or "TF × target genes")
+    lim = lfc_limit(lfc)
+    top = max(1.0, float(np.nanmax(m.to_numpy())))
+    links = LinearSegmentedColormap.from_list("links", [_mix(ST.ink(), "#ffffff", 0.9), s.colors[0]])
+    a = axs[0].imshow([lfc.to_numpy()], cmap=s.div_cmap, vmin=-lim, vmax=lim, aspect="auto", interpolation="nearest")
+    axs[0].set_yticks([0], ["RNA change"], fontsize="x-small")
+    b = axs[1].imshow(np.ma.masked_invalid(m.to_numpy(float)), cmap=links, vmin=0, vmax=top, aspect="auto",
+                      interpolation="nearest")
+    axs[1].set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=5.5, style="italic")
+    axs[1].set_yticks(range(len(m)), m.index, fontsize="x-small")
+    for ax in axs:
+        ax.tick_params(length=0)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    axs[0].tick_params(labelbottom=False)
+    fig.colorbar(b, ax=axs, label="Peaks with the motif", shrink=0.6, ticks=range(int(top) + 1) if top < 6 else None)
+    fig.colorbar(a, ax=axs, label="RNA log2FC", shrink=0.6)
+    S._title(axs[0], title or "TF × target genes")
     return fig
 
 
@@ -634,7 +714,7 @@ def network_html(edges: pd.DataFrame, layout: str = "spring", modules: Mapping[s
         return "<p>No TF-target links.</p>"
     g, pos = _layout_network(edges, layout)
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
-    lim = max(float(lfc.abs().max()), 0.5)
+    lim = lfc_limit(lfc)
     mc = _module_colors(modules)
     nodes, idx = [], {}
     for n in g.nodes:
@@ -738,7 +818,6 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
               look: dict | None = None) -> go.Figure:
     """Elements linked to one gene: arcs to the TSS (height = score; solid = distal enhancer, dashed = promoter;
     colour = the element's log2FC), with the elements and the genes of the window drawn underneath."""
-    from plotly.subplots import make_subplots
 
     from labseq.chrom_plots import _arc
 
@@ -793,10 +872,10 @@ def link_arcs(links: pd.DataFrame, gene: str, tss: int, chrom: str, score: str =
     fig.update_yaxes(visible=False, range=[0, 1], row=2, col=1)
     fig.update_yaxes(visible=False, range=[0, 1.2], row=3, col=1)
     fig.update_xaxes(title=f"{chrom} position", row=3, col=1)
-    fig.add_annotation(xref="paper", yref="paper", x=0, xanchor="left", y=0, yanchor="top", yshift=-48,
+    fig.add_annotation(xref="paper", yref="paper", x=0, xanchor="left", y=0, yanchor="top", yshift=-62,
                        showarrow=False, font=dict(size=10), text=_legend_text(look))
-    P._layout(fig, title or f"Regulatory elements linked to {gene}", height=540)
-    fig.update_layout(margin=dict(b=max(int(fig.layout.margin.b or 0), 80)))
+    P._layout(fig, title or f"Regulatory elements linked to {gene}", height=556)
+    fig.update_layout(margin=dict(b=max(int(fig.layout.margin.b or 0), 96)))
     return fig
 
 
@@ -833,37 +912,140 @@ def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peak
     return fig
 
 
+LFC_END = 6.0  # bars of the gene card stop here; the number beside them is the real value
+
+
+def _arrow_rows(rows: pd.DataFrame) -> list[tuple[str, pd.DataFrame, float]]:
+    """The gene card's rows by unit: (unit, rows with ``draw`` and ``text``, end of the axis)."""
+    d = rows.copy()
+    for col, default in (("unit", "log2FC"), ("note", ""), ("missing", "")):
+        if col not in d:
+            d[col] = default
+        d[col] = d[col].fillna(default)
+    out = []
+    for unit in dict.fromkeys(d["unit"]):
+        x = d[d["unit"] == unit].copy()
+        end = LFC_END if unit == "log2FC" else 100.0
+        big = float(x["lfc"].abs().max()) if x["lfc"].notna().any() else 1.0
+        end = min(end, max(1.0 if unit == "log2FC" else 10.0, big))
+        x["draw"] = x["lfc"].clip(-end, end).fillna(0.0)
+        x["text"] = [f"no data{': ' + m if m else ''}" if pd.isna(v) else
+                     ("▲ " if v > 0 else "▼ ") + (f"{v:+.2f}" if unit == "log2FC" else f"{v:+.0f}%") + stars(p)
+                     + (f"  {n}" if n else "")
+                     for v, p, n, m in zip(x["lfc"], x["padj"].astype(float), x["note"], x["missing"], strict=True)]
+        out.append((unit, x, end))
+    return out
+
+
+def _arrow_axis(unit: str) -> str:
+    return "log2 fold change" if unit == "log2FC" else "Δ methylation (percentage points)"
+
+
 @ST.styled("compare", after=P._tag)
 def gene_arrows(rows: pd.DataFrame, gene: str, title: str = "") -> go.Figure:
-    """One gene across datasets: a bar per dataset (log2FC), stars for adjusted p < 0.05."""
+    """One gene across datasets: a bar per dataset with its value, stars for the adjusted p and a note; methylation
+    has its own axis; datasets without data keep their row and say why. ``rows``: dataset, lfc, padj and optionally
+    unit, note, missing."""
     s = ST.get()
-    cols = [s.up if v > 0 else s.down for v in rows["lfc"]]
-    fig = go.Figure(go.Bar(x=rows["lfc"], y=rows["dataset"], orientation="h", marker_color=cols,
-                           text=[("▲ " if v > 0 else "▼ ") + f"{v:+.2f}" + (" *" if p < 0.05 else "")
-                                 for v, p in zip(rows["lfc"], rows["padj"].fillna(1), strict=True)],
-                           textposition="outside", hovertemplate="%{y}<br>log2FC %{x:.2f}<extra></extra>"))
-    fig.add_vline(x=0, line=dict(color=ST.faint()))
-    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.4)
-    fig.update_xaxes(title="log2 fold change", range=[-lim, lim])
-    fig.update_yaxes(autorange="reversed")
-    return P._layout(fig, title or f"{gene} in every dataset", height=max(220, 50 * len(rows) + 100))
+    parts = _arrow_rows(rows)
+    n = [len(x) for _u, x, _e in parts]
+    fig = make_subplots(rows=len(parts), cols=1, row_heights=n, vertical_spacing=min(0.3, 70 / (50 * sum(n) + 60))
+                        if len(parts) > 1 else 0)
+    for i, (unit, x, end) in enumerate(parts, 1):
+        fig.add_trace(go.Bar(x=x["draw"], y=x["dataset"], orientation="h", showlegend=False, width=0.6,
+                             marker_color=[s.up if v > 0 else s.down for v in x["draw"]],
+                             customdata=[[t] for t in x["text"]], hovertemplate="%{y}<br>%{customdata[0]}<extra></extra>"),
+                      row=i, col=1)
+        # the text starts at the middle line, on the side without the bar: never cut off and never on the bar
+        for ds, v, t, gone in zip(x["dataset"], x["draw"], x["text"], x["lfc"].isna(), strict=True):
+            fig.add_annotation(x=-end if gone else 0, y=ds, text=t, showarrow=False,
+                               xanchor="right" if v > 0 else "left", xshift=-6 if v > 0 else 6, font=dict(color=ST.faint() if gone else ST.ink()), row=i,
+                               col=1)
+        if x["lfc"].notna().any():
+            fig.add_vline(x=0, line=dict(color=ST.faint()), row=i, col=1)
+        else:
+            fig.update_xaxes(visible=False, row=i, col=1)
+        fig.update_xaxes(title=_arrow_axis(unit), range=[-1.05 * end, 1.05 * end], row=i, col=1)
+        fig.update_yaxes(autorange="reversed", ticks="", row=i, col=1)
+    return P._layout(fig, title or f"{gene} in every dataset", height=max(240, 50 * sum(n) + 90 * len(parts) + 60))
 
 
 @ST.styled("compare", after=S._finish)
 def s_gene_arrows(rows, gene, title=""):
     s = ST.get()
-    fig, ax = S._subplots((4, max(1.6, 0.4 * len(rows) + 0.8)))
-    ax.barh(range(len(rows)), rows["lfc"], color=[s.up if v > 0 else s.down for v in rows["lfc"]])
-    for i, (v, p) in enumerate(zip(rows["lfc"], rows["padj"].fillna(1), strict=True)):
-        ax.annotate(f"{v:+.2f}" + (" *" if p < 0.05 else ""), (v, i), xytext=(3 if v >= 0 else -3, 0),
-                    textcoords="offset points", ha="left" if v >= 0 else "right", va="center", fontsize="small")
-    ax.axvline(0, color="#999999", lw=0.8)
-    ax.set_yticks(range(len(rows)), list(rows["dataset"]))
-    ax.invert_yaxis()
-    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.5)
-    ax.set_xlim(-lim, lim)
-    ax.set_xlabel("log2 fold change")
-    S._title(ax, title or f"{gene} in every dataset")
+    parts = _arrow_rows(rows)
+    n = [len(x) for _u, x, _e in parts]
+    fig, axs = S._subplots((4.4, 0.4 * sum(n) + 0.75 * len(parts) + 0.3), nrows=len(parts), squeeze=False,
+                           gridspec_kw={"height_ratios": n, "hspace": 1.6 / max(1.0, sum(n) / len(n))})
+    for ax, (unit, x, end) in zip(axs[:, 0], parts, strict=True):
+        ax.barh(range(len(x)), x["draw"], height=0.6, color=[s.up if v > 0 else s.down for v in x["draw"]])
+        for i, (v, t, gone) in enumerate(zip(x["draw"], x["text"], x["lfc"].isna(), strict=True)):
+            ax.annotate(t.replace("▲ ", "").replace("▼ ", ""), (-end if gone else 0, i), xytext=(-4 if v > 0 else 4, 0),
+                        textcoords="offset points", ha="right" if v > 0 else "left", va="center", fontsize="small",
+                        color="#888888" if gone else "#222222")
+        if x["lfc"].notna().any():
+            ax.axvline(0, color="#888888", lw=0.6)
+        else:
+            ax.set_xticks([])
+            ax.spines["bottom"].set_visible(False)
+        ax.set_yticks(range(len(x)), x["dataset"])
+        ax.set_ylim(len(x) - 0.5, -0.5)
+        ax.set_xlim(-1.05 * end, 1.05 * end)
+        ax.set_xlabel(_arrow_axis(unit) if x["lfc"].notna().any() else "")
+    S._title(axs[0, 0], title or f"{gene} in every dataset")
+    return fig
+
+
+@ST.styled("compare", after=P._tag)
+def gene_samples(panels: list[dict], gene: str, title: str = "") -> go.Figure:
+    """One gene, every sample: a small panel per dataset with a point per sample and a line at each group's mean.
+    ``panels``: dicts with title, unit, values (Series by sample), groups (Series by sample)."""
+    fig = make_subplots(rows=1, cols=len(panels), horizontal_spacing=min(0.12, 0.3 / len(panels)),
+                        subplot_titles=[f"{p['title']}<br><sup>{p['unit']}</sup>" for p in panels])
+    for i, p in enumerate(panels, 1):
+        g = p["groups"].astype(str).reindex(p["values"].index)
+        cols = P.group_colors(g)
+        for k, lv in enumerate(dict.fromkeys(g)):
+            v = p["values"][g == lv].astype(float)
+            off = (np.arange(len(v)) - (len(v) - 1) / 2) * min(0.16, 0.6 / max(len(v), 1))
+            m = float(v.mean())
+            fig.add_trace(go.Scatter(x=[k - 0.3, k + 0.3], y=[m, m], mode="lines", showlegend=False, hoverinfo="skip",
+                                     line=dict(color=ST.ink(), width=2)), row=1, col=i)
+            fig.add_trace(go.Scatter(x=k + off, y=v, mode="markers", showlegend=False, text=list(v.index),
+                                     marker=dict(size=S_POINT, color=cols[lv], line=dict(width=0.6, color=ST.ink())),
+                                     hovertemplate="%{text}<br>%{y:,.1f}<extra></extra>"), row=1, col=i)
+        lv = list(dict.fromkeys(g))
+        fig.update_xaxes(tickvals=list(range(len(lv))), ticktext=lv, range=[-0.6, len(lv) - 0.4], tickangle=-35,
+                         row=1, col=i)
+        top = 100.0 if p.get("percent") else max(1.0, float(p["values"].max()) * 1.12)
+        fig.update_yaxes(range=[0, top], tickformat="~s" if top >= 10_000 else None, row=1, col=i)
+    fig.update_annotations(font=dict(size=ST.get().font_size))
+    fig = P._layout(fig, title or f"{gene} in every sample", height=380)
+    fig.update_layout(margin=dict(t=100))
+    return fig
+
+
+S_POINT = 9
+
+
+@ST.styled("compare", after=S._finish)
+def s_gene_samples(panels, gene, title=""):
+    fig, axs = S._subplots((1.55 * len(panels) + 0.4, 2.7), ncols=len(panels), squeeze=False)
+    S._own_room(fig)
+    for ax, p in zip(axs[0], panels, strict=True):
+        g = p["groups"].astype(str).reindex(p["values"].index)
+        cols = P.group_colors(g)
+        lv = list(dict.fromkeys(g))
+        for k, name in enumerate(lv):
+            v = p["values"][g == name].astype(float)
+            off = (np.arange(len(v)) - (len(v) - 1) / 2) * min(0.16, 0.6 / max(len(v), 1))
+            ax.plot([k - 0.3, k + 0.3], [v.mean()] * 2, color="#222222", lw=1.4, zorder=2)
+            ax.scatter(k + off, v, s=S._ps(22), color=cols[name], edgecolors="#222222", linewidths=0.4, zorder=3)
+        ax.set_xticks(range(len(lv)), lv, rotation=35, ha="right")
+        ax.set_xlim(-0.6, len(lv) - 0.4)
+        ax.set_ylim(0, 100 if p.get("percent") else max(1.0, float(p["values"].max()) * 1.12))
+        ax.set_title(f"{p['title']}\n{p['unit']}", fontsize="small")
+    fig.suptitle(title or f"{gene} in every sample")
     return fig
 
 
@@ -898,79 +1080,221 @@ def cluster_matrix(m: pd.DataFrame, cluster: str = "both", method: str = "averag
     return m, zr, zc
 
 
-@ST.styled("compare", after=P._tag)
-def clustered_lfc_heatmap(m: pd.DataFrame, title: str = "", cluster: str = "both", dendrograms: bool = True,
-                          method: str = "average", metric: str = "euclidean") -> go.Figure:
-    """Fold changes (genes x datasets), clustered on rows, columns or both, with dendrograms."""
-    from plotly.subplots import make_subplots
+# --------------------------------------------------------------------------- changes of genes / repeats across datasets
+NO_DATA = "#d5d8dc"
 
+
+def stars(p) -> str:
+    """*** p < 0.001, ** p < 0.01, * p < 0.05 (adjusted p)."""
+    if not np.isfinite(p):
+        return ""
+    return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else ""
+
+
+def _nice_cap(v: float) -> float:
+    if v < 2:
+        return max(0.5, round(v * 2) / 2)
+    return float(round(v)) if v < 10 else float(5 * round(v / 5))
+
+
+def column_caps(m: pd.DataFrame, units: Mapping[str, str], own: bool = True, cap: float = 5.0) -> dict[str, float]:
+    """Where the colour of each column stops: its 95th percentile, for log2 fold changes at most ``cap``. With
+    ``own=False`` columns of the same unit share the widest range."""
+    out = {}
+    for i, c in enumerate(m.columns):
+        v = np.abs(m.iloc[:, i].to_numpy(float))
+        v = v[np.isfinite(v)]
+        q = float(np.quantile(v, 0.95)) if len(v) else 1.0
+        out[c] = _nice_cap(min(q, cap) if units.get(c, "log2FC") == "log2FC" else q)
+    if not own:
+        for u in {units.get(c, "log2FC") for c in out}:
+            same = [c for c in out if units.get(c, "log2FC") == u]
+            out.update(dict.fromkeys(same, max(out[c] for c in same)))
+    return out
+
+
+def _change_parts(m, units, padj, own, cap, show, groups, cluster, method, metric):
+    """Everything both versions of the heatmap draw, in drawing order."""
     m = m.astype(float)
-    m, zr, zc = cluster_matrix(m, cluster, method, metric)
+    units = {c: (units or {}).get(c, "log2FC") for c in m.columns}
+    caps = column_caps(m, units, own, cap)
+    z = m / pd.Series(caps)
+    zr = None
+    if groups is not None:
+        levels = list(dict.fromkeys(pd.Series(groups).astype(str)))  # blocks in the order they come in ``groups``
+        g = pd.Series(groups).reindex(m.index).astype(str)
+        parts = []
+        for name in levels:
+            sub = z[(g == name).to_numpy()]
+            parts.append(cluster_matrix(sub, "rows", method, metric)[0] if cluster in ("rows", "both") else sub)
+        z = pd.concat(parts)
+        zc = None
+        if cluster in ("cols", "both"):
+            z2, _, zc = cluster_matrix(z, "cols", method, metric)
+            z = z2
+        g = g.reindex(z.index)
+    else:
+        g = None
+        z, zr, zc = cluster_matrix(z, cluster, method, metric)
+    raw = m.loc[z.index, z.columns]
+    p = padj.reindex(index=z.index, columns=z.columns).to_numpy(float) if padj is not None else np.full(z.shape, np.nan)
+    v = raw.to_numpy()
+    p = np.where(np.isfinite(v), p, np.nan)
+    if show == "stars":
+        text = np.array([[stars(x) for x in row] for row in p], dtype=object).reshape(z.shape)
+    elif show == "values":
+        text = np.array([[("" if not np.isfinite(a) else f"{a:+.1f}" + stars(b)) for a, b in zip(r, q, strict=True)]
+                         for r, q in zip(v, p, strict=True)], dtype=object).reshape(z.shape)
+    else:
+        text = np.full(z.shape, "", dtype=object)
+    one = len({(units[c], caps[c]) for c in z.columns}) == 1
+    first = z.columns[0]
+    names = list(z.columns) if one else [f"{c}\n± {caps[c]:g} " + ("%" if units[c].startswith("%") else units[c])
+                                            for c in z.columns]
+    bar = ((units[first], [f"−{caps[first]:g}", "0", f"+{caps[first]:g}"]) if one else
+           ("Change", ["− range", "0", "+ range"]))
+    return dict(z=z, raw=raw, p=p, text=text, zr=zr, zc=zc, groups=g, names=names, bar=bar, units=units)
+
+
+def _white_on(z: np.ndarray) -> np.ndarray:
+    return np.abs(np.nan_to_num(z)) > 0.62
+
+
+@ST.styled("compare", after=P._tag)
+def change_heatmap(m: pd.DataFrame, units: Mapping[str, str] | None = None, padj: pd.DataFrame | None = None,
+                   own: bool = True, cap: float = 5.0, show: str = "stars", groups: pd.Series | None = None,
+                   cluster: str = "both", dendrograms: bool = True, method: str = "average",
+                   metric: str = "euclidean", hover: pd.DataFrame | None = None, title: str = "") -> go.Figure:
+    """Changes of genes (or repeat families) in several datasets. Every column has its own colour range (written
+    under its name), so log2 fold changes and % methylation can stand side by side; larger values are drawn in the
+    end colour. Grey = no data. ``show``: stars for adjusted p, values, or nothing; ``groups`` puts the rows in
+    labelled blocks; ``hover``: extra text per cell."""
+    d = _change_parts(m, units, padj, own, cap, show, groups, cluster, method, metric)
+    z, raw, zr, zc, g = d["z"], d["raw"], d["zr"], d["zc"], d["groups"]
     s = ST.get()
-    lim = float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0
-    lim = lim or 1.0
-    top = dendrograms and zc is not None
-    left = dendrograms and zr is not None
+    nr, nc = z.shape
+    top, left = dendrograms and zc is not None, dendrograms and zr is not None
+    strip = g is not None
+    size = max(7, min(11, 700 / max(nr, 1)))
+    row_px = 20 if nr <= 60 else 14
+    top_px = 60 if top else 1
+    h = row_px * nr + top_px + 130
     fig = make_subplots(rows=2, cols=2, shared_xaxes="columns", shared_yaxes="rows",
-                        row_heights=[0.14 if top else 0.001, 0.86 if top else 0.999],
-                        column_widths=[0.16 if left else 0.001, 0.84 if left else 0.999],
-                        horizontal_spacing=0.005, vertical_spacing=0.005)
-    nr, nc = m.shape
-    fig.add_trace(go.Heatmap(z=m.values, x=list(range(nc)), y=list(range(nr)), colorscale=s.div_scale, zmid=0,
-                             zmin=-lim, zmax=lim, colorbar=dict(title="log2FC"),
-                             customdata=np.array([[f"{g} · {d}" for d in m.columns] for g in m.index]),
-                             hovertemplate="%{customdata}<br>log2FC %{z:.2f}<extra></extra>"), row=2, col=2)
+                        row_heights=[top_px, row_px * nr],
+                        column_widths=[0.13 if left else 0.03 if strip else 0.001,
+                                       0.87 if left else 0.97 if strip else 0.999],
+                        horizontal_spacing=0.006, vertical_spacing=4 / (row_px * nr + top_px))
+    xs, ys = list(range(nc)), list(range(nr))
+    if raw.isna().to_numpy().any():
+        fig.add_trace(go.Heatmap(z=np.where(raw.isna(), 1.0, np.nan), x=xs, y=ys, showscale=False, hoverinfo="skip",
+                                 colorscale=[[0, NO_DATA], [1, NO_DATA]]), row=2, col=2)
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="no data",
+                                 marker=dict(symbol="square", size=10, color=NO_DATA)), row=2, col=2)
+    tips = []
+    for i, gene in enumerate(z.index):
+        row = []
+        for j, c in enumerate(z.columns):
+            t = f"<b>{gene}</b> · {c}<br>{d['units'][c]} {raw.iat[i, j]:+.2f}"
+            if np.isfinite(d["p"][i, j]):
+                t += f"<br>adjusted p {d['p'][i, j]:.2g}"
+            if hover is not None and isinstance(x := hover.at[gene, c], str) and x:
+                t += f"<br>{x}"
+            row.append([t, gene])
+        tips.append(row)
+    title_, ticks = d["bar"]
+    fig.add_trace(go.Heatmap(z=z.clip(-1, 1).to_numpy(), x=xs, y=ys, colorscale=s.div_scale, zmid=0, zmin=-1, zmax=1,
+                             xgap=1, ygap=1 if nr <= 60 else 0, customdata=tips,
+                             hovertemplate="%{customdata[0]}<extra></extra>",
+                             colorbar=dict(title=title_, tickvals=[-1, 0, 1], ticktext=ticks)), row=2, col=2)
+    if show != "none" and nr <= 150:
+        white = _white_on(z.to_numpy())
+        for on, col in ((False, "#222222"), (True, "#ffffff")):  # black on pale cells, white on dark ones
+            at = [(j, i) for i in ys for j in xs if d["text"][i][j] and white[i][j] == on]
+            if at:
+                fig.add_trace(go.Scatter(x=[a[0] for a in at], y=[a[1] for a in at], mode="text", hoverinfo="skip",
+                                         text=[d["text"][i][j] for j, i in at], showlegend=False,
+                                         textfont=dict(size=size, color=col)), row=2, col=2)
     ink = ST.ink()
     if top:
-        ic, dc, _ = P.dendro_coords(zc)
-        for xs, ys in zip(ic, dc, strict=True):
-            fig.add_trace(go.Scatter(x=(np.array(xs) - 5) / 10, y=ys, mode="lines", line=dict(color=ink, width=1),
+        for x_, y_ in zip(*P.dendro_coords(zc)[:2], strict=True):
+            fig.add_trace(go.Scatter(x=(np.array(x_) - 5) / 10, y=y_, mode="lines", line=dict(color=ink, width=1),
                                      hoverinfo="skip", showlegend=False), row=1, col=2)
     if left:
-        ic, dc, _ = P.dendro_coords(zr)
-        for xs, ys in zip(ic, dc, strict=True):
-            fig.add_trace(go.Scatter(x=[-v for v in ys], y=(np.array(xs) - 5) / 10, mode="lines",
+        for x_, y_ in zip(*P.dendro_coords(zr)[:2], strict=True):
+            fig.add_trace(go.Scatter(x=[-v for v in y_], y=(np.array(x_) - 5) / 10, mode="lines",
                                      line=dict(color=ink, width=1), hoverinfo="skip", showlegend=False), row=2, col=1)
-    fig.update_xaxes(tickvals=list(range(nc)), ticktext=[P._short(str(c), 40) for c in m.columns], tickangle=-35,
-                     row=2, col=2)
-    fig.update_yaxes(tickvals=list(range(nr)), ticktext=[P._short(str(r), 30) for r in m.index], side="right",
-                     autorange="reversed", row=2, col=2)
-    fig.update_yaxes(autorange="reversed", row=2, col=1)
-    for r, c in ((1, 1), (1, 2), (2, 1)):
-        fig.update_xaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
-        fig.update_yaxes(visible=False, showgrid=False, zeroline=False, row=r, col=c)
-    fig.update_xaxes(showgrid=False, zeroline=False, visible=True, showticklabels=True, row=2, col=2)
-    fig.update_yaxes(showgrid=False, zeroline=False, visible=True, showticklabels=True, ticks="", row=2, col=2,
-                     tickfont=dict(size=max(7, min(11, 700 / max(nr, 1)))))
-    fig = P._layout(fig, title or "Changes across datasets", height=max(360, 20 * nr + 260))
-    names = [P._short(str(r), 30) for r in m.index]
-    return P.heat_side(fig, P._names_px(names, max(7, min(11, 700 / max(nr, 1)))))
+    if strip:
+        levels = list(dict.fromkeys(g))
+        te = P.te_class_colors([str(v) for v in levels])
+        cols = [te.get(str(v), s.colors[i % len(s.colors)]) for i, v in enumerate(levels)]
+        fig.add_trace(go.Heatmap(z=[[levels.index(v)] for v in g], y=ys, x=[0], showscale=False, zmin=-0.5,
+                                 zmax=len(levels) - 0.5, colorscale=P._discrete_scale(cols),
+                                 customdata=[[v] for v in g], hovertemplate="%{customdata}<extra></extra>"),
+                      row=2, col=1)
+        for lv, col in zip(levels, cols, strict=True):
+            n = int((g == lv).sum())
+            fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{lv} ({n})",
+                                     marker=dict(symbol="square", size=10, color=col)), row=2, col=2)
+    if top:
+        fig.update_yaxes(range=[0, 1.04 * max(max(y) for y in P.dendro_coords(zc)[1])], row=1, col=2)
+    for r, c in ((1, 1), (1, 2), (2, 1), (2, 2)):
+        on = (r, c) == (2, 2)
+        fig.update_xaxes(visible=on, showgrid=False, zeroline=False, showline=False, row=r, col=c)
+        fig.update_yaxes(visible=on, showgrid=False, zeroline=False, showline=False, row=r, col=c)
+    labels = P.unique_labels(z.index, 30)
+    fig.update_xaxes(tickvals=xs, ticktext=[n.replace("\n", "<br>") for n in d["names"]], tickangle=0 if nc <= 6 else -35,
+                     ticks="", showticklabels=True, range=[-0.5, nc - 0.5], row=2, col=2)
+    fig.update_yaxes(tickvals=ys, ticktext=labels, side="right", range=[nr - 0.5, -0.5], ticks="", showticklabels=True,
+                     tickfont=dict(size=size), row=2, col=2)
+    fig.update_yaxes(range=[nr - 0.5, -0.5], row=2, col=1)
+    fig = P._layout(fig, title or "Changes across datasets", height=h)
+    return P.heat_side(fig, P._names_px(labels, size))
 
 
 @ST.styled("compare", after=S._finish)
-def s_clustered_lfc_heatmap(m, title="", cluster="both", dendrograms=True, method="average", metric="euclidean"):
+def s_change_heatmap(m, units=None, padj=None, own=True, cap=5.0, show="stars", groups=None, cluster="both",
+                     dendrograms=True, method="average", metric="euclidean", hover=None, title=""):
+    from matplotlib import colormaps
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
     from scipy.cluster.hierarchy import dendrogram as dg
 
-    m = m.astype(float)
-    m, zr, zc = cluster_matrix(m, cluster, method, metric)
+    d = _change_parts(m, units, padj, own, cap, show, groups, cluster, method, metric)
+    z, raw, zr, zc, g = d["z"], d["raw"], d["zr"], d["zc"], d["groups"]
     s = ST.get()
-    lim = float(np.nanquantile(np.abs(m.values), 0.98)) if np.isfinite(m.values).any() else 1.0
-    lim = lim or 1.0
-    nr, nc = m.shape
-    top = dendrograms and zc is not None
-    left = dendrograms and zr is not None
-    fig = S._figure((2.2 + 0.45 * nc + (0.8 if left else 0), 1.4 + 0.16 * nr + (0.6 if top else 0)))
-    gs = fig.add_gridspec(2, 3, width_ratios=[0.8 if left else 0.01, max(1, 0.45 * nc), 0.15],
-                          height_ratios=[0.6 if top else 0.01, max(1, 0.16 * nr)], wspace=0.02, hspace=0.02)
+    nr, nc = z.shape
+    top, left = dendrograms and zc is not None, dendrograms and zr is not None
+    strip = g is not None
+    lw = 0.6 if left else 0.12 if strip else 0.01
+    rh = 0.17 if nr <= 60 else 0.12
+    fig = S._figure((2.6 + 0.75 * nc + lw, 1.3 + rh * nr + (0.5 if top else 0)))
+    gs = fig.add_gridspec(2, 3, width_ratios=[lw, 0.75 * nc, 0.13], height_ratios=[0.5 if top else 0.01, rh * nr],
+                          wspace=0.02, hspace=0.02, top=1 - 0.35 / (1.3 + rh * nr + (0.5 if top else 0)))
     ax = fig.add_subplot(gs[1, 1])
-    im = ax.imshow(m.values, aspect="auto", cmap=s.div_cmap, vmin=-lim, vmax=lim, interpolation="nearest")
-    ax.set_xticks(range(nc), [str(c) for c in m.columns], rotation=45, ha="right")
-    ax.set_yticks(range(nr), [str(r) for r in m.index], fontsize=max(4, 7 - nr / 40))
+    cm = colormaps[s.div_cmap].copy() if isinstance(s.div_cmap, str) else s.div_cmap.copy()
+    cm.set_bad(NO_DATA)
+    im = ax.imshow(np.ma.masked_invalid(z.clip(-1, 1).to_numpy()), cmap=cm, vmin=-1, vmax=1, aspect="auto",
+                   interpolation="nearest")
+    fs = min(7.0, rh * 72 * 0.62)
+    if show != "none" and nr <= 150:
+        white = _white_on(z.to_numpy())
+        for i in range(nr):
+            for j in range(nc):
+                if d["text"][i][j]:
+                    ax.text(j, i, d["text"][i][j], ha="center", va="center_baseline", fontsize=fs,
+                            color="white" if white[i][j] else "#222222")
+    ax.set_xticks(range(nc), d["names"], rotation=0 if nc <= 6 else 45, ha="center" if nc <= 6 else "right",
+                  fontsize="x-small")
+    ax.set_yticks(range(nr), P.unique_labels(z.index, 30), fontsize=fs)
     ax.yaxis.tick_right()
+    ax.tick_params(length=0)
     for sp in ax.spines.values():
         sp.set_visible(False)
     cax = fig.add_subplot(gs[1, 2])
-    fig.colorbar(im, cax=cax, label="log2FC")
+    name, ticks = d["bar"]
+    cb = fig.colorbar(im, cax=cax, label=name)
+    cb.set_ticks([-1, 0, 1], labels=ticks)
+    S._beside_labels(fig, ax, cax)
     if top:
         axt = fig.add_subplot(gs[0, 1])
         dg(zc, ax=axt, color_threshold=0, above_threshold_color="#444444", no_labels=True)
@@ -980,6 +1304,20 @@ def s_clustered_lfc_heatmap(m, title="", cluster="both", dendrograms=True, metho
         dg(zr, ax=axl, orientation="left", color_threshold=0, above_threshold_color="#444444", no_labels=True)
         axl.invert_yaxis()
         axl.axis("off")
+    handles = [Patch(color=NO_DATA, label="no data")] if raw.isna().to_numpy().any() else []
+    if strip:
+        levels = list(dict.fromkeys(g))
+        te = P.te_class_colors([str(v) for v in levels])
+        cols = [te.get(str(v), s.colors[i % len(s.colors)]) for i, v in enumerate(levels)]
+        axl = fig.add_subplot(gs[1, 0])
+        axl.imshow([[levels.index(v)] for v in g], cmap=ListedColormap(cols), vmin=-0.5, vmax=len(levels) - 0.5,
+                   aspect="auto", interpolation="nearest")
+        axl.axis("off")
+        handles = [Patch(color=c, label=f"{lv} ({int((g == lv).sum())})") for lv, c in zip(levels, cols, strict=True)
+                   ] + handles
+    if handles:
+        fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2, frameon=False,
+                   fontsize="x-small")
     fig.suptitle(title or "Changes across datasets")
     return fig
 

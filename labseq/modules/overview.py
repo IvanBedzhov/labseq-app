@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from labseq import ui
+from labseq import autosave, trust, ui
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
@@ -40,6 +40,7 @@ def chrom_overview(ws: Workspace) -> None:
         c[0].info(f"**Next step:** {CHROM_NEXT[todo[0]]}.", icon=":material/assistant_navigation:")
         c[1].page_link(ui.PAGES[todo[0]], label="Go", icon=":material/arrow_forward:")
     if cd is None:
+        autosave.start_panel(ws)
         st.write("Analyse ChIP-seq, CUT&RUN or ATAC-seq results: quality control, consensus peaks and overlaps, "
                  "differential peaks, annotation, profile plots and heatmaps, a genome browser, motifs, GO for "
                  "regions and the link to RNA-seq. Start by importing an nf-core results folder or the example data.")
@@ -63,7 +64,8 @@ def chrom_overview(ws: Workspace) -> None:
         if not store:
             st.caption("No comparison yet.")
         else:
-            rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()}} for n, r in store.items()]
+            rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()},
+                     "Can I trust it?": trust.assess(r, "peaks", cd).label} for n, r in store.items()]
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     other = [(f"cde@{a}", n) for a, n in ws.chrom.items() if a != ws.assay]
     if other or ws.counts is not None:
@@ -116,6 +118,7 @@ class Overview(Module):
             if page in ui.PAGES:
                 c[1].page_link(ui.PAGES[page], label="Go", icon=":material/arrow_forward:")
         if ws.counts is None:
+            autosave.start_panel(ws)
             st.write("Analyse bulk RNA-seq: quality control, differential expression, enrichment, co-expression "
                      "modules and publication figures. Start by importing your counts (or try the example data), "
                      "or open a saved project from **Project** in the sidebar.")
@@ -152,7 +155,8 @@ class Overview(Module):
                 for name, r in de.items():
                     s = r.summary()
                     rows.append({"Comparison": name, "Engine": getattr(r.settings, "engine", ""),
-                                 "Tested": s["tested"], "Up": s["up"], "Down": s["down"]})
+                                 "Tested": s["tested"], "Up": s["up"], "Down": s["down"],
+                                 "Can I trust it?": trust.assess(r).label})
                 st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
                     "Up": st.column_config.NumberColumn(help="padj and fold change past the cut-offs, higher in "
                                                              "the target group"),

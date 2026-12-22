@@ -61,8 +61,8 @@ def jaccard(a: set, b: set) -> float:
 def fc_table(a: pd.DataFrame, b: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0,
              column: str = "log2FoldChange") -> pd.DataFrame:
     """Merge two DE tables on gene ID with a category: significant in A only, B only, both, neither."""
-    cols = ["gene_name", column, "padj"]
-    m = a[cols].join(b[[column, "padj"]], how="inner", lsuffix="_a", rsuffix="_b")
+    m = a[["gene_name"]].join(a[[column, "padj"]].add_suffix("_a")).join(b[[column, "padj"]].add_suffix("_b"),
+                                                                         how="inner")
     m = m.dropna(subset=[f"{column}_a", f"{column}_b"])
     sa = (m["padj_a"] < alpha) & (m[f"{column}_a"].abs() >= lfc)
     sb = (m["padj_b"] < alpha) & (m[f"{column}_b"].abs() >= lfc)

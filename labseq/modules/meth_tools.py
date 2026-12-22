@@ -17,7 +17,6 @@ from labseq.modules import meth_import as MI
 from labseq.modules.meth_regions import _mark_pick
 
 SECTION = "Methylation tools"
-SEG_COLORS = {"UMR": "#1b9e77", "LMR": "#d95f02", "PMD": "#7570b3"}
 
 
 class MethTools(Module):
@@ -59,7 +58,7 @@ class MethTools(Module):
             ws.cache[ck] = seg
         seg = ws.cache[ck]
         if not seg:
-            ui.problem("No samples of this mark.", what="No data")
+            ui.problem("There are no samples of this mark: pick the other mark, or check the marks in the sample sheet on the Import page.", what="No data")
             return
         cnt = T.segment_counts(seg)
         c = st.columns(2)

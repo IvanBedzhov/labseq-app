@@ -200,6 +200,9 @@ def _stop_when_idle(minutes: float = IDLE_MINUTES, poll: float = 4, grace: float
                 _running_file().unlink(missing_ok=True)
             except OSError:
                 pass
+            from labseq import lifecycle
+
+            lifecycle.save_last_changes()
             os._exit(0)
 
 

@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import codegen, ui
+from labseq import codegen, trust, ui
 from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import static_plots as S
@@ -152,6 +152,7 @@ class MethDiff(Module):
         c[2].metric(f"Hypomethylated in {s.target}", f"{summ['down']:,}")
         c[3].metric("Median Δ of the changed", f"{res.significant()['delta'].median():+.1f} %"
                     if len(res.significant()) else "–")
+        trust.badge(res, "regions", md, key=f"mdiff_{ui.slug(res.name)}")
         for line in res.log:
             st.caption(line)
         if summ["tested"] == 0:
@@ -321,7 +322,7 @@ class MethDiff(Module):
         t, s = res.table, res.settings
         sizes = chrom_sizes(md) or md.chrom_sizes()
         if not sizes:
-            ui.problem("Chromosome sizes are not known for these data.", what="No chromosome sizes")
+            ui.problem("The chromosome sizes are not known for these data: choose the genome on the Import page.", what="No chromosome sizes")
             return
         ui.figure(ws, f"{key}_manh", MP.manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name),
                   lambda: MP.s_manhattan(t, sizes, s.alpha, s.lfc_threshold, res.name), section=SECTION,
@@ -362,7 +363,7 @@ class MethDiff(Module):
                                                             title=f"Enrichment: {res.name}"),
                           lambda: MP.s_enrich_bars(e, "label", color_by="direction", title=f"Enrichment: {res.name}"),
                           section=SECTION, title=f"Feature enrichment: {res.name}",
-                          caption="Changed regions in each feature compared with all tested regions (log2 observed / "
+                          caption=f"Changed regions in each feature compared with {counts.index[-1]} (log2 observed / "
                                   "expected; * adjusted p < 0.05, Fisher's exact test).")
 
     def _go(self, ws, md, res, sig, key) -> None:
@@ -374,7 +375,7 @@ class MethDiff(Module):
                        what="No gene models")
             return
         st.caption("Genes near the changed regions (GREAT: each gene's regulatory domain is its promoter plus up to "
-                   "1 Mb to the next genes), compared with all tested regions.")
+                   f"1 Mb to the next genes), compared with {MA.background_regions(md, res, 1)[1]}.")
         c = st.columns([1, 2])
         which = c[0].radio("Regions", ["Hypermethylated", "Hypomethylated", "All changed"], key=f"{key}_go_dir")
         with c[1]:
@@ -388,7 +389,7 @@ class MethDiff(Module):
             try:
                 ws.cache[rk] = ui.long_task("GREAT", GR.great, rows[["chrom", "start", "end"]], md.genes.genes, sets,
                                             chrom_sizes(md) or md.chrom_sizes(), "basal_plus_ext", 1_000_000, 3,
-                                            2000, f"{which}: {res.name}", lib, res.table[["chrom", "start", "end"]],
+                                            2000, f"{which}: {res.name}", lib, MA.background_regions(md, res)[0],
                                             estimate=15)
             except Exception as e:  # noqa: BLE001
                 ui.problem(e, what="GO could not run")
@@ -461,7 +462,7 @@ MODULE = MethDiff(
     name="Differential methylation",
     category="Differential",
     description="DMRs and DMCs between groups with replicates (methylKit-style logistic regression with "
-                "over-dispersion, in Python), or tests of promoters, CpG islands, gene bodies, windows, peaks or your "
+                "over-dispersion shared between regions, in Python), or tests of promoters, CpG islands, gene bodies, windows, peaks or your "
                 "BED; volcano, heatmap, region and gene lists.",
     icon=":material/compare_arrows:",
     requires=("meth",),

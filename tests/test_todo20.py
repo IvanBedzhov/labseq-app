@@ -196,7 +196,7 @@ def test_footprint_tab_with_bam_paths():
     at.number_input(key="chrom_atac_mo_max").set_value(150).run()
     next(b for b in at.button if b.label == "Find motifs").click().run()
     no_errors(at)
-    seg = next(w for w in at.get("button_group") if w.key and w.key.endswith("_view"))
+    seg = next(w for w in at.selectbox if w.key and w.key.endswith("_view"))
     seg.set_value("Footprints").run()
     no_errors(at)
     labels = [t.label for t in at.text_input]

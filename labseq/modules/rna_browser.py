@@ -67,8 +67,8 @@ class RNABrowser(ChromBrowser):
 
     def _import(self, ws: Workspace) -> None:
         if ws.samples is None or not len(ws.samples):
-            st.info("Load the RNA-seq counts and sample sheet first (Import data): the files are matched to your "
-                    "samples by name.", icon=":material/info:")
+            ui.note("Load the RNA-seq counts and sample sheet first (Import data): the files are matched to your "
+                    "samples by name.")
             if "import" in ui.PAGES:
                 st.page_link(ui.PAGES["import"], label="Import data", icon=":material/upload_file:")
             return

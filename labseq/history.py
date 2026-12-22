@@ -167,7 +167,11 @@ def _rerun_cde(ws, entry: dict) -> str:
         raise ValueError(f"The {dsid} dataset is not loaded (or has no peak counts).")
     names = {f.name for f in dataclasses.fields(DESettings)}
     s = DESettings(**{k: v for k, v in entry["params"].items() if k in names})
-    sf = C.spikein_size_factors(cd) if cd.use_spikein else None
+    s.norm = C.norm_of(cd, s.norm)
+    sf = C.size_factors(cd, s.norm)
+    if sf is None and s.norm != "peaks":
+        raise ValueError(f"This comparison was normalised by {'library size' if s.norm == 'library' else 'spike-in reads'}"
+                         ", and those numbers are no longer in the dataset (Import page).")
     res = ui.long_task(f"DESeq2 on peaks: {s.name}", run_de, cd.counts, cd.samples, s, cd.peak_labels(),
                        estimate=20, size_factors=sf)
     res.label = entry["name"]

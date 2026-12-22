@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import ui
+from labseq.analysis import peaks as PK
 from labseq.core.chromatin import ASSAY_SHORT, ASSAYS, ChromData
 from labseq.core.workspace import Workspace
 
@@ -16,10 +17,11 @@ ALL_PEAKS = "All consensus peaks"
 
 HELP = {
     "frip": "Fraction of reads (fragments) in peaks: the share of all fragments that fall inside the sample's "
-            "peaks. A measure of signal to noise. ENCODE asks for > 1% in ChIP-seq, > 20% in ATAC-seq; CUT&RUN "
-            "is usually > 10%.",
-    "tss": "TSS enrichment: signal at transcription start sites relative to 2 kb away. ATAC-seq: > 7 good, 5-7 "
-           "acceptable, < 5 poor (ENCODE). Active histone marks (H3K4me3) show high values too.",
+            "peaks. A measure of signal to noise. Guide values: ChIP-seq > 1%; ATAC-seq > 30% good, 20-30% acceptable "
+            "(ENCODE); CUT&RUN is usually > 10%.",
+    "tss": "TSS enrichment: signal at transcription start sites relative to 2 kb away. ATAC-seq guide values (ENCODE): human > 7 good, "
+           "5-7 acceptable; mouse > 15 good, 10-15 acceptable. Values depend on the gene list used, so compare your "
+           "own samples first. Active histone marks (H3K4me3) show high values too.",
     "consensus": "Consensus peaks: peaks of all samples merged into one set of regions, so every sample can be "
                  "counted on the same regions (as nf-core does).",
     "nfr": "Nucleosome-free fragments (< 147 bp) and mono-, di-nucleosome fragments give ATAC-seq its typical "
@@ -30,13 +32,26 @@ HELP = {
 }
 
 QC_LIMITS = {  # (green at least, amber at least)
-    "frip": {"atac": (0.2, 0.1), "chip": (0.05, 0.01), "cutrun": (0.1, 0.05)},
-    "tss": {"atac": (7, 5), "chip": (3, 1.5), "cutrun": (4, 2)},
+    "frip": {"atac": (0.3, 0.2), "chip": (0.05, 0.01), "cutrun": (0.1, 0.05)},
+    "tss": {"atac": (7, 5), "atac_mouse": (15, 10), "chip": (3, 1.5), "cutrun": (4, 2)},
 }
 
 
-def badge(value: float, metric: str, assay: str) -> str:
-    good, ok = QC_LIMITS[metric][assay]
+def is_mouse(cd) -> bool:
+    if cd.genome_build:
+        return cd.genome_build.startswith("mm")
+    g = getattr(cd.genes, "genes", None)
+    return g is not None and len(g) > 0 and str(g.index[0]).startswith("ENSMUSG")
+
+
+def limits(metric: str, assay: str, mouse: bool = False) -> tuple[float, float]:
+    """(good, acceptable) guide values; ENCODE's TSS enrichment limits for ATAC-seq differ between species."""
+    lim = QC_LIMITS[metric]
+    return lim.get(f"{assay}_mouse", lim[assay]) if mouse else lim[assay]
+
+
+def badge(value: float, metric: str, assay: str, mouse: bool = False) -> str:
+    good, ok = limits(metric, assay, mouse)
     if value != value:  # NaN
         return ":gray-badge[n/a]"
     if value >= good:
@@ -71,8 +86,6 @@ def needs(ws: Workspace, module, what: str = "") -> ChromData | None:
                 "sidebar.", icon=":material/info:")
         return None
     if not ui.needs(ws, module):
-        if "chrom_import" in ui.PAGES:
-            st.page_link(ui.PAGES["chrom_import"], label="Import peaks & signal", icon=":material/upload_file:")
         return None
     return ws.chrom_data()
 
@@ -119,9 +132,22 @@ def peak_sets(ws: Workspace, include_all: bool = True) -> dict[str, pd.DataFrame
     for n, p in store(ws, "peaksets").items():
         out[n] = p.regions
     for s, p in cd.peaks.items():
+        p = PK.unique_peaks(p)
+        if "summit" in p.columns and p["summit"].notna().any():
+            p = p.assign(summit_pos=p["start"] + p["summit"])
         out.setdefault(f"Peaks of {s}", p.set_index(p["chrom"] + ":" + p["start"].astype(str) + "-"
                                                     + p["end"].astype(str)))
     return out
+
+
+def words(ws: Workspace, text: str) -> str:
+    """On the methylation pages the tested places are regions (DMRs, promoters…), not peaks."""
+    if ws.assay != "meth":
+        return text
+    for a, b in (("consensus peaks", "regions"), ("Consensus peaks", "Regions"), ("peaks", "regions"), ("Peaks", "Regions"),
+                 ("peak set", "region set"), ("Peak set", "Region set"), ("a peak", "a region"), ("peak", "region")):
+        text = text.replace(a, b)
+    return text
 
 
 def peak_set_picker(ws: Workspace, k: str, label: str = "Peak set", multi: bool = False, default=None,
@@ -131,13 +157,15 @@ def peak_set_picker(ws: Workspace, k: str, label: str = "Peak set", multi: bool 
     if not names:
         return ({} if multi else (None, None))
     t = target or st
+    label, help = words(ws, label), words(ws, help) if help else None
     if multi:
         dflt = [d for d in (default or names[:2]) if d in names]
-        pick = t.multiselect(label, names, default=dflt, key=k, help=help)
+        pick = t.multiselect(label, names, default=dflt, key=k, help=help, format_func=lambda n: words(ws, n))
         return {n: sets[n] for n in pick}
     idx = names.index(default) if default in names else 0
-    n = t.selectbox(label, names, index=idx, key=k, help=help or "Saved peak sets come from differential peaks, "
-                    "overlaps, clusters and tables (Peak sets page).")
+    n = t.selectbox(label, names, index=idx, key=k, format_func=lambda n: words(ws, n),
+                    help=help or words(ws, "Saved peak sets come from differential peaks, overlaps, clusters and tables "
+                                           "(Peak sets page)."))
     return n, sets[n]
 
 
@@ -239,7 +267,7 @@ def top_bar(ws: Workspace, appearance) -> bool:
     st.html("""<style>
 div.st-key-ib_kind button, div.st-key-assay_pick button { min-height: 2.5rem; }
 div.st-key-assay_pick button p { font-size: 1.02rem; font-weight: 600; white-space: nowrap; }
-div.st-key-assay_pick [data-testid="stButtonGroup"] { flex-wrap: wrap; }
+[data-testid="stButtonGroup"], [data-testid="stButtonGroup"] > div { flex-wrap: wrap; }
 div.st-key-assay_pick [data-testid="stButtonGroup"] > div { width: 100%; }
 div.st-key-assay_pick button { flex: 1 1 8.5rem; }
 .ib-chip { display: inline-flex; align-items: center; gap: .45rem; padding: .28rem .75rem; border-radius: 999px;
@@ -296,7 +324,7 @@ def dataset_chip(ws: Workspace) -> None:
             src = str(getattr(cnt, "source", "") or ws.ui.get("rna_source", ""))
             c[0].html(_chip(f"{name} · {cnt.counts.shape[1]} samples", "rna", "xample" in src or
                             bool(ws.ui.get("rna_example"))))
-        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+        with c[1].popover("Change", icon=":material/dataset:", width="stretch",
                           help="Load other data for this assay"):
             st.button("Load another dataset", key="ds_load_rna", icon=":material/upload_file:", width="stretch",
                       on_click=_open_page, args=(imp,))
@@ -304,7 +332,7 @@ def dataset_chip(ws: Workspace) -> None:
     ids = ws.datasets()
     if not ids:
         c[0].html(_chip("none loaded yet", ws.assay, False, "#9a9a9a"))
-        with c[1].popover("Dataset", icon=":material/dataset:", width="stretch"):
+        with c[1].popover("Change", icon=":material/dataset:", width="stretch"):
             st.button("Load a dataset", key=f"ds_load_{ws.assay}", icon=":material/upload_file:", width="stretch",
                       on_click=_open_page, args=(imp,))
         return
@@ -314,7 +342,7 @@ def dataset_chip(ws: Workspace) -> None:
     example = text.endswith(" · example")
     c[0].html(_chip(text.removesuffix(" · example") + (f"  ({ids.index(cur) + 1} of {len(ids)})" if len(ids) > 1
                                                        else ""), ws.assay, example))
-    with c[1].popover("Dataset", icon=":material/dataset:", width="stretch",
+    with c[1].popover("Change", icon=":material/dataset:", width="stretch",
                       help="Switch, rename or remove the dataset, or load another"):
         if len(ids) >= 2:
             st.session_state["_ws_for_switch"] = ws

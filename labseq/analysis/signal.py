@@ -3,6 +3,7 @@ TSS enrichment, signal-derived counts and genome-browser windows."""
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -22,26 +23,38 @@ def chroms(path: str) -> dict[str, int]:
     return dict(_open(path).chroms())
 
 
-def values(path: str, chrom: str, start: int, end: int, bins: int | None = None) -> np.ndarray:
-    """Mean signal per bin (0 where nothing is recorded). Out-of-range parts are 0."""
+def values(path: str, chrom: str, start: int, end: int, bins: int | None = None,
+           missing: float = 0.0) -> np.ndarray:
+    """Mean signal per bin. Positions the file leaves out, or beyond the chromosome, count as ``missing``: 0 for
+    coverage (no reads there), NaN for methylation (no CpG there), which leaves them out of the mean."""
+    gaps = np.isnan(missing)
     bw = _open(path)
     size = bw.chroms().get(chrom)
     n = bins or (end - start)
     if size is None or end <= 0 or start >= size:
-        return np.zeros(n)
+        return np.full(n, missing)
     s, e = max(0, start), min(size, end)
     if bins is None:
-        arr = np.asarray(bw.values(chrom, s, e, fillna=0.0), float)
-        out = np.zeros(end - start)
+        arr = np.asarray(bw.values(chrom, s, e, fillna=missing), float)
+        out = np.full(end - start, missing)
         out[s - start:s - start + len(arr)] = arr
         return out
     if s == start and e == end:
-        return np.nan_to_num(np.asarray(bw.values(chrom, s, e, bins=bins, summary="mean", exact=False,
-                                                  fillna=0.0), float))
+        # bins only partly covered: without ``uncovered`` the mean would skip the positions that have no reads
+        fill = {"fillna": missing} if gaps else {"fillna": 0.0, "uncovered": 0.0}
+        v = np.asarray(bw.values(chrom, s, e, bins=bins, summary="mean", exact=False, **fill), float)
+        return v if gaps else np.nan_to_num(v)
     # partly outside the chromosome: compute at base resolution of the clipped window, then bin
-    full = values(path, chrom, start, end)
+    full = values(path, chrom, start, end, missing=missing)
     edges = np.linspace(0, len(full), bins + 1).astype(int)
-    return np.array([full[a:b].mean() if b > a else 0.0 for a, b in zip(edges[:-1], edges[1:], strict=True)])
+    return np.array([nanmean(full[a:b]) if b > a else missing for a, b in zip(edges[:-1], edges[1:], strict=True)])
+
+
+def nanmean(a, axis: int | None = None):
+    """Mean without the missing values; NaN (and no warning) where everything is missing."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmean(a, axis=axis)
 
 
 @dataclass
@@ -67,14 +80,15 @@ class SignalMatrix:
 
     def profile(self, sample: str, rows: np.ndarray | None = None) -> np.ndarray:
         m = self.values[sample] if rows is None else self.values[sample][rows]
-        return m.mean(axis=0) if len(m) else np.zeros(m.shape[1])
+        return nanmean(m, axis=0) if len(m) else np.zeros(m.shape[1])
 
 
 def compute_matrix(bigwigs: Mapping[str, str], regions: pd.DataFrame, upstream: int = 2000, downstream: int = 2000,
                    bin_size: int = 50, reference: str = "center", mode: str = "reference-point",
-                   body_length: int = 3000, max_regions: int = 5000, progress=None, seed: int = 0) -> SignalMatrix:
+                   body_length: int = 3000, max_regions: int = 5000, progress=None, seed: int = 0,
+                   missing: float = 0.0) -> SignalMatrix:
     """Signal around each region. ``reference``: center / start (TSS) / end / summit (strand-aware for genes).
-    ``mode='scale-regions'`` scales each region body to ``body_length`` bp."""
+    ``mode='scale-regions'`` scales each region body to ``body_length`` bp. ``missing``: see :func:`values`."""
     reg = regions
     if len(reg) > max_regions:
         reg = reg.sample(max_regions, random_state=seed)
@@ -94,29 +108,35 @@ def compute_matrix(bigwigs: Mapping[str, str], regions: pd.DataFrame, upstream: 
     nb_body = max(1, body_length // bin_size)
     chroms_ = reg["chrom"].astype(str).to_numpy()
     total = len(bigwigs) * len(reg)
+
+    def body_of(path, c, i):
+        if en[i] - st[i] < nb_body:
+            return np.full(nb_body, missing)
+        return values(path, c, st[i], en[i], nb_body, missing)
+
     done = 0
     for name, path in bigwigs.items():
         avail = chroms(path)
-        m = np.zeros((len(reg), nb_up + nb_dn + (nb_body if mode == "scale-regions" else 0)))
+        m = np.full((len(reg), nb_up + nb_dn + (nb_body if mode == "scale-regions" else 0)), missing)
         for i in range(len(reg)):
             c = chroms_[i]
             if c not in avail:
                 continue
             if mode == "scale-regions":
                 if strand[i] == "-":
-                    up = values(path, c, en[i], en[i] + upstream, nb_up)[::-1]
-                    body = values(path, c, st[i], en[i], nb_body)[::-1] if en[i] - st[i] >= nb_body else np.zeros(nb_body)
-                    dn = values(path, c, st[i] - downstream, st[i], nb_dn)[::-1]
+                    up = values(path, c, en[i], en[i] + upstream, nb_up, missing)[::-1]
+                    body = body_of(path, c, i)[::-1]
+                    dn = values(path, c, st[i] - downstream, st[i], nb_dn, missing)[::-1]
                 else:
-                    up = values(path, c, st[i] - upstream, st[i], nb_up)
-                    body = values(path, c, st[i], en[i], nb_body) if en[i] - st[i] >= nb_body else np.zeros(nb_body)
-                    dn = values(path, c, en[i], en[i] + downstream, nb_dn)
+                    up = values(path, c, st[i] - upstream, st[i], nb_up, missing)
+                    body = body_of(path, c, i)
+                    dn = values(path, c, en[i], en[i] + downstream, nb_dn, missing)
                 m[i] = np.concatenate([up, body, dn])
             else:
                 if strand[i] == "-":
-                    v = values(path, c, ref[i] - downstream, ref[i] + upstream, nb_up + nb_dn)[::-1]
+                    v = values(path, c, ref[i] - downstream, ref[i] + upstream, nb_up + nb_dn, missing)[::-1]
                 else:
-                    v = values(path, c, ref[i] - upstream, ref[i] + downstream, nb_up + nb_dn)
+                    v = values(path, c, ref[i] - upstream, ref[i] + downstream, nb_up + nb_dn, missing)
                 m[i] = v
             done += 1
             if progress is not None and done % 500 == 0:

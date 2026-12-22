@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from labseq import chromui as CU
-from labseq import ui
+from labseq import trust, ui
 from labseq.core import chromatin as C
 from labseq.core import genomes as GN
 from labseq.core import methylation as ME
@@ -42,7 +42,7 @@ def needs(ws: Workspace) -> ME.MethData | None:
         return None
     md = data(ws)
     if md is None:
-        st.info("Load methylation calls first (or the example data).", icon=":material/info:")
+        ui.note("Load methylation calls first (or the example data).")
         if "meth_import" in ui.PAGES:
             st.page_link(ui.PAGES["meth_import"], label="Import methylation data", icon=":material/upload_file:")
     return md
@@ -301,6 +301,9 @@ def overview(ws: Workspace) -> None:
     st.title(ws.project_name if ws.chrom else "DNA methylation")
     md = data(ws)
     if md is None:
+        from labseq import autosave
+
+        autosave.start_panel(ws)
         st.write("Analyse EM-seq, E5hmC-seq, whole-genome bisulfite and other methylation data from their CpG "
                  "calls: conversion and coverage QC, differential methylation (DMRs) with replicates, promoters / "
                  "CpG islands / gene bodies, 5mC and 5hmC together, and links to expression and chromatin.")
@@ -317,7 +320,8 @@ def overview(ws: Workspace) -> None:
         st.caption(md.source)
     if res:
         rows = [{"Comparison": n, "tested": r.summary()["tested"], "hyper": r.summary()["up"],
-                 "hypo": r.summary()["down"]} for n, r in res.items()]
+                 "hypo": r.summary()["down"],
+                 "Can I trust it?": trust.assess(r, "regions", md).label} for n, r in res.items()]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     other = [a for a in ws.chrom if a != ws.dataset_id()]
     if other or ws.counts is not None:

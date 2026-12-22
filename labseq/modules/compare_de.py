@@ -58,8 +58,8 @@ class CompareDE(Module):
             return
         store = ws.store("de")
         if len(store) < 2:
-            st.info("Run at least two comparisons on the Differential expression page "
-                    "(e.g. KO vs WT in untreated and in treated cells).", icon=":material/info:")
+            ui.note("Run at least two comparisons on the Differential expression page "
+                    "(e.g. KO vs WT in untreated and in treated cells).")
             return
         names_all = pd.concat([r.table["gene_name"] for r in store.values()])
         names_all = names_all[~names_all.index.duplicated()]
@@ -90,7 +90,7 @@ class CompareDE(Module):
         inter = C.intersections(sets, 1, 500)
         sizes = {k: len(v) for k, v in sets.items()}
         if inter.empty:
-            st.info("No significant genes in these comparisons.")
+            st.info("No gene is significant in these comparisons with the current cut-offs. Raise the FDR or lower the minimum fold change.")
             return
         inter = ui.upset_controls("cmp_up", inter)
         ev = ui.figure(ws, f"cmp_upset_{ui.slug('_'.join(sets))[:60]}", P.upset(inter, sizes),
@@ -132,6 +132,10 @@ class CompareDE(Module):
                           help="Less noisy for low-count genes, if both comparisons have them.")
         lab_key = "cmp_fc_labels"
         ui.label_box(lab_key)
+        if a == b:
+            st.info("The same comparison is chosen on both axes: pick a different one on the y axis.",
+                    icon=":material/info:")
+            return
         ra, rb = store[a], store[b]
         col = "log2FoldChange_shrunk" if (shr and "log2FoldChange_shrunk" in ra.table
                                           and "log2FoldChange_shrunk" in rb.table) else "log2FoldChange"
@@ -270,7 +274,7 @@ class CompareDE(Module):
                           lambda: S.ora_compare(tables, int(top)), section=SECTION,
                           title=f"Enrichment across comparisons ({lib})")
             else:
-                st.info("No enriched terms.")
+                st.info("No term is enriched with these settings. Try another gene set library, or loosen the cut-offs to include more genes.")
         self._gsea_compare(ws, store)
 
     def _gsea_compare(self, ws, store) -> None:

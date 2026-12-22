@@ -46,7 +46,7 @@ class ChromPeaks(Module):
 
     def _consensus(self, ws, cd) -> None:
         if cd.consensus is None:
-            st.info("No consensus peaks yet: load peak files or a consensus count table.", icon=":material/info:")
+            ui.note("No consensus peaks yet: add peak files or a consensus count table on the Import page.")
             return
         st.caption(CU.HELP["consensus"])
         t = peak_table(cd)
@@ -82,7 +82,7 @@ class ChromPeaks(Module):
                         key=CU.key(ws, "ov_mode"))
         if mode.startswith("Groups"):
             if not cd.peaks or cd.consensus is None:
-                st.info("Needs per-sample peak files.", icon=":material/info:")
+                ui.note("This plot compares the peaks of each sample, and only a combined table is loaded: add the peak file of each sample on the Import page.")
                 return
             reps = st.number_input("Found in at least this many replicates", 1, 10, 1, key=CU.key(ws, "ov_reps"))
             idsets = PK.group_peak_sets(cd.consensus, cd.peaks, groups, int(reps))
@@ -101,13 +101,13 @@ class ChromPeaks(Module):
                        "when one of the set's peaks overlaps it.")
         idsets = {k_: v for k_, v in idsets.items() if v}
         if len(idsets) < 2:
-            st.info("Fewer than two non-empty sets to compare.", icon=":material/info:")
+            st.info("At most one of these sets has regions, so there is nothing to compare. Pick other sets or loosen the settings.", icon=":material/info:")
             return
         k = CU.key(ws, "ov")
         inter = ui.upset_controls(f"{k}_up", CMP.intersections(idsets, 1, 500))
         sizes = {k_: len(v) for k_, v in idsets.items()}
         if inter.empty:
-            st.info("No regions left with these settings.", icon=":material/info:")
+            st.info("No regions are left with these settings: lower the minimum number of samples or pick other sets.", icon=":material/info:")
             return
         ev = ui.figure(ws, f"{k}_upset", P.upset(inter, sizes, "Peak overlaps (UpSet)", "regions"),
                        lambda: S.upset(inter, sizes, "Peak overlaps (UpSet)", "regions"), section=SECTION,
@@ -137,8 +137,8 @@ class ChromPeaks(Module):
     def _sets(self, ws, cd) -> None:
         saved = CU.store(ws, "peaksets")
         if not saved:
-            st.info("No saved peak sets yet. Save them from differential peaks (gained / lost), overlaps, signal "
-                    "clusters or any peak table.", icon=":material/info:")
+            ui.note("No saved peak sets yet. Save them from differential peaks (gained / lost), overlaps, signal "
+                    "clusters or any peak table.")
         else:
             rows = [{"Peak set": n, "Regions": len(p.regions), "From": p.source,
                      "Saved": f"{p.created:%Y-%m-%d %H:%M}"} for n, p in saved.items()]

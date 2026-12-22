@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from labseq import codegen, ui
+from labseq import codegen, trust, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
@@ -27,6 +27,8 @@ NUM = {
     "log2FoldChange_shrunk": st.column_config.NumberColumn("log2FC shrunk", format="%.2f",
                                                            help=ui.HELP["shrinkage"]),
     "lfcSE": st.column_config.NumberColumn(format="%.3f", help=ui.HELP["lfcSE"]),
+    "note": st.column_config.TextColumn("note", help="What to know about this row: few reads, signal in one group "
+                                        "only, or a single sample that makes the difference."),
     "stat": st.column_config.NumberColumn(format="%.2f", help=ui.HELP["stat"]),
 }
 
@@ -46,13 +48,14 @@ def guess_reference(levels: list[str]) -> int:
     return 0
 
 
-def de_table(res: DEResult) -> pd.DataFrame:
-    return res.table[[c for c in TABLE_COLS if c in res.table.columns]]
+def de_table(res: DEResult, notes: bool = False) -> pd.DataFrame:
+    t = res.table[[c for c in TABLE_COLS if c in res.table.columns]]
+    return t.assign(note=trust.row_notes(res)) if notes else t
 
 
 def run_and_store(ws: Workspace, s: DESettings) -> str:
     """Run one comparison with a progress bar and store it. Returns its name."""
-    counts = ws.active_counts()
+    counts = ws.test_counts()
     samples = ws.active_samples()
     res = ui.long_task(f"{ENGINES.get(s.engine, s.engine)}: {s.name}", run_de, counts, samples, s,
                        ws.counts.gene_names, estimate=60,
@@ -62,6 +65,10 @@ def run_and_store(ws: Workspace, s: DESettings) -> str:
         name += " [limma]"
     if ws.excluded:
         res.log.append("Samples left out: " + ", ".join(sorted(ws.excluded)) + ".")
+    if ws.raw_counts is not None:
+        res.log.append("Tested on the original counts, not the batch-corrected ones"
+                       + (f"; {', '.join(s.covariates)} is in the model." if s.covariates else
+                          ". The batch is not in the model: pick it under 'Account for'."))
     res.label = name
     ws.put("de", name, res)
     return name
@@ -74,8 +81,7 @@ class RnaseqDE(Module):
             return
         factors = ws.factor_columns()
         if not factors:
-            st.info("Fill in the sample sheet with at least one column of groups (Import data).",
-                    icon=":material/info:")
+            ui.note("Fill in the sample sheet with at least one column of groups (Import data).")
             return
         if ws.excluded:
             st.caption(f":material/block: Left out of new comparisons: {', '.join(sorted(ws.excluded))} "
@@ -130,9 +136,19 @@ class RnaseqDE(Module):
                 r2 = c[1].selectbox("Its reference", lv2, index=guess_reference(lv2), key=f"de_r2_{f2}")
                 t2 = c[2].selectbox("Its other level", [x for x in lv2 if x != r2], key=f"de_t2_{f2}")
             cov_opts = [f for f in factors if f not in (factor, f2)]
-            covs = st.multiselect("Account for (batch, donor, other factors)", cov_opts, key="de_covs",
+            fixed = ws.ui.get("corrected_batch") if ws.raw_counts is not None else None
+            covs = st.multiselect("Account for (batch, donor, other factors)", cov_opts,
+                                  default=[fixed] if fixed in cov_opts else None,
+                                  key="de_covs" + (f"_{fixed}" if fixed else ""),
                                   help="Added to the model before the tested factor, like ~ batch + condition. "
                                        "Use it for batches, sequencing runs, donors or litters.")
+            if ws.raw_counts is not None:
+                st.caption(":material/info: The batch-corrected counts are for PCA, heatmaps and co-expression. The "
+                           "test uses the original counts" + (f" with **{fixed}** in the model" if fixed in covs else "")
+                           + ": testing corrected counts gives p-values that are too small.")
+                if fixed in cov_opts and fixed not in covs:
+                    st.warning(f"**{fixed}** is not in the model, so its effect stays in this comparison. Add it above "
+                               "unless you left it out on purpose.", icon=":material/warning:")
             c = st.columns(4)
             alpha = c[0].number_input("Adjusted p-value cut-off", 0.0001, 0.5, 0.05, step=0.01, format="%.4f",
                                       key="de_alpha", help=ui.HELP["padj"])
@@ -223,10 +239,13 @@ class RnaseqDE(Module):
             st.rerun()
         st.caption(f"{ENGINES.get(s.engine, s.engine)} · {TESTS.get(s.test, s.test).split(' (')[0]} · model "
                    f"`{s.design}` · significant: adjusted p < {s.alpha:g} and |log2FC| ≥ {s.lfc_threshold:g}.")
+        trust.badge(res, "genes", key=f"de_{key}")
         with st.expander("Details", icon=":material/notes:"):
             for line in res.log:
                 st.write("- " + line)
-        ui.analysis_code(f"de_{key}", lambda: codegen.deseq(res, ws.counts.counts))
+        ui.analysis_code(f"de_{key}", lambda: codegen.deseq(res, ws.test_counts()
+                                                               if set(res.samples.index).isdisjoint(ws.excluded)
+                                                               else (ws.raw_counts or ws.counts).counts))
 
         names = ["Volcano", "MA plot", "Heatmap", "Gene table", "Gene plots", "Diagnostics"]
         if s.test == "lrt":
@@ -269,8 +288,9 @@ class RnaseqDE(Module):
             highlight = ui.gene_list_input(ws, f"{k}_hl", names, "Highlight")
             c = ui.opt_cols(3, side)
             lab_hl = c[0].toggle("Label highlighted genes", True, key=f"{k}_labhl",
-                                 help="Up to 200 genes are labelled.")
-            dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim")
+                                 help="Up to 200 genes are labelled. First pick genes to highlight.",
+                                 disabled=not (highlight or picks))
+            dim = c[1].toggle("Fade other genes", False, key=f"{k}_dim", disabled=not (highlight or picks))
         if picks:
             highlight = {**(highlight or {}), "Picked in table": picks}
         labels = ui.parse_list(st.session_state.get(lab_key, "")) + picks
@@ -398,7 +418,7 @@ class RnaseqDE(Module):
     # -------------------------------------------------------------- table
     def _table(self, ws: Workspace, res: DEResult, key: str) -> None:
         s = res.settings
-        t = de_table(res)
+        t = de_table(res, notes=True)
         with st.container(border=True):
             c = st.columns(4)
             pmax = c[0].number_input("Adjusted p below", 0.0, 1.0, float(s.alpha), 0.01, format="%.3f",
@@ -475,9 +495,9 @@ class RnaseqDE(Module):
                 self._gene_card(ws, res, gid)
                 ui.figure(ws, f"de_gene_{key}_{gid}",
                           P.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
-                                            padj_map.get(gid) if padj_map else None, pair),
+                                            padj_map.get(gid) if padj_map else None, pair, order),
                           lambda: S.gene_expression(res.normalized, gid, names[gid], res.samples, g_by, kind, log,
-                                                    padj_map.get(gid) if padj_map else None, pair),
+                                                    padj_map.get(gid) if padj_map else None, pair, order),
                           section=SECTION, title=f"{names[gid]} expression")
             ids = list(picks)
         else:

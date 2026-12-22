@@ -63,8 +63,8 @@ class ChromMotifs(Module):
         if cd is None:
             return
         if not cd.genome_fasta:
-            st.info("Motif analysis reads the DNA of the peaks: add the genome FASTA used by the pipeline on the "
-                    "Import page (e.g. genome.fa from the nf-core reference).", icon=":material/info:")
+            ui.note("Motif analysis reads the DNA of the peaks: add the genome FASTA used by the pipeline on the "
+                    "Import page (e.g. genome.fa from the nf-core reference).")
             return
         try:
             seqs = _sequences(cd.genome_fasta)
@@ -92,30 +92,32 @@ class ChromMotifs(Module):
             name, regions = CU.peak_set_picker(ws, f"{k}_set", "Peaks to test", default=saved[0] if saved else None,
                                                target=c[0])
             bg = c[1].selectbox("Compared with", ["GC-matched random genome regions", "All consensus peaks"],
-                                key=f"{k}_bg", help="All consensus peaks: what is special about these peaks among "
-                                                    "all peaks (e.g. gained vs all). Random regions: what is "
-                                                    "enriched in peaks in general.")
+                                key=f"{k}_bg", format_func=lambda n: CU.words(ws, n),
+                                help=CU.words(ws, "All consensus peaks: what is special about these peaks among all "
+                                                  "peaks (e.g. gained vs all); peaks with the same GC content are used, so that "
+                                                  "GC-rich motifs don't win just because of promoters. Random genome sequence: what is enriched "
+                                                  "in peaks in general."))
             c = st.columns(3)
             width = c[0].number_input("Width around the centre/summit (bp)", 50, 2000, 200, 50, key=f"{k}_w",
                                       help="HOMER uses 200 bp for transcription factors.")
             rel = c[1].slider("Match threshold (% of the best score)", 70, 95, 85, key=f"{k}_rel")
-            mx = c[2].number_input("At most peaks", 100, 20000, 2000, 100, key=f"{k}_max")
+            mx = c[2].number_input(CU.words(ws, "At most peaks"), 100, 20000, 2000, 100, key=f"{k}_max")
             go = st.button("Find motifs", type="primary", key=f"{k}_go", icon=":material/play_arrow:",
                            disabled=regions is None)
         if go and regions is not None:
             if len(regions) < 20:
-                st.info(f"'{name}' has only {len(regions)} peaks: too few for a meaningful motif test (at least 20, "
-                        "ideally hundreds).", icon=":material/info:")
+                st.info(CU.words(ws, f"'{name}' has only {len(regions)} peaks: too few for a meaningful motif test (at "
+                                     "least 20, ideally hundreds)."), icon=":material/info:")
             else:
                 background = cd.consensus if bg.startswith("All") and name != CU.ALL_PEAKS else None
                 if bg.startswith("All") and name == CU.ALL_PEAKS:
-                    st.caption("All peaks against all peaks makes no sense: random genomic regions are used.")
+                    st.caption(CU.words(ws, "All peaks against all peaks makes no sense: random genome sequence is used."))
                 try:
                     res = ui.long_task("Scanning motifs", MO.motif_enrichment, seqs, regions, motifs, int(width),
                                        background, 2, rel / 100, int(mx), 0, name, estimate=40)
                     res.settings["tax"] = tax
                     ws.put(ws.chrom_kind("motifs"), f"{name} ({tax})", res, settings={
-                        "peaks": f"{name} ({len(regions):,})", "compared with": bg, "width (bp)": int(width),
+                        "peaks": f"{CU.words(ws, name)} ({len(regions):,})", "compared with": bg, "width (bp)": int(width),
                         "match threshold (%)": int(rel), "at most peaks": int(mx), "motif collection": tax,
                         "motifs": len(motifs)})
                     st.session_state[f"{k}_res"] = f"{name} ({tax})"
@@ -136,7 +138,7 @@ class ChromMotifs(Module):
         by_label = {m.label: m for m in MO.motifs_for(None)}
         views = ["Dot plot", "Ranked with logos", "Volcano", "Across peak sets", "Position around summits",
                  "Similar motifs", "Footprints"]
-        view = st.segmented_control("Plot", views, default=views[0], key=f"{k}_view") or views[0]
+        view = st.selectbox("Plot", views, key=f"{k}_view", width=360)
         with ui.guarded(view):
             self._motif_view(ws, cd, seqs, res, by_label, view, k)
         cols = ["motif", "id", "family", "consensus", "pct_target", "pct_background", "fold", "pvalue", "padj"]
@@ -162,19 +164,19 @@ class ChromMotifs(Module):
         if view == "Dot plot":
             top = st.slider("Motifs shown", 5, 60, 20, key=f"{k}_top")
             show = t[t["fold"] > 1]
-            ui.figure(ws, f"{k}_dots", CP.motif_dots(show, top, f"Motifs in {res.name}"),
-                      lambda: CP.s_motif_dots(show, top, f"Motifs in {res.name}"), section=SECTION,
+            ui.figure(ws, f"{k}_dots", CP.motif_dots(show, top, f"Motifs in {CU.words(ws, res.name)}"),
+                      lambda: CP.s_motif_dots(show, top, f"Motifs in {CU.words(ws, res.name)}"), section=SECTION,
                       title=f"Motifs: {res.name}")
         elif view == "Ranked with logos":
             top = st.slider("Motifs shown", 5, 30, 12, key=f"{k}_rtop")
             logos = {lab: by_label[lab].counts for lab in t.index[:200] if lab in by_label}
-            ui.figure(ws, f"{k}_ranked", CP.motif_ranked(t, logos, top, f"Top motifs in {res.name}"),
-                      lambda: CP.s_motif_ranked(t, logos, top, f"Top motifs in {res.name}"), section=SECTION,
+            ui.figure(ws, f"{k}_ranked", CP.motif_ranked(t, logos, top, f"Top motifs in {CU.words(ws, res.name)}"),
+                      lambda: CP.s_motif_ranked(t, logos, top, f"Top motifs in {CU.words(ws, res.name)}"), section=SECTION,
                       title=f"Ranked motifs: {res.name}")
         elif view == "Volcano":
             n = st.slider("Labelled motifs", 0, 40, 12, key=f"{k}_vlab")
-            ui.figure(ws, f"{k}_volcano", CP.motif_volcano(t, n, title=f"Motifs in {res.name}"),
-                      lambda: CP.s_motif_volcano(t, n, title=f"Motifs in {res.name}"), section=SECTION,
+            ui.figure(ws, f"{k}_volcano", CP.motif_volcano(t, n, title=f"Motifs in {CU.words(ws, res.name)}"),
+                      lambda: CP.s_motif_volcano(t, n, title=f"Motifs in {CU.words(ws, res.name)}"), section=SECTION,
                       title=f"Motif volcano: {res.name}")
             st.caption("Right: more often in the peaks than in the background. Left: depleted.")
         elif view == "Across peak sets":
@@ -189,8 +191,8 @@ class ChromMotifs(Module):
     def _across_sets(self, ws, k) -> None:
         store = CU.store(ws, "motifs")
         if len(store) < 2:
-            st.info("Run the motif search on at least two peak sets (e.g. gained and lost peaks, or two "
-                       "comparisons) to compare them here.", icon=":material/info:")
+            st.info(CU.words(ws, "Run the motif search on at least two peak sets (e.g. gained and lost peaks, or two "
+                                 "comparisons) to compare them here."), icon=":material/info:")
             return
         pick = st.multiselect("Results to compare", list(store), default=list(store)[-4:], key=f"{k}_across")
         if len(pick) < 2:
@@ -213,12 +215,13 @@ class ChromMotifs(Module):
         m = m[~m.index.duplicated()]
         star = star[~star.index.duplicated()]
         center = col == "log2_fold"
+        title = CU.words(ws, "Motifs across peak sets")
         cbar = "log2 fold" if center else "-log10 padj"
         ui.figure(ws, f"{k}_across_heat",
-                  P.matrix_heatmap(m, "Motifs across peak sets", center, cbar, star, cluster_cols=True),
-                  lambda: S.matrix_heatmap(m, "Motifs across peak sets", center, cbar, star, cluster_cols=True),
-                  section=SECTION, title="Motifs across peak sets")
-        st.caption("\\* adjusted p < 0.05 in that peak set.")
+                  P.matrix_heatmap(m, title, center, cbar, star, cluster_cols=True),
+                  lambda: S.matrix_heatmap(m, title, center, cbar, star, cluster_cols=True),
+                  section=SECTION, title=title)
+        st.caption(CU.words(ws, "\\* adjusted p < 0.05 in that peak set."))
 
     def _positions(self, ws, cd, seqs, res, by_label, k) -> None:
         t = res.table
@@ -226,17 +229,18 @@ class ChromMotifs(Module):
         c = st.columns([3, 2, 1])
         mot = c[0].multiselect("Motifs", list(t.index[:100]), default=list(t.index[:2]), max_selections=6,
                                key=f"{k}_pos_m")
-        set_name = c[1].selectbox("Peaks", list(regs), index=list(regs).index(res.name) if res.name in regs else 0,
+        set_name = c[1].selectbox(CU.words(ws, "Peaks"), list(regs), format_func=lambda n: CU.words(ws, n),
+                                  index=list(regs).index(res.name) if res.name in regs else 0,
                                   key=f"{k}_pos_set")
         width = c[2].number_input("Window (bp)", 100, 2000, 400, 100, key=f"{k}_pos_w")
         regions = regs[set_name]
         if hasattr(regions, "table"):
             regions = regions.table
         if not mot or regions is None or not len(regions):
-            ui.problem("Pick at least one motif and a peak set.")
+            ui.problem(CU.words(ws, "Pick at least one motif and a peak set."))
             return
         if "summit_pos" not in regions.columns:
-            st.caption("These peaks have no summit position: distances are measured from the peak centre.")
+            st.caption(CU.words(ws, "These peaks have no summit position: distances are measured from the peak centre."))
         offs = {}
         for lab in mot:
             m = by_label.get(lab)
@@ -245,11 +249,13 @@ class ChromMotifs(Module):
             sites = MO.motif_sites(seqs, regions, m, res.settings.get("min_rel", 0.85), int(width), 5000)
             offs[lab.rsplit(" (", 1)[0]] = sites["offset"].to_numpy()
         if not any(len(v) for v in offs.values()):
-            ui.problem("No matches of these motifs were found in the peaks.")
+            ui.problem(CU.words(ws, "No matches of these motifs were found in the peaks. Try another motif, or a larger set of "
+                                    "peaks."))
             return
-        ui.figure(ws, f"{k}_pos", CP.motif_position(offs, int(width), 10, f"Motif position: {set_name}"),
-                  lambda: CP.s_motif_position(offs, int(width), 10, f"Motif position: {set_name}"),
-                  section=SECTION, title=f"Motif position: {set_name}")
+        title = f"Motif position: {CU.words(ws, set_name)}"
+        ui.figure(ws, f"{k}_pos", CP.motif_position(offs, int(width), 10, title),
+                  lambda: CP.s_motif_position(offs, int(width), 10, title),
+                  section=SECTION, title=title)
         st.caption("A sharp peak at 0 means the TF binds at the summit (it likely drives the peak); a flat line "
                    "means the motif is there by chance or binds elsewhere. " +
                    ", ".join(f"{n}: {len(v):,} matches" for n, v in offs.items()))
@@ -263,7 +269,8 @@ class ChromMotifs(Module):
                                "family.")
         top = [lab for lab in t[t["fold"] > 1].index[:n] if lab in by_label]
         if len(top) < 3:
-            ui.problem("Fewer than 3 enriched motifs: nothing to group.")
+            ui.problem("Fewer than 3 motifs are enriched, so there is nothing to group. "
+                       + CU.words(ws, "Run the search on more peaks to find more."))
             return
         sim = MO.similarity_matrix([by_label[x] for x in top])
         cl = MO.motif_clusters(sim, thr)
@@ -368,13 +375,16 @@ class ChromMotifs(Module):
         ui.figure(ws, f"{k}_fp", CP.footprint(data, w, f"{name} footprint ({n_sites:,} sites)"),
                   lambda: CP.s_footprint(data, w, f"{name} footprint ({n_sites:,} sites)"), section=SECTION,
                   title=f"Footprint: {name}")
+        st.caption(":orange[●] Tn5 prefers some DNA sequences, and this plot is not corrected for that: a dip can come "
+                   "from the motif's own sequence even where nothing is bound. The dip is convincing when it differs "
+                   "between groups at the same sites, or is missing for this motif in closed chromatin.")
         st.caption("Values are insertions per site relative to the outer flanks. Shallow data (under ~50 million "
                    "reads) gives noisy footprints; compare groups rather than reading single samples.")
 
     def _chromvar(self, ws, cd, seqs, motifs, tax) -> None:
         k = CU.key(ws, "cv")
         if cd.counts is None or cd.consensus is None:
-            st.info("TF activity per sample needs consensus peak counts.", icon=":material/info:")
+            ui.note("TF activity per sample needs read counts per peak: add the consensus count table or bigWig files on the Import page.")
             return
         if len(cd.counts) < 200:
             st.info(f"Only {len(cd.counts)} consensus peaks: chromVAR needs a few hundred or more to estimate "
@@ -404,7 +414,7 @@ class ChromMotifs(Module):
         if res is None:
             return
         if res.z.empty:
-            st.info("No motif matched at least 10 peaks.", icon=":material/info:")
+            st.info("No motif matched at least 10 peaks. Use a larger peak set.", icon=":material/info:")
             return
         samples = cd.samples
         ann = cd.factor_columns()[:1] or None
@@ -449,7 +459,7 @@ class ChromMotifs(Module):
             return
         levels = sorted(groups.unique())
         if len(levels) < 2:
-            ui.problem("Comparing groups needs at least two groups in the sample sheet.")
+            ui.problem("Comparing groups needs at least two groups in the sample sheet (Import page).")
         else:
             c = st.columns(2)
             ref = c[0].selectbox("Reference group", levels, key=f"{k}_ref")

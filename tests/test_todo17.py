@@ -132,11 +132,11 @@ def test_summary_heatmap_clustering(cluster):
     assert (zr is not None) == (cluster in ("rows", "both")) and (zc is not None) == (cluster in ("cols", "both"))
     assert sorted(mm.index) == sorted(m.index)
     for metric in ("euclidean", "correlation"):
-        fig = IP.clustered_lfc_heatmap(m, cluster=cluster, metric=metric)
+        fig = IP.change_heatmap(m, cluster=cluster, metric=metric)
         assert any(t.type == "heatmap" for t in fig.data)
-        IP.s_clustered_lfc_heatmap(m, cluster=cluster, metric=metric, method="complete")
+        IP.s_change_heatmap(m, cluster=cluster, metric=metric, method="complete")
     # two datasets: columns can still be ordered
-    IP.clustered_lfc_heatmap(m.iloc[:, :2], cluster="both")
+    IP.change_heatmap(m.iloc[:, :2], cluster="both")
 
 
 def _motif_table(n=40, seed=2):
@@ -234,7 +234,8 @@ def test_tf_network_views(layout):
         plt.close(f)
     m = IP.tf_target_matrix(e)
     assert m.shape == (4, e["gene"].nunique()) and m.notna().sum().sum() == len(e)
-    assert len(IP.tf_target_heatmap(e).data) == 1
+    strip, links = IP.tf_target_heatmap(e).data  # the genes' RNA change on top, the peaks per link below
+    assert len(strip.z) == 1 and np.nanmax(links.z) == e["n_peaks"].max()
     ch = IP.tf_chord(e)
     assert any("shared targets" in (t.hovertemplate or "") for t in ch.data)
     html = IP.network_html(e, layout, mods)
@@ -285,15 +286,15 @@ MODULE.render(workspace())
     assert not at.exception, at.exception
     assert len(calls) == 3  # ATAC, H3K27ac and methylation (motifs in DMRs)
     for v in I.Integrate.NET_VIEWS:
-        at.segmented_control(key="ig_net_view").set_value(v).run()
+        at.selectbox(key="ig_net_view").set_value(v).run()
         assert not at.exception, (v, at.exception)
-    at.segmented_control(key="ig_net_view").set_value("Network").run()
+    at.selectbox(key="ig_net_view").set_value("Network").run()
     for lay in ("hub", "ring"):
         at.selectbox(key="ig_net_layout").set_value(lay).run()
         assert not at.exception, at.exception
     at.selectbox(key="ig_net_focus").set_value("TF: Foxa2").run()
     assert not at.exception, at.exception
-    at.segmented_control(key="ig_net_tgt").set_value("up").run()
+    at.selectbox(key="ig_net_tgt").set_value("up").run()
     assert not at.exception, at.exception
     # a gene clicked in the network: its card appears, and the Gene cards tab switches to it
     gene = str(at.session_state["ig_gene"]) if "ig_gene" in at.session_state else ""

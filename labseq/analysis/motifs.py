@@ -226,6 +226,29 @@ def matched_background(src: Sequences, fg: list[str], n_per: int = 2, width: int
     return out
 
 
+def match_gc(fg: list[str], pool: list[str], n_per: int = 2, seed: int = 0) -> list[str]:
+    """The part of ``pool`` (each sequence at most once) with the GC distribution of ``fg``. Without this, any
+    GC-rich motif looks enriched when, say, the gained peaks hold more promoters than the others. As many sequences
+    as the pool allows while 95 % of the GC range of ``fg`` stays represented."""
+    if not pool:
+        return []
+    bins = np.linspace(0, 1, 21)
+    fb = np.clip(np.digitize(np.nan_to_num(gc_content(fg), nan=0.5), bins) - 1, 0, 19)
+    pb = np.clip(np.digitize(np.nan_to_num(gc_content(pool), nan=0.5), bins) - 1, 0, 19)
+    share = np.bincount(fb, minlength=20) / len(fg)
+    have = np.bincount(pb, minlength=20)
+    n = min(len(fg) * n_per, len(pool))
+    while n > 20 and np.minimum(share * n, have).sum() < 0.95 * n:
+        n = int(n * 0.95)
+    rng = np.random.default_rng(seed)
+    out: list[str] = []
+    for b in range(20):
+        take = min(int(round(share[b] * n)), int(have[b]))
+        if take:
+            out += [pool[i] for i in rng.choice(np.flatnonzero(pb == b), size=take, replace=False)]
+    return out
+
+
 # --------------------------------------------------------------------------- scanning
 
 
@@ -278,7 +301,9 @@ def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: fl
                 width: int | None = None, max_regions: int = 20000) -> pd.DataFrame:
     """Every match of ``motif`` in the regions: chrom, start, end, score (0-1 of the motif's range), the region
     and the offset of the site's centre from the region's centre/summit (for positional plots)."""
-    reg = regions.head(max_regions)
+    # region names can repeat (e.g. one row per summit): rows are looked up by position
+    names = regions.index[:max_regions]
+    reg = regions.head(max_regions).reset_index(drop=True)
     seqs, idx = region_sequences(src, reg, width)
     if not seqs:
         return pd.DataFrame(columns=["chrom", "start", "end", "score", "region", "offset"])
@@ -304,7 +329,7 @@ def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: fl
             a = int(r["start"])
             c = (int(r["start"]) + int(r["end"])) // 2
         st_ = a + off
-        rows.append((str(r["chrom"]), st_, st_ + w, float(rel[p_]), idx[k], st_ + w // 2 - c))
+        rows.append((str(r["chrom"]), st_, st_ + w, float(rel[p_]), names[idx[k]], st_ + w // 2 - c))
     return pd.DataFrame(rows, columns=["chrom", "start", "end", "score", "region", "offset"])
 
 
@@ -365,11 +390,12 @@ def motif_enrichment(src: Sequences, regions: pd.DataFrame, motifs: list[Motif],
     if not fg:
         raise ValueError("No sequences found for these regions in the genome FASTA (check chromosome names).")
     if background is not None and len(background):
-        bgr = background.drop(index=[i for i in reg.index if i in background.index], errors="ignore")
-        if len(bgr) > max_regions * n_bg:
-            bgr = bgr.sample(max_regions * n_bg, random_state=seed + 1)
+        bgr = background.drop(index=regions.index, errors="ignore")
+        if len(bgr) > max_regions * n_bg * 5:
+            bgr = bgr.sample(max_regions * n_bg * 5, random_state=seed + 1)
         bgs, _ = region_sequences(src, bgr, width)
-        how = "the other peaks"
+        bgs = match_gc(fg, bgs, n_bg, seed)
+        how = "the other peaks with the same GC content"
     else:
         bgs = matched_background(src, fg, n_bg, width or 200, seed, exclude=regions)
         how = "GC-matched random genomic regions"
@@ -380,10 +406,11 @@ def motif_enrichment(src: Sequences, regions: pd.DataFrame, motifs: list[Motif],
         if progress is not None:
             progress(0.05 + 0.9 * f, t)
 
+    gc = [float(np.nanmean(gc_content(x))) for x in (fg, bgs)]
     allh = best_hits(fg + bgs, motifs, min_rel, progress=prog)
     t = enrichment(allh[:len(fg)], allh[len(fg):], motifs)
     return MotifResult(name, t, len(fg), len(bgs), {"width": width, "background": how, "min_rel": min_rel,
-                                                     "motifs": len(motifs)})
+                                                     "motifs": len(motifs), "gc": gc})
 
 
 # --------------------------------------------------------------------------- chromVAR-style activity
