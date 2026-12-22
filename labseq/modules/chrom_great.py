@@ -35,6 +35,8 @@ class ChromGreat(Module):
             name, regions = CU.peak_set_picker(ws, f"{k}_set", "Peaks to test", default=saved[0] if saved else None,
                                                target=c[0])
             bgmode = c[1].selectbox("Compared with", ["The whole genome (GREAT)", "All consensus peaks"],
+                                    format_func={"The whole genome (GREAT)": "The genome, chromosomes with data (GREAT)",
+                                                 "All consensus peaks": "All consensus peaks"}.get,
                                     key=f"{k}_bg", help="All consensus peaks: which terms are special to this "
                                                         "subset of peaks (e.g. gained peaks).")
             c = st.columns(2)
@@ -55,10 +57,11 @@ class ChromGreat(Module):
                 st.info(f"'{name}' has only {len(regions)} regions: too few for a region-based test.",
                         icon=":material/info:")
             else:
+                covered = set(cd.consensus["chrom"].astype(str)) if cd.consensus is not None else None
                 bg = cd.consensus if bgmode.startswith("All") and name != CU.ALL_PEAKS else None
                 try:
                     res = ui.long_task("GREAT", GR.great, regions, cd.genes.genes, sets, chrom_sizes(cd), rule,
-                                       int(ext) * 1000, 3, 2000, name, lib, bg, estimate=15)
+                                       int(ext) * 1000, 3, 2000, name, lib, bg, covered, estimate=15)
                 except Exception as e:  # noqa: BLE001
                     st.info(f"The test could not be run: {e}", icon=":material/info:")
                     res = None

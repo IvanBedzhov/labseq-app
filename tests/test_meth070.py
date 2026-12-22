@@ -268,7 +268,7 @@ def test_expression_tabs_and_transposons():
         at.selectbox(key=key).set_value(v).run()
         assert not at.exception, (key, at.exception)
         assert "plot_te_x_heat" in _keys(at)
-    at.toggle(key="te_x_rel").set_value(True).run()
+    at.segmented_control(key="te_x_rel").set_value("relative").run()
     assert not at.exception, at.exception
     res = next(iter(ws.te["results"].values()))
     assert res.table["padj"].notna().sum() > 50

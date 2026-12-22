@@ -16,12 +16,14 @@ from labseq import meth_plots as MP
 from labseq import plots as P
 from labseq import static_plots as S
 from labseq.analysis import integrate as IG
+from labseq.analysis import methylation as MA
 from labseq.analysis import te as TE
 from labseq.core import methylation as ME
 from labseq.core import repeats as RP
 from labseq.core.io import InputError
 from labseq.core.registry import ALL_ASSAYS, Module
 from labseq.core.workspace import Workspace
+from labseq.modules import meth_import as MI
 
 SECTION = "Transposable elements"
 CLASS_COLORS = {"LINE": "#1f78b4", "SINE": "#33a02c", "LTR": "#e31a1c", "DNA": "#ff7f00", "Retroposon": "#6a3d9a"}
@@ -110,6 +112,13 @@ def _col_name(ws, dsid: str, comparison: str) -> str:
     if len(ws.datasets(a)) > 1:
         name += f" ({ws.describe(cd).removesuffix(' · example')[:24]})"
     return f"{name}: {comparison}"
+
+
+def _grey_few(t: pd.DataFrame, column: str, least: int):
+    """The table with the rows resting on fewer than ``least`` copies or peaks in grey."""
+    few = t[column] < least
+    return t.style.apply(lambda row: ["color: #9aa0a6" if few[row.name] else ""] * len(row), axis=1).format(
+        {c: ("{:.2e}" if c in ("pvalue", "padj") else "{:.2f}") for c in t.select_dtypes("float").columns}, na_rep="–")
 
 
 class Transposons(Module):
@@ -342,15 +351,15 @@ class Transposons(Module):
 
     # ------------------------------------------------------------------ peaks
     def _peaks(self, ws, rep: RP.Repeats) -> None:
-        st.caption("Do peaks fall in TEs more (or less) often than expected? Expected = the share of the genome "
-                   "each TE group covers (all peaks), or the share among all peaks (gained / lost peaks). "
+        st.caption("Do peaks fall in TEs more (or less) often than expected? Gained and lost peaks are "
+                   "compared with all peaks, which are equally easy to map. "
                    "Binomial test, peak centres.")
         dsets = [d for d in ws.datasets("all") if getattr(ws.chrom.get(d), "assay", "") != "meth"
                  and ws.chrom[d].consensus is not None]
         if not dsets:
             ui.problem("This tab needs peaks. Load a ChIP-seq, CUT&RUN or ATAC-seq dataset first.", what="No peaks")
             return
-        c = st.columns([2, 2, 2])
+        c = st.columns([2, 2, 2, 2])
         cur = ws.dataset_id() if ws.dataset_id() in dsets else dsets[0]  # the assay this page is opened from
         if st.session_state.get("te_pk_ds") not in dsets or st.session_state.get("_te_pk_assay") != ws.assay:
             st.session_state["te_pk_ds"] = cur
@@ -361,21 +370,34 @@ class Transposons(Module):
         which = ["All peaks"]
         if cde:
             rn = list(cde)[-1]
-            which += [f"Gained in {cde[rn].settings.target}", f"Lost in {cde[rn].settings.target}"]
+            which = [f"Gained in {cde[rn].settings.target}", f"Lost in {cde[rn].settings.target}", "All peaks"]
         what = c[1].selectbox("Which peaks", which, key="te_pk_which")
         with c[2]:
             level = _level_pick("te_pk_level")
+        every = what == "All peaks"
+        against = c[3].selectbox("Compared with", ["genome"] if every else ["peaks", "genome"], key=f"te_pk_bg_{every}",
+                                 format_func={"peaks": "All consensus peaks", "genome": "The genome"}.get,
+                                 help="The genome counts every copy, also those where reads cannot be placed. Many "
+                                      "repeats then look depleted for technical reasons.")
+        if against == "genome":
+            st.caption(":orange[●] Compared with the genome, repeats that are hard to map can look depleted for technical "
+                       "reasons." + (" Gained and lost peaks can be compared with all peaks instead." if every and cde
+                                     else ""))
         reg, bg = cd.consensus, None
         if what != "All peaks":
             r = cde[list(cde)[-1]]
             cl = IG.call(r.table["log2FoldChange"], r.table["padj"].fillna(1), r.settings.alpha,
                          r.settings.lfc_threshold)
             ids = cl.index[cl == ("up" if what.startswith("Gained") else "down")]
-            reg, bg = cd.consensus.loc[cd.consensus.index.intersection(ids)], cd.consensus
+            reg = cd.consensus.loc[cd.consensus.index.intersection(ids)]
+            bg = cd.consensus if against == "peaks" else None
+            if reg.empty:
+                ui.problem(f"The comparison has no peaks {what.lower()}.", what="Nothing to test")
+                return
         from labseq.core import chromatin as CH
 
         sizes = CH.data_chroms(cd) or None
-        ck = f"te_pk_{dsid}_{what}_{level}_{len(reg)}_{rep.source}"
+        ck = f"te_pk_{dsid}_{what}_{against}_{level}_{len(reg)}_{rep.source}"
         if ck not in ws.cache:
             ws.cache[ck] = TE.peak_enrichment(rep, reg, level, 5, sizes, bg)
         e = ws.cache[ck]
@@ -391,11 +413,15 @@ class Transposons(Module):
         if cde:
             r = cde[list(cde)[-1]]
             fc = TE.peak_te_fc(rep, r.table.join(cd.consensus[["chrom", "start", "end"]], how="left",
-                                                 rsuffix="_c") if "chrom" not in r.table else r.table, level)
+                                                 rsuffix="_c") if "chrom" not in r.table else r.table, level, 1)
             if len(fc):
                 st.markdown(f"**Mean change of the peaks in each TE group** ({r.settings.target} vs "
                             f"{r.settings.reference})")
-                st.dataframe(fc.sort_values("mean change").round(3), width="stretch", height=240)
+                least = st.number_input("Grey out below this many peaks", 1, 500, 10, key="te_pk_min",
+                                        help="Averages of a few peaks jump around.")
+                fc = fc.sort_values("mean change")
+                st.dataframe(_grey_few(pd.concat([fc[fc["regions"] >= least], fc[fc["regions"] < least]]), "regions",
+                                       int(least)), width="stretch", height=240)
         st.caption(MULTI_NOTE)
 
     # ------------------------------------------------------------------ methylation
@@ -409,6 +435,7 @@ class Transposons(Module):
         st.caption("Most TEs are heavily methylated, which keeps them silent; young L1 and IAP elements lose "
                    "methylation first when silencing fails (e.g. in Dnmt or Tet mutants, or in the early embryo). "
                    "Reads are pooled over all elements of a group.")
+        MI.shift_note(ws, md)
         c = st.columns([2, 2, 1])
         marks = md.marks()
         with c[0]:
@@ -416,26 +443,30 @@ class Transposons(Module):
         with c[1]:
             mark = st.radio("Mark", marks, format_func=ME.MARK_SHORT.get, horizontal=True, key="te_me_mark") \
                 if len(marks) > 1 else marks[0]
-        min_el = c[2].number_input("Elements at least", 5, 500, 20, 5, key="te_me_minel")
+        min_el = c[2].number_input("Copies at least", 5, 500, 20, 5, key="te_me_minel",
+                                   help="Copies with methylation data. Groups with fewer are left out of the plots and "
+                                        "grey in the table.")
         ck = f"te_me_{mds[0]}_{level}_{mark}_{min_el}_{rep.source}"
         if ck not in ws.cache:
             ws.cache[ck] = ui.long_task("Methylation per TE group", TE.meth_by_group, md, rep, mark, level, 5,
                                         int(min_el), estimate=15)
         d = ws.cache[ck]
         if d.empty:
-            ui.problem("No TE group has enough elements with methylation reads. Lower 'Elements at least', or use families instead of subfamilies.", what="No data")
+            ui.problem("No TE group has enough elements with methylation reads. Lower 'Copies at least', or use families instead of subfamilies.", what="No data")
             return
         g = d.groupby(["group", "class", "condition"], as_index=False)["pct"].mean()
         order = d.groupby("group")["elements"].max().sort_values(ascending=False).index[:25]
         feat = [x for x in RP.FEATURED if x in set(g["group"])]
         top = list(dict.fromkeys([*feat, *order]))[:25]
         g = g[g["group"].isin(top)]
-        g["group"] = pd.Categorical(g["group"], top, ordered=True)
+        n_of = d.groupby("group")["elements"].max()
+        named = {x: f"{x} ({n_of[x]:,})" for x in top}
+        g["group"] = pd.Categorical(g["group"].map(named), [named[x] for x in top], ordered=True)
         g = g.sort_values("group")
         title = f"{ME.MARK_SHORT[mark]} of TE {RP.plural(level)}"
         ui.figure(ws, f"te_me_bars_{mark}", MP.grouped_bars(g, "group", "pct", "condition", title, "% methylation"),
                   lambda: MP.s_grouped_bars(g, "group", "pct", "condition", title, "% methylation"),
-                  section=SECTION, title=title)
+                  section=SECTION, title=title, caption="In brackets: copies with methylation data.")
         groups = list(dict.fromkeys(md.samples["group"].astype(str)))
         if len(groups) >= 2:
             c = st.columns(2)
@@ -443,18 +474,32 @@ class Transposons(Module):
             tgt = c[1].selectbox("Test", [x for x in groups if x != ref], key="te_me_tgt")
             ck2 = f"te_md_{mds[0]}_{level}_{mark}_{ref}_{tgt}_{min_el}_{rep.source}"
             if ck2 not in ws.cache:
-                ws.cache[ck2] = TE.meth_diff_by_group(md, rep, mark, ref, tgt, level, int(min_el))
-            t = ws.cache[ck2]
+                every = TE.meth_diff_by_group(md, rep, mark, ref, tgt, level, 1)
+                ws.cache[ck2] = (TE.meth_diff_by_group(md, rep, mark, ref, tgt, level, int(min_el)),
+                                 every[every["elements"] < int(min_el)].assign(pvalue=np.nan, padj=np.nan),
+                                 MA.genome_change(md, mark, ref, tgt))
+            t, few, base = ws.cache[ck2]
+            t, few = (x.assign(delta_vs_genome=x["delta"] - base) for x in (t, few))
             if len(t):
                 t2 = t.copy()
                 t2["log2FoldChange"] = t2["delta"]
                 t2["gene_name"] = t2.index.astype(str)
                 ids = t2.index[t2.index.isin(feat)].tolist()
                 title = f"Δ{ME.MARK_SHORT[mark]} per TE {RP.LEVELS[level].lower()}: {tgt} vs {ref}"
-                ui.figure(ws, f"te_me_volc_{mark}", MP.dm_volcano(t2, 0.05, 5, title, labels=ids),
-                          lambda: MP.s_dm_volcano(t2, 0.05, 5, title, labels=ids), section=SECTION, title=title)
-                st.dataframe(t[["class", "elements", "delta", "pvalue", "padj"]].round(4), width="stretch",
-                             height=240)
+                big = abs(base) >= MI.SHIFT
+                rel = big and st.radio("Δ methylation", ["measured", "relative"], horizontal=True, key="te_me_rel",
+                                       format_func={"measured": "As measured",
+                                                    "relative": "Relative to the genome-wide change"}.get) == "relative"
+                kw = dict(labels=ids, shift=base if big else None, relative=rel)
+                ui.figure(ws, f"te_me_volc_{mark}", MP.dm_volcano(t2, 0.05, 5, title, **kw),
+                          lambda: MP.s_dm_volcano(t2, 0.05, 5, title, **kw), section=SECTION, title=title,
+                          caption=f"All CpGs together change by {base:+.1f} percentage points. The p-values test the "
+                                  "measured change.")
+                show = pd.concat([t, few])[["class", "elements", "delta", "delta_vs_genome", "pvalue", "padj"]]
+                st.dataframe(_grey_few(show.rename(columns={"elements": "copies"}), "copies", int(min_el)),
+                             width="stretch", height=240)
+                st.caption("delta: as measured. delta_vs_genome: minus the change of all CpGs together. Grey: fewer "
+                           "copies than the minimum above.")
         st.markdown("**Young vs old elements** (divergence from the consensus)")
         names = rep.groups("name").index.tolist()
         defaults = [x for x in ("L1Md_T", "L1Md_A", "L1Md_F", "IAPEz-int", "B1_Mm") if x in names]
@@ -479,8 +524,6 @@ class Transposons(Module):
             full = TE.element_regions(rep, pick, "name", full_length=True)
             full = full[full["chrom"].isin(set(md.cpg["chrom"].astype(str)))]
             if len(full) >= 5:
-                from labseq.analysis import methylation as MA
-
                 mp = MA.metaplot(md, full.head(5000), mark, True, 2000, 40, 3, strand=full.head(5000)["strand"])
                 t4 = f"{ME.MARK_SHORT[mark]} over full-length elements ({len(full):,})"
                 ui.figure(ws, f"te_me_meta_{mark}", MP.metaplot(mp, True, t4, start="5′", end="3′", flank="2 kb", smooth=3),
@@ -506,10 +549,12 @@ class Transposons(Module):
         least = c[3].number_input("At least regions", 1, 500, 10, key="te_x_min",
                                   help="Peaks in the TE's copies, or copies with methylation data, behind each value. "
                                        "Means of a few regions jump around; such cells are left grey.")
-        rel = st.toggle("Methylation relative to the whole genome", False, key="te_x_rel",
-                        help="Subtracts the change of all CpGs together. When one tissue has less methylation "
-                             "everywhere, every TE goes down with it; this shows which TEs change more or less than "
-                             "that.")
+        rel = st.segmented_control("Methylation", ["both", "measured", "relative"], default="both", key="te_x_rel",
+                                   format_func={"both": "Both", "measured": "As measured",
+                                                "relative": "Relative to the genome"}.get,
+                                   help="Relative: minus the change of all CpGs together. When one tissue has less "
+                                        "methylation everywhere, every TE goes down with it; this shows which TEs "
+                                        "change more or less than that.") or "both"
         cols = self._across_columns(ws, rep, level, rel)
         if not cols:
             ui.problem("Run a TE expression test (Expression tab), a peak comparison or a methylation comparison "
@@ -564,6 +609,11 @@ class Transposons(Module):
         out = pd.concat({"change": shown, "adjusted p": frames[0], "from": frames[1]}, axis=1)
         out.columns = [f"{b_} {a_}".replace("\n", " ") for a_, b_ in out.columns]
         ui.table_download(out.assign(**{"class": cls}).rename_axis("TE").reset_index(), "TEs across assays", "te_x_tbl")
+        with st.expander("Number of peaks or copies behind each value", icon=":material/tag:"):
+            num = pd.DataFrame({names[n_].replace("\n", " "): v["table"]["n"] for n_, v in cols.items()
+                                if v["table"]["n"].notna().any()}).reindex(m.index)
+            st.dataframe(num, width="stretch", height=240,
+                         column_config={x: st.column_config.NumberColumn(format="%d") for x in num})
         ids = P.selected_gene_ids(ev) if ev is not None else []
         if ids and ids[0] in m.index and st.session_state.get("te_x_last") != ids[0]:
             st.session_state["te_x_last"] = ids[0]
@@ -609,7 +659,7 @@ class Transposons(Module):
                 st.toast(f"Saved '{nm}'.", icon=":material/bookmark_added:")
 
     @staticmethod
-    def _across_columns(ws, rep: RP.Repeats, level: str, relative: bool) -> dict[str, dict]:
+    def _across_columns(ws, rep: RP.Repeats, level: str, show: str) -> dict[str, dict]:
         """One entry per comparison: ``table`` (value, padj, n by TE), unit, short assay name, comparison, kind."""
         cols: dict[str, dict] = {}
 
@@ -647,12 +697,15 @@ class Transposons(Module):
                     if ck not in ws.cache:
                         mark = cd.marks()[0]
                         ws.cache[ck] = (TE.meth_diff_by_group(cd, rep, mark, s.reference, s.target, level),
-                                        TE.genome_change(cd, mark, s.reference, s.target))
+                                        MA.genome_change(cd, mark, s.reference, s.target))
                     t, base = ws.cache[ck]
-                    d = pd.DataFrame({"value": t["delta"] - (base if relative else 0.0),
-                                      "padj": np.nan if relative else t["padj"], "n": t["elements"]})
-                    add(ck, d, "% methylation", rn, "meth", "{n} copies" + (f", genome {base:+.1f}%" if relative
-                                                                             else ""), short)
+                    for relative in (False, True):
+                        if show == ("measured" if relative else "relative"):
+                            continue
+                        d = pd.DataFrame({"value": t["delta"] - (base if relative else 0.0),
+                                          "padj": np.nan if relative else t["padj"], "n": t["elements"]})
+                        add(f"{ck}_{relative}", d, "% methylation", rn, "meth", "{n} copies" + (
+                            f", genome {base:+.1f}%" if relative else ""), short + (" vs genome" if relative else ""))
                     continue
                 if ck not in ws.cache:
                     tab = r.table

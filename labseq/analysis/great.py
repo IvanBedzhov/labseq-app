@@ -74,14 +74,17 @@ class GreatResult:
 def great(regions: pd.DataFrame, genes: pd.DataFrame, gene_sets: Mapping[str, list[str]],
           chrom_sizes: Mapping[str, int], rule: str = "basal_plus_ext", extension: int = 1_000_000,
           min_genes: int = 3, max_genes: int = 2000, name: str = "", library: str = "",
-          background: pd.DataFrame | None = None) -> GreatResult:
+          background: pd.DataFrame | None = None, chroms: set[str] | None = None) -> GreatResult:
     """Binomial test over genomic regions (GREAT) plus the hypergeometric test over genes.
 
     Without ``background`` the expected fraction of regions in a term's domains is the fraction of the
     genome they cover; with ``background`` regions (e.g. all consensus peaks) it is the fraction of background
-    regions falling there (a test of the peak subset against all peaks)."""
+    regions falling there (a test of the peak subset against all peaks). ``chroms``: the chromosomes the data cover;
+    the others count neither as genome nor as genes, or every term with genes on the covered ones looks enriched."""
     from scipy.stats import binom, hypergeom
 
+    if chroms:
+        genes = genes[genes["chrom"].astype(str).isin(chroms | set(regions["chrom"].astype(str)))]
     dom = regulatory_domains(genes, chrom_sizes, extension=extension, rule=rule)
     dom["sym"] = dom["gene_name"].astype(str).str.upper()
     links = region_genes(regions, dom)
@@ -122,7 +125,8 @@ def great(regions: pd.DataFrame, genes: pd.DataFrame, gene_sets: Mapping[str, li
     t["neg_log10_padj"] = -np.log10(t["binom_padj"].clip(lower=1e-300))
     t = t.sort_values("binom_p").set_index("term")
     return GreatResult(name, t, links, n, {"rule": rule, "library": library, "extension": extension,
-                                           "background": "peaks" if background is not None else "genome"})
+                                           "background": "peaks" if background is not None else "genome",
+                                           "chromosomes": sorted(dom["chrom"].astype(str).unique())})
 
 
 def as_ora_table(t: pd.DataFrame) -> pd.DataFrame:

@@ -746,8 +746,8 @@ def drop_broken_bigwigs(cd: ChromData) -> None:
                       "or not fully copied: copy them again from the server.")
 
 
-def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment: int | None = None
-            ) -> ChromData:
+def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment: int | None = None,
+            min_in_group: int = 2) -> ChromData:
     """Make sure there are consensus peaks (merged from the samples' peaks when no count table was given),
     counts on them (estimated from bigWigs when needed) and an annotation (nearest gene) when genes are known."""
     from labseq.analysis import peaks as PK
@@ -756,9 +756,11 @@ def prepare(cd: ChromData, min_samples: int = 1, rebuild: bool = False, fragment
     cd.fragment = fragment = fragment or cd.fragment
     drop_broken_bigwigs(cd)
     if (cd.consensus is None or rebuild) and cd.peaks:
-        cd.consensus = PK.consensus_peaks(cd.peaks, cd.samples, min_samples=min_samples)
+        cd.consensus = PK.consensus_peaks(cd.peaks, cd.samples, min_samples=min_samples, min_in_group=min_in_group)
+        rule = f"at least {min_in_group} replicates of one group" if min_in_group > 1 else (
+            f"at least {min_samples} samples" if min_samples > 1 else "any sample")
         cd.log.append(f"{len(cd.consensus):,} consensus peaks merged from {len(cd.peaks)} peak files "
-                      f"(found in >= {min_samples} sample(s)).")
+                      f"(found in {rule}).")
         # rebuilt peaks are numbered anew: counts of the old ones would sit on the wrong peaks
         if cd.counts is not None and (rebuild or not set(cd.consensus.index) <= set(cd.counts.index)):
             cd.counts = None

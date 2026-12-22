@@ -86,8 +86,9 @@ def width(df: pd.DataFrame) -> pd.Series:
 
 def consensus_peaks(peaks: Mapping[str, pd.DataFrame], samples: pd.DataFrame | None = None, group_col: str = "group",
                     min_samples: int = 1, min_in_group: int = 1) -> pd.DataFrame:
-    """Union of all samples' peaks, merged (like nf-core). Keeps peaks found in >= ``min_samples`` samples or
-    in >= ``min_in_group`` replicates of one group. Columns: chrom, start, end, n_samples, samples, groups."""
+    """Union of all samples' peaks, merged (like nf-core). Keeps peaks found in >= ``min_samples`` samples and
+    in >= ``min_in_group`` replicates of one group (all of them in a smaller group). Columns: chrom, start,
+    end, n_samples, samples, groups."""
     frames = [p[["chrom", "start", "end"]].assign(sample=s) for s, p in peaks.items() if len(p)]
     if not frames:
         return pd.DataFrame(columns=["chrom", "start", "end", "n_samples"])
@@ -102,10 +103,10 @@ def consensus_peaks(peaks: Mapping[str, pd.DataFrame], samples: pd.DataFrame | N
     if samples is not None and group_col in samples.columns:
         grp = samples[group_col].astype(str).reindex(present.columns)
         per_group = present.T.groupby(grp.values).sum().T
-        merged["groups"] = per_group.apply(lambda r: ",".join(per_group.columns[(r >= min_in_group).to_numpy()]),
-                                           axis=1)
+        ok = per_group >= grp.value_counts().reindex(per_group.columns).clip(upper=min_in_group)
+        merged["groups"] = ok.apply(lambda r: ",".join(ok.columns[r.to_numpy()]), axis=1)
         if min_in_group > 1:
-            keep &= (per_group >= min_in_group).any(axis=1)
+            keep &= ok.any(axis=1)
     return merged[keep]
 
 

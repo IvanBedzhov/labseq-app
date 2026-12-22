@@ -312,14 +312,6 @@ def meth_diff_by_group(md: ME.MethData, rep: Repeats, mark: str, ref: str, test:
     return t.sort_values("pvalue")
 
 
-def genome_change(md: ME.MethData, mark: str, ref: str, test: str, group_col: str = "group") -> float:
-    """Δ methylation (test − ref, percentage points) of all CpGs together: mean of the samples' overall levels."""
-    M, N, names = ME.mark_counts(md, mark, md.meth, md.cov)
-    pct = np.asarray(M, float).sum(axis=0) / np.maximum(np.asarray(N, float).sum(axis=0), 1) * 100
-    grp = md.samples.loc[names, group_col].astype(str).to_numpy()
-    return float(pct[grp == test].mean() - pct[grp == ref].mean())
-
-
 def age_table(md: ME.MethData, rep: Repeats, groups: list[str], mark: str, level: str = "name",
               min_cov: int = 5, bins=(0, 2, 4, 6, 8, 10, 15, 20, 30, 50)) -> pd.DataFrame:
     """% methylation per condition and divergence bin (younger = lower divergence) for the chosen TE groups."""

@@ -519,6 +519,31 @@ def ma_plot(table: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0, title: s
     return fig
 
 
+@ST.styled("ma", after=_tag)
+def untested_ma(table: pd.DataFrame, title: str = "", n_labels: int = 10) -> go.Figure:
+    """Fold change against mean count for a comparison without replicates: one colour, nothing is called changed."""
+    d = table.dropna(subset=["log2FoldChange"])
+    x = np.log10(d["baseMean"] + 1)
+    show = thin(d.assign(pvalue=1.0))
+    fig = go.Figure(go.Scattergl(
+        x=x[show.index], y=show["log2FoldChange"], mode="markers", text=show["gene_name"], showlegend=False,
+        marker=dict(size=_ps(5), color=ns(), opacity=_op(0.6)), customdata=show[["baseMean"]],
+        hovertemplate="<b>%{text}</b><br>log2FC %{y:.2f}<br>mean count %{customdata[0]:.0f}<br>not tested<extra></extra>"))
+    thin_note(fig, len(show), len(d))
+    lab = d.reindex(d["log2FoldChange"].abs().sort_values(ascending=False).index).head(n_labels)
+    if len(lab):
+        pos = scatter_labels(x[lab.index], lab["log2FoldChange"], list(lab["gene_name"]), x, d["log2FoldChange"])
+        for (i, row), (tx, ty) in zip(lab.iterrows(), pos, strict=True):
+            fig.add_annotation(x=x[i], y=row["log2FoldChange"], ax=tx, ay=ty, axref="x", ayref="y",
+                               text=row["gene_name"], showarrow=True, arrowhead=0, arrowwidth=0.7,
+                               arrowcolor=ST.faint(), bgcolor=ST.label_bg(),
+                               font=dict(size=ST.get().font_size * ST.get().label_size))
+    fig.add_hline(y=0, line=dict(color=ST.faint(), width=1))
+    fig.update_xaxes(title="log10 mean normalised count")
+    fig.update_yaxes(title="log2 fold change (not tested)")
+    return _layout(fig, titled("Fold changes", title), height=480)
+
+
 def selected_gene_ids(event) -> list[str]:
     """Gene IDs from a Streamlit plotly selection event (lasso, box or click) on volcano/MA/FC plots."""
     try:
@@ -1090,7 +1115,7 @@ def gene_concept_heatmap(m: pd.DataFrame, title: str = "", label_len: int = 50) 
 
 
 @ST.styled("gsea", after=_tag)
-def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int = 60) -> go.Figure:
+def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int = 60, fdr: float = 0.05) -> go.Figure:
     d = table.dropna(subset=["NES"])
     up_ = d[d["NES"] > 0].sort_values("fdr").head(top)
     dn = d[d["NES"] < 0].sort_values("fdr").head(top)
@@ -1098,10 +1123,10 @@ def gsea_bar(table: pd.DataFrame, top: int = 10, title: str = "", label_len: int
     fig = go.Figure(go.Bar(
         x=d["NES"], y=unique_labels(d["term"], label_len), orientation="h",
         marker_color=[up() if v > 0 else down() for v in d["NES"]],
-        marker_opacity=[1.0 if f < 0.25 else 0.4 for f in d["fdr"]],
+        marker_opacity=[1.0 if f < fdr else 0.4 for f in d["fdr"]],
         customdata=d["fdr"], hovertemplate="%{y}<br>NES %{x:.2f}<br>FDR %{customdata:.3f}<extra></extra>",
     ))
-    fig.update_xaxes(title="Normalised enrichment score (faded: FDR ≥ 0.25)")
+    fig.update_xaxes(title=f"Normalised enrichment score (faded: FDR ≥ {fdr:g})")
     return _layout(fig, titled("GSEA", title), height=max(360, 24 * len(d) + 120))
 
 
@@ -2062,7 +2087,7 @@ def module_trait_map(r: pd.DataFrame, p: pd.DataFrame, title: str = "Module-trai
     fig = go.Figure(go.Heatmap(z=r.values, x=list(r.columns), y=list(r.index), text=text.values,
                                texttemplate="%{text}", colorscale=ST.get().div_scale, zmid=0, zmin=-1, zmax=1,
                                colorbar=dict(title="r"), customdata=p.values,
-                               hovertemplate="%{y} · %{x}<br>r %{z:.2f}<br>p %{customdata:.2e}<extra></extra>"))
+                               hovertemplate="%{y} · %{x}<br>r %{z:.2f}<br>adjusted p %{customdata:.2e}<extra></extra>"))
     fig.update_yaxes(autorange="reversed")
     return _layout(fig, title, height=160 + 42 * len(r))
 
@@ -2112,7 +2137,7 @@ def kme_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: int 
 # --------------------------------------------------------------------------- GSEA across comparisons
 
 
-def nes_matrix(tables: Mapping[str, pd.DataFrame], top: int = 10, fdr: float = 0.25) -> tuple[pd.DataFrame,
+def nes_matrix(tables: Mapping[str, pd.DataFrame], top: int = 10, fdr: float = 0.05) -> tuple[pd.DataFrame,
                                                                                                 pd.DataFrame]:
     """NES and FDR of the gene sets that are among the ``top`` (by FDR, up and down) of any comparison."""
     terms: list[str] = []
@@ -2129,9 +2154,10 @@ def nes_matrix(tables: Mapping[str, pd.DataFrame], top: int = 10, fdr: float = 0
 
 
 @ST.styled("gsea", after=_tag)
-def nes_compare(tables: Mapping[str, pd.DataFrame], top: int = 10, title: str = "", label_len: int = 55) -> go.Figure:
+def nes_compare(tables: Mapping[str, pd.DataFrame], top: int = 10, title: str = "", label_len: int = 55,
+                fdr: float = 0.05) -> go.Figure:
     """Dot plot: gene sets x comparisons, colour = NES, size = -log10 FDR (empty = not tested)."""
-    nes, fd = nes_matrix(tables, top)
+    nes, fd = nes_matrix(tables, top, fdr)
     xs, ys, c, sz, txt = [], [], [], [], []
     lab = _by_term(nes.index, label_len)
     for term in nes.index:

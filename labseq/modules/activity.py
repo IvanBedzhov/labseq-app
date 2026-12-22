@@ -64,7 +64,8 @@ class Activity(Module):
                 def job():
                     net = load_network(kind, ORGS[org_label], upload)
                     m = A.match_network(net, res.table["gene_name"])
-                    tbl = A.contrast_activity(res.table.assign(stat=res.rank_stat()), m, int(min_n))
+                    tbl = A.contrast_activity(res.table.assign(stat=res.rank_stat()), m, int(min_n),
+                                              A.model_residuals(res))
                     smp = A.sample_activity(res.normalized, m, int(min_n))
                     return {"table": tbl, "samples": smp, "net": m, "n_edges": len(net), "kind": kind,
                             "organism": org_label, "min_targets": int(min_n)}
@@ -84,7 +85,11 @@ class Activity(Module):
             st.warning("No TF or pathway had enough targets in the data. Check the organism setting.")
             return
         st.caption(f"{len(tbl)} {'pathways' if kind == 'progeny' else 'sources'} with ≥ {int(min_n)} targets in "
-                   f"the data; {int((tbl['padj'] < 0.05).sum())} with adjusted p < 0.05.")
+                   f"the data; {int((tbl['padj'] < 0.05).sum())} with adjusted p < 0.05. "
+                   + ("The p-values account for targets that move together between your replicates."
+                      if "inflation" in tbl else
+                      "Without replicates (or in results from an older version) the p-values treat the targets as "
+                      "independent and are too small. Run again if you have replicates."))
         k = ui.slug(name)
         tk = f"act_tbl_{k}"
         picks = ui.table_picks(tk)
@@ -200,7 +205,8 @@ def _compare(self, ws: Workspace, res, r: dict, kind: str, org_label: str, min_n
     for n in names:
         ck = (n, kind, org_label, min_n, id(des[n]))
         if ck not in cache:
-            cache[ck] = A.contrast_activity(des[n].table.assign(stat=des[n].rank_stat()), r["net"], min_n).set_index("source")
+            cache[ck] = A.contrast_activity(des[n].table.assign(stat=des[n].rank_stat()), r["net"], min_n,
+                                            A.model_residuals(des[n])).set_index("source")
         cols[n] = cache[ck]
     score = pd.DataFrame({n: t["score"] for n, t in cols.items()})
     padj = pd.DataFrame({n: t["padj"] for n, t in cols.items()})
@@ -247,8 +253,9 @@ def _promoters(self, ws: Workspace, res) -> None:
                             help="Without it, only the promoter bases are downloaded from the public UCSC genome copy "
                                  "(once; then cached). Mouse promoters are read from mm39, human from hg38.",
                             placeholder="optional: /data/genomes/mm39.fa")
-    strict = c[1].select_slider("Match strictness", [0.75, 0.8, 0.85, 0.9, 0.95], 0.85, key="prm_rel",
-                                help="Minimum motif score relative to the best possible (0.85 like HOMER's default).")
+    strict = c[1].selectbox("Match strictness", list(MO.STRICTNESS), 1, format_func=MO.STRICTNESS.get, key="prm_cut",
+                            help="How often random DNA matches as well at one position. The same strictness holds for "
+                                 "every motif, short or long.")
     n_bg = c[2].number_input("Background genes", 500, 10000, 3000, 500, key="prm_bg",
                              help="Random genes that were tested but did not change.")
     sig = res.significant()
@@ -272,7 +279,7 @@ def _promoters(self, ws: Workspace, res) -> None:
             r.table = PR.tf_expression(r.table, res.table)
             ws.put("promoter_motifs", name, r, settings={
                 "comparison": res.name, "genes": f"{direction} ({len(target):,})", "organism": org,
-                "genome": build, "promoter": f"−{up} to +{down} bp around the TSS", "match strictness": float(strict),
+                "genome": build, "promoter": f"−{up} to +{down} bp around the TSS", "match strictness": MO.cut_text(strict),
                 "background genes": min(len(background), int(n_bg)), "motifs": len(motifs),
                 "genome FASTA": fasta.strip() or "downloaded promoter bases"})
         except Exception as e:  # noqa: BLE001

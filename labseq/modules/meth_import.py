@@ -52,6 +52,29 @@ def results(ws: Workspace) -> dict:
     return ws.store(ws.chrom_kind("cde"))
 
 
+SHIFT = 5.0  # percentage points between groups over all CpGs from which the pages warn
+
+
+def shift_note(ws: Workspace, md: ME.MethData, mark: str | None = None, ref: str = "", test: str = "") -> None:
+    """Say it when the groups differ in methylation everywhere: single regions then look more special than they are."""
+    from labseq.analysis import methylation as MA
+
+    mark = mark or md.marks()[0]
+    ck = f"chrom_{ws.dataset_id()}_glevels_{mark}_{id(md)}_{hash(tuple(md.samples['group'].astype(str)))}"
+    if ck not in ws.cache:
+        ws.cache[ck] = MA.genome_levels(md, mark)
+    lv = ws.cache[ck].dropna()
+    if ref in lv.index and test in lv.index:
+        lv = lv[[ref, test]]
+    if len(lv) < 2 or lv.max() - lv.min() < SHIFT:
+        return
+    lo, hi = lv.idxmin(), lv.idxmax()
+    st.warning(f"**{ME.MARK_SHORT.get(mark, mark)} differs everywhere, not only in single regions:** over all measured "
+               f"CpGs it is {lv[hi]:.0f}% in {hi} and {lv[lo]:.0f}% in {lo}. Most regions follow this shift. The "
+               "interesting ones change clearly more, less or in the other direction, so look at the change relative "
+               "to the genome too.", icon=":material/public:")
+
+
 def store_result(ws: Workspace, md: ME.MethData, res) -> str:
     """Keep a differential methylation result (also for the Integrate page and the genome browser): its regions
     join the dataset's region table (``consensus``)."""

@@ -348,6 +348,26 @@ def _legend_below(ax) -> None:
               fontsize=ST.get().export_font_size * 0.8, handletextpad=0.2, columnspacing=1.0)
 
 
+@ST.styled("ma", after=_finish)
+def untested_ma(table, title="", n_labels=10):
+    d = table.dropna(subset=["log2FoldChange"])
+    x = np.log10(d["baseMean"] + 1)
+    fig, ax = _subplots((4.2, 4))
+    show = P.thin(d.assign(pvalue=1.0)).index
+    ax.scatter(x[show], d.loc[show, "log2FoldChange"], s=_ps(5), c=P.ns(), alpha=_op(0.7), lw=0, rasterized=True)
+    ax.axhline(0, color="#999", lw=0.6)
+    ax.margins(0.08, 0.2)
+    ax.set_ylim(*ax.get_ylim())
+    lab = d.reindex(d["log2FoldChange"].abs().sort_values(ascending=False).index).head(n_labels)
+    label_points(fig, ax, x[lab.index], lab["log2FoldChange"], list(lab["gene_name"]), x, d["log2FoldChange"])
+    for t in ax.texts:  # the strongest changes lie on a dense line of dots
+        t.set_bbox(dict(facecolor="white", alpha=0.8, linewidth=0, pad=0.6))
+    ax.set_xlabel("log10 mean normalised count")
+    ax.set_ylabel("log2 fold change (not tested)")
+    _title(ax, P.titled("Fold changes", title))
+    return fig
+
+
 @ST.styled("volcano", after=_finish)
 def volcano(table, alpha=0.05, lfc=1.0, title="", n_labels=10, labels=None, highlight=None, label_highlight=True,
             dim_others=False, column="log2FoldChange"):
@@ -813,7 +833,7 @@ def gene_concept_heatmap(m, title="", label_len=50):
 
 
 @ST.styled("gsea", after=_finish)
-def gsea_bar(table, top=10, title="", label_len=60):
+def gsea_bar(table, top=10, title="", label_len=60, fdr=0.05):
     d = table.dropna(subset=["NES"])
     up_ = d[d["NES"] > 0].sort_values("fdr").head(top)
     dn = d[d["NES"] < 0].sort_values("fdr").head(top)
@@ -821,10 +841,10 @@ def gsea_bar(table, top=10, title="", label_len=60):
     fig, ax = _subplots((6, 0.26 * len(d) + 1.2))
     ax.barh(range(len(d)), d["NES"], color=[P.up() if v > 0 else P.down() for v in d["NES"]])
     for bar, f in zip(ax.patches, d["fdr"], strict=False):
-        bar.set_alpha(1.0 if f < 0.25 else 0.4)
+        bar.set_alpha(1.0 if f < fdr else 0.4)
     ax.set_yticks(range(len(d)), P.unique_labels(d["term"], label_len))
     ax.axvline(0, color="#333", lw=0.8)
-    ax.set_xlabel("NES (faded: FDR ≥ 0.25)")
+    ax.set_xlabel(f"NES (faded: FDR ≥ {fdr:g})")
     _title(ax, P.titled("GSEA", title))
     return fig
 
@@ -1640,8 +1660,8 @@ def kme_gs(df, module, trait, color, n_labels=10, title="", signed=True, highlig
 
 
 @ST.styled("gsea", after=_finish)
-def nes_compare(tables, top=10, title="", label_len=55):
-    nes, fd = P.nes_matrix(tables, top)
+def nes_compare(tables, top=10, title="", label_len=55, fdr=0.05):
+    nes, fd = P.nes_matrix(tables, top, fdr)
     fig, ax = _subplots((1.1 * nes.shape[1] + 3.6, 0.3 * len(nes) + 1.4))
     lim = max(1.0, float(np.nanmax(np.abs(nes.values)))) if nes.size and np.isfinite(nes.values).any() else 1.0
     sc = None

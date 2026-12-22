@@ -57,10 +57,17 @@ class EnrichGSEA(Module):
         t = r.table
         ui.analysis_code(f"gsea_{ui.slug(name)}", lambda: codegen.gsea(
             name, res.ranking(by=gene_key(res, sets)), sets, history.last_params(ws, "gsea", name)))
-        st.write(f"**{int((t['fdr'] < 0.25).sum())}** gene sets with FDR < 0.25 "
-                 f"({int(((t['fdr'] < 0.25) & (t['NES'] > 0)).sum())} up, "
-                 f"{int(((t['fdr'] < 0.25) & (t['NES'] < 0)).sum())} down in {res.settings.target}).")
         k = ui.slug(name)
+        c = st.columns([1, 3], vertical_alignment="center")
+        cut = float(c[0].selectbox("FDR below", [0.01, 0.05, 0.1, 0.25], 1, key=f"gsea_fdr_{k}",
+                                   help="0.25 was the usual cut-off for GSEA that shuffles samples. Here the genes "
+                                        "are shuffled, which needs a stricter one."))
+        sig = t[t["fdr"] < cut]
+        c[1].write(f"**{len(sig)}** gene sets with FDR < {cut:g} ({int((sig['NES'] > 0).sum())} up, "
+                   f"{int((sig['NES'] < 0).sum())} down in {res.settings.target}).")
+        c[1].caption("Genes of a set that always move together (ribosome, cell cycle, histones) can still pass by "
+                     "chance: with no real effect about 1 in 12 such sets had FDR < 0.05 in our simulation. Check the "
+                     "leading-edge heatmap before you build on one set.")
         c = st.columns([2, 1, 1])
         plot = c[0].selectbox("Plot", GSEA_PLOTS, key=f"gsea_plot_{k}")
         top = c[1].number_input("Terms (per direction)", 2, 40, 10, key=f"gsea_top_{k}")
@@ -74,7 +81,7 @@ class EnrichGSEA(Module):
         picks = ui.table_picks(tk)
         if picks and plot != "Enrichment plot" and st.session_state.get(f"{tk}_show", True):
             st.caption("Terms you clicked in the table are drawn as enrichment plots below the main plot.")
-        self._plot(ws, res, r, tt, plot, int(top), name, k, sets)
+        self._plot(ws, res, r, tt, plot, int(top), name, k, sets, cut)
         if picks:
             avail = [x for x in picks if x in r.curves][:8]
             if avail and plot != "Enrichment plot":
@@ -95,9 +102,10 @@ class EnrichGSEA(Module):
                                      "fdr": st.column_config.NumberColumn(format="%.3f"),
                                      "pvalue": st.column_config.NumberColumn(format="%.3f")})
 
-    def _plot(self, ws, res, r, t, plot, top, name, k, sets) -> None:
+    def _plot(self, ws, res, r, t, plot, top, name, k, sets, cut) -> None:
         if plot.startswith("Bar"):
-            ui.figure(ws, f"gsea_{k}", P.gsea_bar(t, top, name), lambda: S.gsea_bar(t, top, name),
+            ui.figure(ws, f"gsea_{k}", P.gsea_bar(t, top, name, fdr=cut),
+                      lambda: S.gsea_bar(t, top, name, fdr=cut),
                       section=SECTION, title=f"GSEA: {name}")
         elif plot == "Dot plot":
             ui.figure(ws, f"gsea_dot_{k}", P.gsea_dotplot(t, top, name), lambda: S.gsea_dotplot(t, top, name),
@@ -162,15 +170,15 @@ class EnrichGSEA(Module):
             pick = st.multiselect("Comparisons", list(others), default=list(others)[:6], key=f"gsea_cmp_{k}")
             tabs_ = {p_: others[p_] for p_ in pick}
             if len(tabs_) >= 1:
-                ui.figure(ws, f"gsea_cmp_{k}_{len(tabs_)}", P.nes_compare(tabs_, top),
-                          lambda: S.nes_compare(tabs_, top), section=SECTION, title=f"NES across comparisons: {lib}",
+                ui.figure(ws, f"gsea_cmp_{k}_{len(tabs_)}", P.nes_compare(tabs_, top, fdr=cut),
+                          lambda: S.nes_compare(tabs_, top, fdr=cut), section=SECTION, title=f"NES across comparisons: {lib}",
                           caption="Gene sets among the top up / down of any chosen comparison. Colour: NES; size: "
                                   "-log10 FDR.")
         elif plot.startswith("Enrichment map"):
             thr = st.slider("Link terms sharing at least (Jaccard)", 0.05, 0.8, 0.2, 0.05, key=f"gsea_thr_{k}")
-            sig = t[t["fdr"] < 0.25].sort_values("fdr").head(top * 3)
+            sig = t[t["fdr"] < cut].sort_values("fdr").head(top * 3)
             if len(sig) < 2:
-                st.info("Fewer than two gene sets with FDR < 0.25: nothing to connect.")
+                st.info(f"Fewer than two gene sets with FDR < {cut:g}: nothing to connect. Raise the cut-off above.")
                 return
             sim = T.similarity(T.term_genes(sig))
             pos = T.spring_layout(sim, threshold=thr)

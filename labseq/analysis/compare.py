@@ -72,6 +72,22 @@ def fc_table(a: pd.DataFrame, b: pd.DataFrame, alpha: float = 0.05, lfc: float =
     return m
 
 
+def shared_samples(a, b) -> dict[str, list[str]]:
+    """Samples used on both sides of the test in two comparisons: ``same`` (same role, e.g. one control group for
+    two treatments) and ``opposite`` (test group of one, reference of the other). Two fold changes that share a
+    group are correlated without any biology: about +0.5 (same role) or -0.5 (opposite)."""
+    def groups(r):
+        s = r.settings
+        if s.test != "wald" or s.factor not in r.samples:
+            return set(), set()
+        g = r.samples[s.factor].astype(str)
+        return set(g.index[g == str(s.reference)]), set(g.index[g == str(s.target)])
+
+    (ra, ta), (rb, tb) = groups(a), groups(b)
+    return {"same": sorted((ra & rb) | (ta & tb)), "opposite": sorted((ra & tb) | (ta & rb)),
+            "all": sorted((ra | ta) & (rb | tb)) if (ra | ta) == (rb | tb) and ra else []}
+
+
 def fc_correlation(m: pd.DataFrame) -> tuple[float, float]:
     """Pearson r on all genes and on genes significant in at least one comparison."""
     r_all = float(np.corrcoef(m["lfc_a"], m["lfc_b"])[0, 1]) if len(m) > 2 else float("nan")

@@ -1,5 +1,23 @@
 # What's new
 
+## 0.10.1 (December 2026)
+**Results that change.** The defaults of several pages are stricter or fairer. Please re-run these analyses if you used 0.10.0:
+- **TF and pathway activity**: the p-value takes into account that the targets of a TF move together. Far fewer false hits; the scores are the same.
+- **GSEA**: gene sets count as significant below FDR 0.05 (was 0.25). You can change it on the page.
+- **Co-expression**: the module-trait p-values are corrected for the number of modules and traits, with a warning below 15 samples.
+- **Motifs** (peaks, promoters, TF activity from ATAC, browser): a match must be one that random DNA gives in 1 of 10,000 positions. Before, long vague motifs matched almost every peak. *Match strictness* has a looser and a stricter choice. *Integrate* still uses its own cut-off.
+- **Consensus peaks**: a peak must be found in two replicates of one group. The old rules are on the Import page.
+- **GREAT** compares only with the chromosomes that have data.
+- **Methylation with expression** uses the average of the whole promoter of each gene. The most significant region is still a choice.
+- **Transposable elements in peaks**: gained or lost peaks compared with all peaks come first; the genome is a choice.
+
+**New**
+- **Differential peaks without replicates** gives fold changes, clearly marked as not tested, instead of stopping.
+- **Comparing two comparisons** warns when they share samples: the same control alone makes them look alike.
+- **Differential expression** points out a batch column that the model leaves out, with a button to add it.
+- **Genome-wide methylation shifts** are named at the top of the methylation pages, and regions and repeat families are shown as measured and relative to the shift.
+- **Repeat families** show how many copies or peaks each value rests on, and values below a minimum you set are grey.
+
 ## 0.10.0 (December 2026)
 **Results that change.** Please re-run these comparisons if you used 0.9.0:
 - **Spike-in normalisation** had no effect on differential peaks and TE tests. It does now.

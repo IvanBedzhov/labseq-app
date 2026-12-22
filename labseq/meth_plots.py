@@ -128,13 +128,21 @@ def _dm_classes(t: pd.DataFrame, alpha: float, delta: float) -> pd.Series:
                      index=t.index)
 
 
+def _delta_lim(d: pd.DataFrame, delta: float) -> float:
+    """Half the width of a volcano: the largest Δ with some room, at most the possible ±100."""
+    return float(min(105, max(d["delta"].abs().max() * 1.15, 2.5 * delta, 10))) if len(d) else 105.0
+
+
 @ST.styled("volcano", after=P._tag)
 def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title: str = "", n_labels: int = 10,
-               highlight: dict | None = None, labels: list[str] | None = None, dim_others: bool = False
-               ) -> go.Figure:
-    """Δ methylation (test − reference, percentage points) against −log10 p. ``highlight``: list name -> gene
+               highlight: dict | None = None, labels: list[str] | None = None, dim_others: bool = False,
+               shift: float | None = None, relative: bool = False) -> go.Figure:
+    """Δ methylation (test − reference, percentage points) against −log10 p. ``shift``: the genome-wide change, drawn
+    as a line; ``relative``: Δ after subtracting it (column ``delta_vs_genome``). ``highlight``: list name -> gene
     symbols (regions of those genes drawn on top in their own colour); ``labels``: extra genes to label."""
     d = t.dropna(subset=["pvalue", "delta"]).copy()
+    if relative:
+        d["delta"] = d["delta_vs_genome"]
     d["nlp"] = P.neg_log10_p(d["pvalue"])
     d["cls"] = _dm_classes(d, alpha, delta)
     s = ST.get()
@@ -154,8 +162,8 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
             ids=list(g.index.astype(str)), customdata=cd,
             marker=dict(color=P.ns() if dim_others and highlight else cols[cls], size=psize,
                         opacity=s.opacity * (0.4 if dim_others and highlight else 1)),
-            hovertemplate="<b>%{text}</b><br>%{customdata[0]:.0f} → %{customdata[1]:.0f} % (Δ %{x:+.1f})"
-                          "<br>padj %{customdata[2]:.2e}<extra></extra>"))
+            hovertemplate="<b>%{text}</b><br>%{customdata[0]:.0f} → %{customdata[1]:.0f} % (Δ " + ("vs genome " if relative else "")
+                          + "%{x:+.1f})<br>padj %{customdata[2]:.2e}<extra></extra>"))
     P.thin_note(fig, drawn, len(d))
     sym = d["gene_name"].astype(str).str.upper() if highlight or labels else None
     for i, (hn, genes) in enumerate((highlight or {}).items()):
@@ -170,7 +178,7 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
     if labels:
         top = pd.concat([top, d[sym.isin({x.upper() for x in labels})].nsmallest(50, "pvalue")])
         top = top[~top.index.duplicated()]
-    lim = float(min(105, max(d["delta"].abs().max() * 1.15, 2.5 * delta, 10))) if len(d) else 105.0
+    lim = _delta_lim(d, delta)
     lo_y, hi_y = (float(d["nlp"].min()), float(d["nlp"].max())) if len(d) else (0.0, 1.0)
     if len(top):  # labels kept apart from each other and from the dots (room above the top dots)
         texts = [str(x)[:24] for x in top["gene_name"]]
@@ -185,20 +193,28 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
         for x in (delta, -delta):
             fig.add_vline(x=x, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"{x:+g}",
                           annotation_position="top", annotation_yanchor="bottom", annotation_font=dict(size=10, color=ST.faint()))
+    if shift is not None and not relative:
+        fig.add_vline(x=shift, line=dict(color=s.colors[2 % len(s.colors)], dash="dash", width=1.5))
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", name=f"genome-wide change ({shift:+.0f})",
+                                 line=dict(color=s.colors[2 % len(s.colors)], dash="dash", width=1.5)))
     n0 = int((d["pvalue"] <= 0).sum())
     if n0:
         fig.add_annotation(xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom", yshift=2,
                            text=f"{n0:,} with p < 1e-300 drawn on the top line", showarrow=False,
                            font=dict(size=10, color=ST.faint()))
-    fig.update_xaxes(title="Δ methylation (percentage points)", range=[-lim, lim])
+    fig.update_xaxes(title="Δ methylation minus genome-wide change (points)" if relative else
+                     "Δ methylation (percentage points)", range=[-lim, lim])
     fig.update_yaxes(title="-log10 p-value", range=[lo_y - 0.03 * (hi_y - lo_y), hi_y + 0.06 * (hi_y - lo_y)])
     return P._layout(fig, P.titled("Volcano", title) if title else "Differential methylation", height=520,
                      dragmode="lasso")
 
 
 @ST.styled("volcano", after=S._finish)
-def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=None, labels=None, dim_others=False):
+def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=None, labels=None, dim_others=False,
+                 shift=None, relative=False):
     d = t.dropna(subset=["pvalue", "delta"]).copy()
+    if relative:
+        d["delta"] = d["delta_vs_genome"]
     d["nlp"] = P.neg_log10_p(d["pvalue"])
     d["cls"] = _dm_classes(d, alpha, delta)
     s = ST.get()
@@ -221,9 +237,11 @@ def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=Non
         top = top[~top.index.duplicated()]
     for x in (delta, -delta):
         ax.axvline(x, color="#999999", ls=":", lw=0.8)
-    ax.set_xlim(-105, 105)
+    if shift is not None and not relative:
+        ax.axvline(shift, color=s.colors[2 % len(s.colors)], ls="--", lw=1, label=f"genome-wide change ({shift:+.0f})")
+    ax.set_xlim(-_delta_lim(d, delta), _delta_lim(d, delta))
     S.label_points(fig, ax, top["delta"], top["nlp"], [str(g)[:24] for g in top["gene_name"]], d["delta"], d["nlp"], 0.9)
-    ax.set_xlabel("Δ methylation (percentage points)")
+    ax.set_xlabel("Δ methylation minus genome-wide change (points)" if relative else "Δ methylation (percentage points)")
     ax.set_ylabel("-log10 p-value")
     S._legend_below(ax)
     S._title(ax, title or "Differential methylation")
