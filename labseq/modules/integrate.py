@@ -529,6 +529,11 @@ class Integrate(Module):
 
     # ------------------------------------------------------------------ Overlaps
     @staticmethod
+    def _set_name(p: Pick, d: str) -> str:
+        """Name of one set of changes: up / down, for methylation hyper / hypo."""
+        return f"{p.label} " + ({"up": "hyper", "down": "hypo"}[d] if p.kind == "meth" else d)
+
+    @staticmethod
     def _set_colors(comb: Combined, names: list[str]) -> dict[str, str]:
         """One colour per dataset (assay), full shade for up, light shade for down."""
         style = ST.get()
@@ -538,14 +543,14 @@ class Integrate(Module):
             lab, _, d = n.rpartition(" ")
             i = labels.index(lab) if lab in labels else len(labels)
             base = style.colors[i % len(style.colors)]
-            out[n] = base if d == "up" else IP._mix(base, "#ffffff", 0.55)
+            out[n] = base if d in ("up", "hyper") else IP._mix(base, "#ffffff", 0.55)
         return out
 
     def _overlaps(self, ws, comb: Combined, setup) -> None:
         from labseq.analysis.compare import intersections
 
         if len(comb.chrom) >= 2:
-            sets = {f"{p.label} {d}": self._sig_regions(p, d) for p in comb.chrom for d in ("up", "down")}
+            sets = {self._set_name(p, d): self._sig_regions(p, d) for p in comb.chrom for d in ("up", "down")}
             sets = {k: v for k, v in sets.items() if len(v)}
             if len(sets) < 2:
                 ui.problem("Fewer than two sets of changed regions: loosen the cut-offs in the setup.")
@@ -559,17 +564,20 @@ class Integrate(Module):
                                lambda: S.upset(inter, sizes, tt, "regions", cols), section=SECTION, title=tt,
                                select=True,
                                caption="Regions of all datasets are merged where they overlap; each bar counts merged "
-                                       "regions changed in exactly that combination (dark = up, light = down). "
+                                       "regions changed in exactly that combination (dark = up, light = down; for "
+                                       "methylation hyper = more, hypo = less methylated). "
                                        "Click a bar to list its regions.")
                 self._save_intersection(ws, inter, union, comb, "regions", ev)
         if comb.table is not None and len(comb.table):
             calls = [c for c in comb.table.columns if c.endswith(" call")]
             sets = {}
+            by_label = {p.label: p for p in comb.picks}
             for c in calls:
                 for d in ("up", "down"):
                     s_ = set(comb.table.index[comb.table[c] == d])
                     if s_:
-                        sets[f"{c[:-5]} {d}"] = s_
+                        p = by_label.get(c[:-5])
+                        sets[self._set_name(p, d) if p else f"{c[:-5]} {d}"] = s_
             if len(sets) >= 2:
                 inter = ui.upset_controls("ig_up_gen", intersections(sets, 1, 500))
                 sizes = {k: len(v) for k, v in sets.items()}

@@ -7,6 +7,7 @@ arguments, used for SVG/PDF/PNG export. Colours, fonts and sizes come from the a
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 
 import numpy as np
@@ -704,12 +705,22 @@ def upset_order(inter: pd.DataFrame, min_size: int = 1, top: int = 40, sort: str
     d = inter[inter["size"] >= int(min_size)].sort_values(["size", "degree"], ascending=[False, True]).head(int(top))
     if sort == "degree":
         d = d.sort_values(["degree", "size"], ascending=[True, False])
-    return d.reset_index(drop=True)
+    d = d.reset_index(drop=True)
+    d.attrs["total"] = int(inter["size"].sum())
+    return d
 
 
 def _upset_colors(names: list[str], set_colors: Mapping[str, str] | None) -> list[str]:
     s = ST.get()
     return [(set_colors or {}).get(n) or s.colors[i % len(s.colors)] for i, n in enumerate(names)]
+
+
+def upset_note(inter: pd.DataFrame, names: list[str], unit: str, br: str = "<br>") -> str:
+    """What the bars add up to; ``inter.attrs['total']`` (set by :func:`upset_order`) counts the hidden bars too."""
+    shown = int(inter["size"].sum())
+    total = max(int(inter.attrs.get("total", shown)), shown)
+    n = f"{shown:,} of {total:,}{br}{unit} shown" if total > shown else f"{shown:,} {unit}"
+    return f"{len(names)} sets · {len(inter)} bars{br}{n}{br}bar = in exactly{br}these sets only"
 
 
 @ST.styled("compare", after=_tag)
@@ -755,20 +766,20 @@ def upset(inter: pd.DataFrame, set_sizes: Mapping[str, int], title: str = "", un
                          customdata=names, hovertemplate=f"%{{customdata}}: %{{x}} {unit}<extra></extra>",
                          showlegend=False), row=2, col=1)
     smax = max(set_sizes.values()) if set_sizes else 1
-    fig.update_xaxes(range=[smax * 1.45, 0], title="Set size", row=2, col=1)
+    fig.update_xaxes(range=[smax * 1.6, 0], title="Set size", nticks=3, tickangle=0, row=2, col=1)
     fig.update_yaxes(tickvals=list(range(len(names))), ticktext=names, range=[-0.6, len(names) - 0.4],
                      tickfont=dict(size=fs + 1), row=2, col=1)
-    fig.update_yaxes(showticklabels=False, showgrid=False, zeroline=False, row=2, col=2)
-    fig.update_xaxes(showticklabels=False, showgrid=False, zeroline=False, range=[-0.6, nb - 0.4], row=2, col=2)
-    fig.update_xaxes(showticklabels=False, row=1, col=2)
+    fig.update_yaxes(showticklabels=False, showgrid=False, zeroline=False, ticks="", row=2, col=2)
+    fig.update_xaxes(showticklabels=False, showgrid=False, zeroline=False, ticks="", range=[-0.6, nb - 0.4], row=2,
+                     col=2)
+    fig.update_xaxes(showticklabels=False, ticks="", row=1, col=2)
     fig.update_yaxes(title=f"{unit.capitalize()} in intersection", showticklabels=True, row=1, col=2)
     fig.update_yaxes(range=[0, float(inter["size"].max()) * 1.15], row=1)  # room for the bar labels
     fig.update_xaxes(visible=False, row=1, col=1)
     fig.update_yaxes(visible=False, row=1, col=1)
-    tot = int(inter["size"].sum())
-    fig.add_annotation(xref="x domain", yref="y domain", x=1, y=0.05, xanchor="right", yanchor="bottom",
-                       align="right", showarrow=False, font=dict(size=fs - 1, color=ST.faint()),
-                       text=f"{len(names)} sets · {nb} bars<br>{tot:,} {unit}<br>bar = in exactly<br>these sets only")
+    # paper coordinates: an axis without data has no domain to anchor to, and the note would land on the bars
+    fig.add_annotation(xref="paper", yref="paper", x=0, y=1, xanchor="left", yanchor="top", align="left",
+                       showarrow=False, font=dict(size=fs - 1, color=ST.faint()), text=upset_note(inter, names, unit))
     fig = _layout(fig, title or "Overlap between sets (UpSet)", height=max(460, 330 + 26 * len(names)))
     fig.update_layout(bargap=0.25)
     return fig
@@ -1140,6 +1151,24 @@ def gsea_ridge(table: pd.DataFrame, ranking: pd.Series, top: int = 10, title: st
 
 # --------------------------------------------------------------------------- generic pieces
 
+def _bottom_px(fig: go.Figure, font: float) -> int:
+    """Height in pixels of the names under a heatmap (slanted or upright), estimated from their length."""
+    need = 0.0
+    for name in [k for k in fig.layout.to_plotly_json() if k.startswith("xaxis")]:
+        ax = fig.layout[name]
+        if ax.visible is False or ax.showticklabels is False:
+            continue
+        labels = ax.ticktext
+        if labels is None:
+            labels = [v for t in fig.data if isinstance(t, go.Heatmap) and t.x is not None and
+                      (t.xaxis or "x") == name.replace("axis", "") for v in t.x if isinstance(v, str)]
+        size = float(ax.tickfont.size or font)
+        turn = abs(np.sin(np.radians(float(ax.tickangle)))) if ax.tickangle is not None else 1.0
+        longest = max((len(str(v)) for v in labels), default=0)
+        need = max(need, longest * size * 0.56 * turn + size * 1.2 + 8 + (size * 1.6 if ax.title.text else 0))
+    return int(need)
+
+
 def heat_side(fig: go.Figure, names_px: int = 0, legend_px: int = 0) -> go.Figure:
     """One place for the colour bar and the group legend of every heatmap: both in a column on the right, the
     colour bar on top and the legend (titled, e.g. Group / Direction) below it, so neither touches the title, the
@@ -1151,26 +1180,45 @@ def heat_side(fig: go.Figure, names_px: int = 0, legend_px: int = 0) -> go.Figur
     leg = [t for t in fig.data if isinstance(t, (go.Scatter, go.Scattergl)) and t.showlegend is not False and t.name]
     groups = {t.legendgroup or t.name for t in leg}
     legend_h = 22 * len(leg) + 24 * len({t.legendgrouptitle.text for t in leg if t.legendgrouptitle.text}) + 10
-    side = max(110, legend_px or 0, 150 if leg else 0)
+    font = fig.layout.legend.font.size or fig.layout.font.size or 12
+    titles = [t.legendgrouptitle.text for t in leg if t.legendgrouptitle.text]
+    leg_w = int(max([len(str(t.name)) * font * 0.52 + 42 for t in leg] +
+                    [len(re.sub("<[^>]+>", "", str(x))) * (font + 1) * 0.56 + 12 for x in titles], default=0))
+    cb_lines = [x for cb in bars for x in str(cb.title.text or "").split("<br>")]
+    cb_w = max([46] + [int(len(x) * font * 0.6) + 14 for x in cb_lines]) if bars else 0
+    side = max(legend_px or 0, leg_w, cb_w)
+    gap = 12  # between the plot (or its row names) and the column with colour bar and legend
     m = fig.layout.margin
     t_, b_ = max(int(m.t or 0), 70), max(int(m.b or 0), 50)
     h = int(fig.layout.height or 450)
+    under = _bottom_px(fig, font)  # room for the names under the plot: the plot area keeps its height
+    h, b_ = h + max(0, under - b_), max(b_, under)
     cb_px = 150 if leg else 220
     need = (cb_px + 20 if bars else 0) + (legend_h if leg else 0)
     if h - t_ - b_ < need:  # short heatmap (few rows): make it tall enough for the colour bar and legend
         h = need + t_ + b_
     ph = h - t_ - b_
+    # The bar's left side lines up with the legend below. Beside row names both are placed from the right edge (plotly
+    # counts xpad on both sides of the bar, which fits next to the names); without names both hang on the plot, and
+    # plotly adds their width to the margin
+    if names_px:
+        where = dict(xref="container", x=0.995, xanchor="right", xpad=max(4, side - cb_w))
+        room = names_px + gap + side + 4
+    else:
+        where = dict(xref="paper", x=1.0, xanchor="left", xpad=gap)
+        room = 10 if bars or leg else gap
     for cb in bars:
-        cb.update(xref="container", x=0.995, xanchor="right", yref="paper", y=1.0, yanchor="top",
-                          lenmode="pixels", len=min(cb_px, ph), thickness=14, outlinewidth=0)
-    # the legend is placed in pixels from the top of the figure: the plot area can still shrink later (automargin
-    # for long tick labels at the bottom), which would slide a paper-relative legend up into the colour bar
-    top = 1.0 - (t_ + (min(cb_px, ph) + 30 if bars else 0)) / h
-    fig.update_layout(legend=dict(orientation="v", xref="container", x=0.995, xanchor="right", yref="container",
-                                  y=top, yanchor="top", groupclick="toggleitem", tracegroupgap=8, title=None,
+        cb.update(**where, yref="paper", y=1.0, yanchor="top", ypad=0, lenmode="pixels", len=min(cb_px, ph), thickness=14, outlinewidth=0)
+    below = min(cb_px, ph) + 30 if bars else 0
+    if names_px:  # in pixels from the top of the figure
+        at = dict(xref="container", x=0.995, xanchor="right", yref="container", y=1.0 - (t_ + below) / h)
+    else:
+        at = dict(xref="paper", x=1.0, xanchor="left", yref="paper", y=1.0 - below / ph)
+    fig.update_layout(legend=dict(orientation="v", **at,
+                                  yanchor="top", groupclick="toggleitem", tracegroupgap=8, title=None,
                                   bgcolor="rgba(0,0,0,0)"),
                       showlegend=bool(leg) if groups else fig.layout.showlegend, height=h,
-                      margin=dict(r=int(names_px + side + 20), t=t_, b=b_))
+                      margin=dict(r=int(room), t=t_, b=b_))
     fig.update_yaxes(automargin=True)
     fig.update_xaxes(automargin=True)
     return fig
