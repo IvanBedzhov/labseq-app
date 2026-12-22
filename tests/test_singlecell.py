@@ -116,7 +116,7 @@ def test_nothing_is_found_where_nothing_was_changed(null):
 def test_ko_check_shares_and_cell_cycle(sim, sd, m):
     pb = A.pseudobulk(sd)
     _, t = A.ko_check(sd, pb, m, "Eomes")
-    assert "lost" in " ".join(t.loc["Primitive streak"].astype(str))
+    assert "lost" in " ".join(t.set_index("Cell type").loc["Primitive streak"].astype(str))
     s = A.share_test(A.composition(pb.cells), sd.groups(), "WT", "KO")
     assert s.loc["Nascent mesoderm", "padj"] < 0.05 and s.loc["Visceral endoderm", "padj"] > 0.05
     cc = A.cell_cycle(sd, avg(sd, m))
@@ -331,7 +331,9 @@ def ws(sim):
     d = C.load(C.scan(sim[0]))
     d.label, d.ko_gene = "sim", "Eomes"
     w.place(d, True)
+    before = w.assay
     yield w
+    w.assay = before  # the pages switch the shared workspace to single cell
     w.chrom.clear()
     w.results.clear()
     w.report.clear()
