@@ -261,3 +261,23 @@ def test_code_on_rna_peaks_and_te_pages():
     assert not at.exception, at.exception
     src = _open_code(at, "code_te_")
     assert "size_factors.tsv" in src and "TE group" in src
+
+
+def test_exported_methylation_heatmap_names_beside_the_strip():
+    """Gene names of the exported heatmap stand left of the hyper / hypo strip, not under it."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+
+    from labseq import meth_plots as MP
+
+    cols = ["a1", "a2", "b1", "b2"]
+    b = pd.DataFrame(np.linspace(5, 95, 40).reshape(10, 4), index=[f"Gene{i}" for i in range(10)], columns=cols)
+    split = pd.Series(["hyper"] * 5 + ["hypo"] * 5, index=b.index)
+    fig = MP.s_meth_heatmap(b, pd.Series(["a", "a", "b", "b"], index=cols), row_split=split)
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    strip = ax.transData.transform((-1.1, 0))[0]
+    names = [t for t in ax.get_yticklabels() if t.get_text()]
+    assert len(names) == 10 and max(t.get_window_extent().x1 for t in names) <= strip
+    plt.close(fig)

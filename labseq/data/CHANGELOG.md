@@ -16,6 +16,7 @@
 - **"Your genes" box in plain sight**: type or paste gene names above the *Integrate* heatmap and it shows exactly these genes. Before, the box was hidden in the *Genes* menu. The same box is now always visible on the heatmaps of differential expression, of several comparisons and of differential methylation. It says which names were not found; empty it to go back to the automatic choice.
 - **Label your genes** on *Integrate > FC vs FC* (new) and on the methylation scatter plots (was inside *Plot options*).
 - *Methylation profile heatmaps* can be split by genes you type, not only by a saved list.
+- Fixed: in the exported methylation heatmap the gene names were hidden under the hyper / hypo strip.
 
 ## 0.10.2 (December 2026)
 **Integrate: results that change.** Please combine your datasets again if you used an earlier version:

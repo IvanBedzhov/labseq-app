@@ -331,7 +331,7 @@ class MethDiff(Module):
         rs = rs.rename(index=ren) if rs is not None else None
         grp = res.samples["group"].astype(str)
         labels = None if lab == "auto" else lab == "show"
-        title = f"{self.HEAT_ROWS[rows]}: {res.name}"
+        title = f"{'Your genes' if mine else self.HEAT_ROWS[rows]}: {res.name}"
         kw = dict(scale=scale, cluster_rows=crow, cluster_cols=ccol and not means, means=means, row_split=rs,
                   labels=labels)
         ui.figure(ws, f"{key}_heat", MP.meth_heatmap(b, grp, title, **kw),
