@@ -245,7 +245,7 @@ def transition_grid(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.
                                             line=dict(width=0.5, color=ST.ink())),
         customdata=np.stack([d["n"], d["from"] + " → " + d["to"]], axis=-1),
         hovertemplate="%{y} → %{x}<br>%{customdata[0]:,} regions<extra>click to pick</extra>"))
-    fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-30)
+    fig.update_xaxes(title=f"State in {b}", categoryorder="array", categoryarray=cols, tickangle=-45)
     fig.update_yaxes(title=f"State in {a}", categoryorder="array", categoryarray=order[::-1])
     fig.update_layout(clickmode="event+select", dragmode="select")
     for nm, col in (("changed state", "#e6782a"), ("same state", "#b0b0b0")):

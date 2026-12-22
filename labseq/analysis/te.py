@@ -224,13 +224,19 @@ def peak_enrichment(rep: Repeats, regions: pd.DataFrame, level: str = "family", 
 
 
 def peak_te_fc(rep: Repeats, table: pd.DataFrame, level: str = "family", min_n: int = 5) -> pd.DataFrame:
-    """Mean log2 fold change of the peaks (or DMRs) that sit in each TE group."""
+    """Mean log2 fold change of the peaks (or DMRs) that sit in each TE group. ``padj``: do these peaks change
+    differently from all other peaks (Mann-Whitney test, Benjamini-Hochberg)?"""
     reg = table.dropna(subset=["log2FoldChange"])
     lab = rep.assign(reg, level)
     d = pd.DataFrame({"group": lab, "lfc": reg["log2FoldChange"]})
     d = d[d["group"] != ""]
     g = d.groupby("group")["lfc"].agg(["mean", "size"])
-    return g[g["size"] >= min_n].rename(columns={"mean": "mean change", "size": "regions"})
+    g = g[g["size"] >= min_n].rename(columns={"mean": "mean change", "size": "regions"})
+    allv, of = reg["log2FoldChange"].to_numpy(float), lab.to_numpy()
+    p = [stats.mannwhitneyu(allv[of == n], allv[of != n]).pvalue if (of != n).any() else np.nan for n in g.index]
+    g["pvalue"] = p
+    g["padj"] = MA.bh(np.asarray(p, float)) if len(p) else []
+    return g
 
 
 # --------------------------------------------------------------------------- methylation
@@ -304,6 +310,14 @@ def meth_diff_by_group(md: ME.MethData, rep: Repeats, mark: str, ref: str, test:
     t["class"] = cls.reindex(t.index)
     t["elements"] = n_el.reindex(t.index)
     return t.sort_values("pvalue")
+
+
+def genome_change(md: ME.MethData, mark: str, ref: str, test: str, group_col: str = "group") -> float:
+    """Δ methylation (test − ref, percentage points) of all CpGs together: mean of the samples' overall levels."""
+    M, N, names = ME.mark_counts(md, mark, md.meth, md.cov)
+    pct = np.asarray(M, float).sum(axis=0) / np.maximum(np.asarray(N, float).sum(axis=0), 1) * 100
+    grp = md.samples.loc[names, group_col].astype(str).to_numpy()
+    return float(pct[grp == test].mean() - pct[grp == ref].mean())
 
 
 def age_table(md: ME.MethData, rep: Repeats, groups: list[str], mark: str, level: str = "name",
