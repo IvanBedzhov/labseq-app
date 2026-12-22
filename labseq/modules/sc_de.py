@@ -104,7 +104,7 @@ class ScDE(Module):
             minc = c[2].number_input("Cells per replicate at least", 5, 500, A.MIN_CELLS, 5, key="scd_min",
                                      help="Replicates with fewer cells of a type are left out for that type.")
             shrink = c[3].selectbox("Fold-change shrinkage", ["none", "apeglm", "normal"], key="scd_shrink", help=ui.HELP["shrinkage"] + " Slower.")
-            cov = [x for x in sd.samples if x not in ("group", "cells") and sd.samples[x].astype(str).nunique() > 1]
+            cov = [x for x in sd.samples if x not in ("group", "cells") and 1 < sd.samples[x].astype(str).nunique() < len(sd.samples)]
             covs = st.multiselect("Account for", cov, key="scd_cov", help="For example the litter: WT and KO are then compared within litters. Each one "
                                   "costs replicates, so with 3 against 3 only add what matters.") if cov else []
             if st.button("Run", type="primary", key="scd_run", icon=":material/play_arrow:"):
@@ -212,7 +212,7 @@ class ScDE(Module):
         star = q.reindex(m.index).map(lambda v: "*" if v < s.alpha else "")
         kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m.notna().all().all()) and len(m) > 2)
         SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), section=SECTION, title="Fold changes across cell types",
-                  caption=f"* adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
+                  caption=f"Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
                           "have little power.")
         only = [t for t in types if n[t] == 1 and sd.ko_gene and str(sig[t]["gene_name"].iloc[0]).upper() == sd.ko_gene.upper()]
         if only:

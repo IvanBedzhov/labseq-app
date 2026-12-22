@@ -109,7 +109,7 @@ class ScImport(Module):
             st.info("Without a replicate column all plots work, but WT vs KO cannot be tested. Ask which cells come from which animal or embryo.",
                     icon=":material/info:")
         c = st.columns(2)
-        proj = c[0].segmented_control("What is this project about?", list(C.PROJECTS), format_func=C.PROJECTS.get, default="embryo",
+        proj = c[0].segmented_control("What is this project about?", list(C.PROJECTS), format_func=C.PROJECTS.get, default=C.guess_project(sc.obs, roles["condition"]),
                                       key=f"{k}_project", help="Decides which checks and which scores come first. You can change it later.")
         kc = C.guess_ko(C.text(sc.obs[roles["condition"]]).unique(), sc.slots[sc.values].genes) if roles["condition"] else ""
         ko = c[1].text_input("Which gene is knocked out? (optional)", kc, key=f"{k}_ko", placeholder="e.g. Eomes",

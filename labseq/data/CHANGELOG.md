@@ -10,6 +10,13 @@
 - p-values in the tables are easier to read (0.728 instead of 7.28e-1), and *Main findings* is called the same everywhere.
 - Fixed on every page: the letters on the PNG, SVG and PDF buttons were cut off beside a settings panel.
 
+**Single cell, tried on two published mouse datasets** (ageing ovary, 4 young and 4 old mice; *Col7a1* knockout skin, 2 WT and 2 KO)
+- Files from CELLxGENE: the **cell type and condition columns are found** by themselves. Before, a column of database codes or a score could be taken for the cell type.
+- WT and KO are read from the **sample names** (WT1, KO1) when the file has no condition column, and the younger or healthy group is chosen as the control.
+- No more false warning that a second name for the condition (for example age and stage) is mixed up with it.
+- The **project** (embryo, uterus, ageing) is suggested from the file, and the *Genes* page starts with a gene that is on in it.
+- Plots: a "0" in *Significant genes per cell type* stood on the wrong side, and long cell type names squeezed the cell-cycle bars.
+
 ## 0.12.0 (December 2026)
 **New: single-cell RNA-seq** (switch *Bulk / Single cell* at the top). For processed files from your facility.
 **This part is new, please check your results.** So far it was tested on made-up and simulated data, not on a real facility file. Compare a few genes and cell numbers with what you already know.

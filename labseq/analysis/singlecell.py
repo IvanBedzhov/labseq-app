@@ -150,7 +150,7 @@ def check_design(sd: SCData) -> list[Check]:
         if c in ("group", "cells") or two[c].astype(str).nunique() < 2:
             continue
         v, gg = two[c].astype(str), two["group"].astype(str)
-        if v.nunique() == len(two):
+        if v.nunique() == len(two) or _same_thing(c, sd.roles.get("condition"), v, gg):
             continue
         per = pd.crosstab(v, gg).gt(0)
         if (per.sum(axis=1) == 1).all():
@@ -191,6 +191,16 @@ _LITTER = re.compile(r"litter|dam|mother", re.I)
 _STAGE = re.compile(r"stage|^e\d|embryonic|day|dpc|time", re.I)
 _AGE = re.compile(r"^age|_age|months?|weeks?", re.I)
 _PREG = re.compile(r"estrous|oestrous|cycle_stage|pregnan|gestation|day|dpc", re.I)
+
+
+def _same_thing(c: str, condition: str | None, v: pd.Series, g: pd.Series) -> bool:
+    """The condition once more in other words (age 'old' and stage '9 months')? One value for one value, and both columns are about it."""
+    if not condition or v.nunique() != g.nunique() or not (pd.crosstab(v, g).gt(0).sum(axis=0) == 1).all():
+        return False
+    when = re.compile(r"^age|_age|months?|weeks?|stage", re.I)
+    what = re.compile(r"geno|condition|group|status|allele|disease|diagnosis", re.I)  # a treatment is a second factor, not a name
+    ageing = _AGE.search(condition) or when.search(condition)
+    return bool((ageing and when.search(c)) or (what.search(condition) and what.search(c)))
 
 
 def _is_genotype(c: str) -> bool:
