@@ -301,6 +301,10 @@ def stacked(share: pd.DataFrame, colors: dict[str, str], *, groups: pd.Series | 
     fig = _layout(fig, title, height=480, barmode="stack")
     fig.update_yaxes(title=ylab, range=[0, 100])
     fig.update_layout(legend=dict(title=legend, traceorder="normal"), bargap=0.15)
+    long = max((len(str(r)) for r in rows), default=0)
+    if groups is None and long > 6:  # names end at their bar and get the room they need, so the bars keep their height
+        fig.update_xaxes(tickangle=-45)
+        fig.update_layout(height=480 + max(0, int(5 * long) - 80))
     return fig
 
 

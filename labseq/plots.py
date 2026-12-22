@@ -1538,7 +1538,8 @@ def de_summary(summ: pd.DataFrame, title: str = "") -> go.Figure:
     fig = go.Figure()
     fig.add_trace(go.Bar(y=list(summ.index), x=summ["up"], name="Up", orientation="h", marker_color=up(),
                          text=summ["up"], textposition="outside"))
-    fig.add_trace(go.Bar(y=list(summ.index), x=-summ["down"], name="Down", orientation="h", marker_color=down(),
+    # a hair below 0 keeps the "0" of an empty bar on its own side
+    fig.add_trace(go.Bar(y=list(summ.index), x=-summ["down"].clip(lower=1e-9), name="Down", orientation="h", marker_color=down(),
                          text=summ["down"], textposition="outside", customdata=summ["down"],
                          hovertemplate="%{y}<br>%{customdata} down<extra></extra>"))
     fig.update_layout(barmode="relative")

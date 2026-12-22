@@ -39,10 +39,10 @@ _COUNTS = re.compile(r"count|soup|bender|decont|ambient|umi", re.I)
 # files keep the phase and scores under these names (Scanpy, Seurat)
 PHASE = re.compile(r"^(phase|cell_?cycle_?phase|cc_?phase)$", re.I)
 _NAME = {
-    "celltype": (r"cell_?type", r"cell_?label", r"annotation", r"celltypes?_.*", r"cluster_?name", r"lineage", r"cell_?ident",
+    "celltype": (r"^cell_?types?$", r"cell_?type", r"cell_?label", r"annotation", r"celltypes?_.*", r"cluster_?name", r"lineage", r"cell_?ident",
                  r"labels?$", r"leiden", r"louvain", r"clusters?$", r"seurat_clusters"),
     "condition": (r"^condition", r"genotype", r"^group$", r"treatment", r"^status", r"^geno", r"^ko", r"^age", r"^stage",
-                  r"diagnosis"),
+                  r"diagnosis", r"^disease$", r"^development_stage$"),
     "sample": (r"^sample", r"^replicate", r"^embryo", r"^mouse", r"^animal", r"^donor", r"^orig\.?ident", r"^rep$",
                r"^library", r"sample", r"^batch"),
 }
@@ -461,7 +461,10 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
     n = len(obs)
     size = {c: obs[c].nunique(dropna=True) for c in obs}
     cat = {c for c in obs if size[c] >= 1 and size[c] <= 200 and size[c] < n / 3
-           and not (pd.api.types.is_float_dtype(obs[c]) and size[c] > 30) and not PHASE.match(c)}
+           and not (pd.api.types.is_float_dtype(obs[c]) and size[c] > 30) and not PHASE.match(c)
+           and not is_code(c)}
+    # scores such as 'cell_type_whole_Keratinocyte' are numbers; only clusters may be numbered
+    named = {c for c in cat if not pd.api.types.is_float_dtype(obs[c]) and not pd.api.types.is_bool_dtype(obs[c])}
 
     def pick(role: str, ok) -> str | None:
         for pat in _NAME[role]:
@@ -471,7 +474,7 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
         return None
 
     out: dict[str, str | None] = {}
-    out["celltype"] = pick("celltype", lambda c: size[c] >= 2)
+    out["celltype"] = pick("celltype", lambda c: size[c] >= 2 and (c in named or bool(re.search(r"leiden|louvain|cluster", c, re.I))))
     out["condition"] = pick("condition", lambda c: 2 <= size[c] <= 12 and c != out["celltype"])
     cond = out["condition"]
 
@@ -678,12 +681,12 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     ccol = sd.roles.get("condition")
     cols = {}
     for c in sd.obs:
-        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or sd.holds(c) not in ("groups", "yes / no"):
+        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or sd.holds(c) not in ("groups", "yes / no") or is_code(c):
             continue
         t = pd.DataFrame({"s": s, "v": text(sd.obs[c]).reindex(s.index)}).drop_duplicates()
         if not t["s"].duplicated().any():
             cols[c] = t.set_index("s")["v"].reindex(order)
-    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else ""
+    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
     out["cells"] = s.value_counts().reindex(order).to_numpy()
     for c, v in cols.items():
         if c not in out:
@@ -691,10 +694,66 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     return out
 
 
-def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
-    """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
+def is_code(c: str) -> bool:
+    """Columns that CELLxGENE adds for computers: codes next to the column with the words, and flags."""
+    return c.lower().endswith("ontology_term_id") or c in ("is_primary_data", "observation_joinid")
+
+
+def guess_project(obs: pd.DataFrame, condition: str | None) -> str:
+    """What the file is about, from its tissue, stage and condition columns; the lab's embryos when nothing speaks against them."""
+    def words(pat: str) -> str:
+        return " ".join(str(x) for c in obs if re.search(pat, c, re.I) and not is_code(c) and obs[c].nunique() <= 200 for x in text(obs[c]).unique()).lower()
+
+    where = words(r"tissue|organ$|stage")
+    if re.search(r"embryo|gastrula|theiler|carnegie|blastocyst|\be\d{1,2}(\.\d+)?\b", where):
+        return "embryo"
+    if re.search(r"uter|endometri|decidua|implantation", where):
+        return "uterus"
+    if condition and (re.search(r"^age|_age$", condition, re.I) or re.search(r"\b(young|old|aged)\b", " ".join(text(obs[condition]).unique()), re.I)):
+        return "ageing"
+    return "other" if words(r"^tissue$|^organ$") else "embryo"
+
+
+def conditions_from_names(samples) -> list[str]:
+    """'WT' and 'KO' from sample names such as WT1, WT2, KO1, KO2, when no column says it; [] when the names do not show it."""
+    m = [re.fullmatch(r"(.*?[A-Za-z+\-/)])[\s_.-]*(?:rep|r|n|m|#)?[\s_.-]*\d+", str(x).strip()) for x in samples]
+    if not all(m):
+        return []
+    g = [x.group(1).rstrip(" _.-") if not x.group(1).endswith("/-") else x.group(1) for x in m]
+    n = pd.Series(g).value_counts()
+    return g if 2 <= len(n) <= 6 and n.max() >= 2 else []
+
+
+def control_first(levels: list[str]) -> int:
+    """Index of the control: WT, control and so on; else normal, healthy or young; else the youngest age."""
     from labseq.modules.rnaseq_de import guess_reference
 
+    i = guess_reference(levels)
+    if i or not levels or re.search(r"wt|wild|control|ctrl|untreated|vehicle|dmso", levels[0], re.I):
+        return i
+    for j, x in enumerate(levels):
+        if re.fullmatch(r"(normal|healthy|young|adult young|young adult)", x.strip(), re.I):
+            return j
+    ages = [re.fullmatch(r"\D{0,4}(\d+(?:\.\d+)?)[\s_-]*(?:m|w|d|mo|months?|weeks?|days?)\b.*", x.strip(), re.I) for x in levels]
+    return int(np.argmin([float(a.group(1)) for a in ages])) if all(ages) else i
+
+
+_KO = r"(?:c?ko|null|mutant|mut|knock-?out|del|-/-)"
+
+
+def guess_ko(conditions, gene_names) -> str:
+    """The knocked-out gene, when a condition is named after it (Eomes_KO, KO Eomes, Eomes-/-) and the file has that gene."""
+    have = {str(g).upper(): str(g) for g in gene_names}
+    for c in conditions:
+        c = str(c).strip()
+        m = re.fullmatch(rf"(.+?)[\s_.-]*{_KO}", c, re.I) or re.fullmatch(rf"{_KO}[\s_.-]+(.+)", c, re.I)
+        if m and m.group(1).upper() in have:
+            return have[m.group(1).upper()]
+    return ""
+
+
+def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
+    """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     sd.version += 1
     sd.samples = sample_table(sd) if table is None else table
     if "group" in sd.samples:
@@ -703,6 +762,6 @@ def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
         c = sd.column("condition")
         lv = [x for x in pd.unique(c) if x != ""] if c is not None else []
     if lv and (sd.reference not in lv or sd.target not in lv or sd.reference == sd.target):
-        i = guess_reference(lv)
+        i = control_first(lv)
         sd.reference = lv[i]
         sd.target = next((x for x in lv if x != sd.reference), "")

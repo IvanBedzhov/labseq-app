@@ -52,7 +52,7 @@ class ScResults(Module):
             return
         checks = [c for c in A.check_design(sd) if c.level != "good"]
         if checks:
-            sc_import.show_checks(checks)
+            sc_import.show_checks(checks, link=True)
         if not SU.can_compare(sd, "This page"):
             return
         f = collect(ws, sd)
@@ -63,11 +63,11 @@ class ScResults(Module):
             if "sc_de" in ui.PAGES:
                 c[1].page_link(ui.PAGES["sc_de"], label="Run it", icon=":material/arrow_forward:")
         strong, weak = ([x for x in f if x.strength == s] for s in ("strong", "weak"))
+        st.markdown(f"Compared: **{sd.target}** against **{sd.reference}**")
         c = st.columns(3)
         c[0].metric("Strong", len(strong), help="At least 3 replicates per condition, every replicate of one condition above every one of the other (for "
                     "genes: in at least half of them), at least 50 cells in each replicate, adjusted p below 0.05.")
         c[1].metric("Weak", len(weak), help="Something is missing; the reason is written next to it. Treat as a hint.")
-        c[2].metric("Compared", f"{sd.target} / {sd.reference}")
         if not f:
             st.info("Nothing stands out between the conditions with these data. That is a result too, but with few replicates only strong effects can be "
                     "found.", icon=":material/info:")
@@ -88,11 +88,9 @@ class ScResults(Module):
         t = table(f)
         with st.expander("As a table", icon=":material/table_rows:"):
             st.dataframe(t, hide_index=True, width="stretch")
-        c = st.columns([2, 2, 3])
-        with c[0]:
             ui.table_download(t, "main findings", "scr_dl", index=False)
         k = SU.key(ws, "findings")
-        if c[1].button("Update in report" if k in ws.report else "Add to report", key="scr_rep", icon=":material/add:"):
+        if st.button("Update in report" if k in ws.report else "Add to report", key="scr_rep", icon=":material/add:"):
             ws.add_to_report(k, ReportItem("Single cell", f"Main findings, {sd.target} against {sd.reference}", table=t, text="Each finding is marked strong "
                                            "or weak: number of replicates, whether they agree, number of cells, adjusted p-value."))
             st.rerun()

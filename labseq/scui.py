@@ -19,7 +19,7 @@ from labseq.core.workspace import Workspace
 BIG = 60_000  # cells from which calculations show the busy indicator with a Stop button
 MAX_PANELS = 6
 # shown until the pages have been tried on real files from a facility
-NEW = ("**Single cell is new, please check your results.** So far it was tested on made-up and simulated data only. Compare a few genes and cell "
+NEW = ("**Single cell is new, please check your results.** So far it was tested on made-up data and on two published mouse datasets. Compare a few genes and cell "
        "numbers with what you already know.")
 
 
@@ -49,6 +49,19 @@ def needs(ws: Workspace, new: bool = True) -> C.SCData | None:
 
 def dsid(ws: Workspace) -> str:
     return ws.dataset_id("scrna")
+
+
+def versus(sd: C.SCData | None) -> str:
+    """'KO vs WT' with the names the file uses."""
+    return f"{sd.target} vs {sd.reference}" if sd is not None and sd.target and sd.reference else "WT vs KO"
+
+
+def p_col(label: str | None = None, **kw):
+    """A p-value column with three digits that count: 0.728 instead of 7.28e-1."""
+    return st.column_config.NumberColumn(label, format="%.3g", **kw)
+
+
+TYPE_COL = {"_index": st.column_config.Column("Cell type")}
 
 
 def key(ws: Workspace, *parts) -> str:
@@ -100,9 +113,9 @@ def can_compare(sd: C.SCData, what: str = "This comparison") -> bool:
     """Two conditions with replicates? Otherwise a note that says what is missing."""
     if not has_samples(sd):
         ui.note(f"{what} needs to know which animal or embryo each cell comes from. The file has no such column yet: pick or make one "
-                "on the Import page.")
+                "on the Open .h5ad page.")
     elif not (sd.reference and sd.target):
-        ui.note(f"{what} needs two conditions (for example WT and KO). Fill in the condition of each replicate on the Import page.")
+        ui.note(f"{what} needs two conditions (for example WT and KO). Fill in the condition of each replicate on the Open .h5ad page.")
     else:
         return True
     if "sc_import" in ui.PAGES:
@@ -300,8 +313,11 @@ def gene_box(ws: Workspace, sd: C.SCData, label: str = "Gene", default: str = ""
 def first_gene(sd: C.SCData) -> str:
     if sd.ko_gene:
         return sd.ko_gene
-    have = set(sd.gene_names.astype(str))
-    return next((g for g in ("T", "Pou5f1", "Pgr", "Ptprc", "POU5F1", "PTPRC", "Actb", "ACTB") if g in have), str(sd.gene_names.iloc[0]))
+    ids = {str(v): k for k, v in sd.gene_names[::-1].items()}
+    own = {"embryo": ("T", "Pou5f1"), "diapause": ("Pou5f1",), "uterus": ("Pgr", "Esr1")}.get(sd.project, ())
+    names = [g for g in (*own, "Ptprc", "Col1a1", "Epcam", "Actb") for g in (g, g.upper()) if g in ids]
+    seen = (g for g in names if (sd.expr(ids[g]) > 0).mean() > 0.01)  # a gene that is off everywhere is no start
+    return next(seen, names[0] if names else str(sd.gene_names.iloc[0]))
 
 
 def close_names(sd: C.SCData, g: str, n: int = 4) -> list[str]:

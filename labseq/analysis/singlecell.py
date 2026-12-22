@@ -150,7 +150,7 @@ def check_design(sd: SCData) -> list[Check]:
         if c in ("group", "cells") or two[c].astype(str).nunique() < 2:
             continue
         v, gg = two[c].astype(str), two["group"].astype(str)
-        if v.nunique() == len(two):
+        if v.nunique() == len(two) or _same_thing(c, sd.roles.get("condition"), v, gg):
             continue
         per = pd.crosstab(v, gg).gt(0)
         if (per.sum(axis=1) == 1).all():
@@ -166,14 +166,14 @@ def check_design(sd: SCData) -> list[Check]:
     if sd.project in ("embryo", "diapause"):
         if lit is None:
             out.append(Check("care", "The litter of each embryo is not in the file. Embryos of one litter resemble each other: if "
-                                     "all WT come from one litter and all KO from another, that alone can look like an effect. "
+                                     f"all {sd.reference} come from one litter and all {sd.target} from another, that alone can look like an effect. "
                                      "Add a 'litter' column under 'Samples & conditions'."))
         elif (k := 1 if lit in same else two[lit].astype(str).nunique()) < max(2, low) and low >= 2:
             out.append(Check("care", f"The embryos come from {k} litter(s). Embryos of one litter are "
                                      "not fully independent."))
         if not any(_STAGE.search(c) for c in known):
-            out.append(Check("care", "The stage is not in the file. A KO that develops more slowly looks different in many "
-                                     "genes: check that WT and KO have the same stage."))
+            out.append(Check("care", "The stage is not in the file. Embryos that develop more slowly look different in many "
+                                     f"genes: check that {sd.reference} and {sd.target} have the same stage."))
     if sd.project == "ageing" and not any(_AGE.search(c) for c in known) and sd.roles.get("condition") and not _AGE.search(
             sd.roles["condition"]):
         out.append(Check("care", "The age of the animals is not in the file. Add an 'age' column under 'Samples & conditions'."))
@@ -191,6 +191,16 @@ _LITTER = re.compile(r"litter|dam|mother", re.I)
 _STAGE = re.compile(r"stage|^e\d|embryonic|day|dpc|time", re.I)
 _AGE = re.compile(r"^age|_age|months?|weeks?", re.I)
 _PREG = re.compile(r"estrous|oestrous|cycle_stage|pregnan|gestation|day|dpc", re.I)
+
+
+def _same_thing(c: str, condition: str | None, v: pd.Series, g: pd.Series) -> bool:
+    """The condition once more in other words (age 'old' and stage '9 months')? One value for one value, and both columns are about it."""
+    if not condition or v.nunique() != g.nunique() or not (pd.crosstab(v, g).gt(0).sum(axis=0) == 1).all():
+        return False
+    when = re.compile(r"^age|_age|months?|weeks?|stage", re.I)
+    what = re.compile(r"geno|condition|group|status|allele|disease|diagnosis", re.I)  # a treatment is a second factor, not a name
+    ageing = _AGE.search(condition) or when.search(condition)
+    return bool((ageing and when.search(c)) or (what.search(condition) and what.search(c)))
 
 
 def _is_genotype(c: str) -> bool:

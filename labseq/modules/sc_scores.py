@@ -256,7 +256,7 @@ class ScScores(Module):
             plot, box, _side = ui.plot_with_settings(mk)
             with box:
                 m = SU.map_controls(ws, sd, mk)
-                same = st.toggle("Same colour scale in every panel", True, key=f"{mk}_same", disabled=not m["by"])
+                same = not m["by"] or st.toggle("Same colour scale in every panel", True, key=f"{mk}_same")
             ix, xy, extra = SU.map_cells(sd, m, mask)
             kw = dict(title=sset.name, bar="Score", center=True, same_scale=same, **extra, **m["args"])
             with plot:
@@ -283,10 +283,10 @@ class ScScores(Module):
         kw = dict(title=f"{sset.name}, mean of each replicate", ylab="Score", notes=SU.test_notes(t, types), zero=False)
         SU.figure(ws, f"score_{k}_dots", SP.replicate_dots(*b, **kw), lambda: SP.s_replicate_dots(*b, **kw), section=SECTION, title=f"{sset.name}: test",
                   caption=f"One dot per replicate. q: t-test on the replicates, adjusted over the cell types. {src}")
-        st.dataframe(t, width="stretch", column_config={
+        st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {
             sd.reference: st.column_config.NumberColumn(format="%.3f"), sd.target: st.column_config.NumberColumn(format="%.3f"),
-            "difference": st.column_config.NumberColumn(format="%.3f"), "pvalue": st.column_config.NumberColumn(format="%.2e"),
-            "padj": st.column_config.NumberColumn("q", format="%.2e"),
+            "difference": st.column_config.NumberColumn(format="%.3f"), "pvalue": SU.p_col("p-value"),
+            "padj": SU.p_col("q"),
             "random": st.column_config.NumberColumn("random sets as big", format="%.3f", help="Share of random gene sets (same size, same expression) whose "
                                                     "difference is at least as big. Above 0.05: random genes change as much, so the score says little."),
             "times_random": st.column_config.NumberColumn("× random", format="%.1f", help="Difference in units of the spread of random sets"),
@@ -298,16 +298,17 @@ class ScScores(Module):
                     icon=":material/info:")
         kind = ws.chrom_kind("scscore", SU.dsid(ws))
         have = ws.results.get(kind, {})
-        if k != "ready" and st.button("Update on the Results page" if sset.name in have else "Add to the Results page", key=f"scs_{k}_keep",
+        if k != "ready" and st.button("Update in Main findings" if sset.name in have else "Add to Main findings", key=f"scs_{k}_keep",
                                       icon=":material/add:"):
             ws.put(kind, sset.name, A.ScoreResult(sset, reps, t, sd.reference, sd.target, {"score": sset.name, "source": sset.source, "genes": sset.found}))
-            st.toast("Added to the Results page.")
+            st.toast("Added to Main findings.")
 
 
 def _share_cols(sd) -> dict:
-    return {sd.reference: st.column_config.NumberColumn(f"{sd.reference} %", format="%.1f"), sd.target: st.column_config.NumberColumn(f"{sd.target} %", format="%.1f"),
+    return SU.TYPE_COL | {
+            sd.reference: st.column_config.NumberColumn(f"{sd.reference} %", format="%.1f"), sd.target: st.column_config.NumberColumn(f"{sd.target} %", format="%.1f"),
             "difference": st.column_config.NumberColumn("difference (points)", format="%.1f"), "ratio": st.column_config.NumberColumn(format="%.2f"),
-            "pvalue": st.column_config.NumberColumn(format="%.2e"), "padj": st.column_config.NumberColumn("q", format="%.2e"),
+            "pvalue": SU.p_col("p-value"), "padj": SU.p_col("q"),
             "agree": st.column_config.CheckboxColumn("replicates apart")}
 
 

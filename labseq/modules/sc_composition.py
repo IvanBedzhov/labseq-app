@@ -62,10 +62,10 @@ class ScComposition(Module):
                           "(arcsine square root, as propeller).")
         t = test.copy()
         t.insert(0, "cells", cells.loc[[s for s in cells.index if g[s] in two]].sum())
-        st.dataframe(t, width="stretch", column_config={
+        st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {
             sd.reference: st.column_config.NumberColumn(f"{sd.reference} %", format="%.2f"), sd.target: st.column_config.NumberColumn(f"{sd.target} %", format="%.2f"),
             "difference": st.column_config.NumberColumn("difference (points)", format="%.2f"), "ratio": st.column_config.NumberColumn(format="%.2f"),
-            "pvalue": st.column_config.NumberColumn(format="%.2e"), "padj": st.column_config.NumberColumn("q", format="%.2e"),
+            "pvalue": SU.p_col("p-value"), "padj": SU.p_col("q"),
             "agree": st.column_config.CheckboxColumn("replicates apart", help="Every replicate of one condition lies above every replicate of the other")})
         ui.table_download(t, "cell type shares", "scc_dl")
         rare = [x for x in types if cells.loc[[s for s in cells.index if g[s] in two], x].min() < 10]

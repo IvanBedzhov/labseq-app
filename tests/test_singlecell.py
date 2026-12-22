@@ -1,5 +1,6 @@
 """Single-cell pages: known answers on made-up embryos, no answers where nothing was put in, and files of every shape."""
 
+import copy
 import re
 
 import numpy as np
@@ -8,6 +9,7 @@ import pytest
 import scipy.sparse as sp
 
 from labseq import references as RF
+from labseq import scui as SU
 from labseq.analysis import sc_example as EX
 from labseq.analysis import singlecell as A
 from labseq.analysis.deseq import DESettings
@@ -421,3 +423,104 @@ def test_markers_shown_are_specific(sd, m):
     mk = A.markers(sd, m)
     top = A.top_markers(mk, "Nascent mesoderm", 4)
     assert (mk[mk["celltype"] == "Nascent mesoderm"].loc[top, "pct_rest"] < 50).all() and len(top) == 4
+
+
+def test_marker_table_has_the_order_of_the_plot(ws, sd):
+    at = run("sc_celltypes")
+    t = at.selectbox(key="scm_type").value
+    top = A.top_markers(A.markers(sd, A.type_means(sd)), t, 4)
+    tables = [d.value for d in at.dataframe if "gene_name" in d.value]
+    assert list(tables[0]["gene_name"][:4]) == [sd.gene_names[i] for i in top]
+
+
+@pytest.mark.parametrize("name,gene", [("Eomes_KO", "Eomes"), ("eomes-/-", "Eomes"), ("KO Eomes", "Eomes"), ("Eomes cKO", "Eomes"), ("KO", ""),
+                                       ("Nosuchgene_KO", ""), ("Eomes", ""), ("Control", "")])
+def test_knocked_out_gene_from_the_condition_name(name, gene):
+    assert C.guess_ko(["WT", name], ["Eomes", "T"]) == gene
+
+
+def test_names_of_the_conditions_are_used(ws):
+    d = ws.chrom["scrna"]
+    assert "KO vs WT" in ws.dataset_label("scrna")
+    old = d.samples, d.reference, d.target
+    try:
+        d.samples = d.samples.drop(columns=["litter"], errors="ignore").assign(group=lambda t: t["group"].map({"WT": "Control", "KO": "Eomes_KO"}))
+        d.reference, d.target = "Control", "Eomes_KO"
+        assert "Eomes_KO vs Control" in ws.dataset_label("scrna")
+        text = " ".join(c.text for c in A.check_design(d))
+        assert "all Control come" in text and " WT " not in text
+    finally:
+        d.samples, d.reference, d.target = old
+
+
+def test_opened_file_comes_first(ws):
+    at = run("sc_import")
+    assert [t.label.split(": ")[-1] for t in at.tabs][:3] == ["Open now", "Another .h5ad", "Example data"]
+
+
+def _cellxgene(**extra) -> pd.DataFrame:
+    """The cell table of a file from CELLxGENE: codes next to words, flags, and scores named after the cell types."""
+    n = 80
+    mouse = np.repeat(["m1", "m2", "m3", "m4"], n // 4)
+    return pd.DataFrame({"cell_type_whole_Mast cell": np.random.default_rng(0).choice([0.0, 0.1, 0.2], n), "cell_type_ontology_term_id": np.tile(["CL:1", "CL:2"], n // 2),
+                         "merged_cell_type_name": np.tile(["FB", "KRT"], n // 2), "donor_id": mouse, "is_primary_data": True,
+                         "cell_type": np.tile(["fibroblast", "keratinocyte"], n // 2)} | {k: np.repeat(v, n // 4) for k, v in extra.items()})
+
+
+def test_columns_of_a_cellxgene_file():
+    obs = _cellxgene(disease=["normal", "normal", "epidermolysis bullosa", "epidermolysis bullosa"], disease_ontology_term_id=["P", "P", "M", "M"],
+                     tissue=["autopod skin"] * 4)
+    r = C.guess_roles(obs)
+    assert r == {"celltype": "cell_type", "condition": "disease", "sample": "donor_id"}
+    assert C.guess_project(obs, "disease") == "other"
+    obs = _cellxgene(age=["OLD", "OLD", "YOUNG", "YOUNG"], tissue=["ovary"] * 4)
+    assert C.guess_roles(obs)["condition"] == "age" and C.guess_project(obs, "age") == "ageing"
+    assert C.guess_project(_cellxgene(development_stage=["Theiler stage 20"] * 4, tissue=["heart"] * 4), None) == "embryo"
+    assert C.guess_project(_cellxgene(tissue=["uterus"] * 4), None) == "uterus"
+    assert C.guess_project(pd.DataFrame({"cell_type": ["a", "b"]}), None) == "embryo"
+
+
+@pytest.mark.parametrize("levels,control", [(["OLD", "YOUNG"], "YOUNG"), (["epidermolysis bullosa", "normal"], "normal"), (["KO", "WT"], "WT"),
+                                            (["9-month-old stage", "3-month-old stage"], "3-month-old stage"), (["WT", "young"], "WT"), (["A", "B"], "A")])
+def test_control_group(levels, control):
+    assert levels[C.control_first(levels)] == control
+
+
+def test_conditions_from_sample_names():
+    assert C.conditions_from_names(["KO1", "KO2", "WT1", "WT2"]) == ["KO", "KO", "WT", "WT"]
+    assert C.conditions_from_names(["Eomes_KO_rep1", "Eomes_KO_rep2", "Ctrl_rep1"]) == ["Eomes_KO", "Eomes_KO", "Ctrl"]
+    for names in (["1", "2", "3"], ["mouse_1", "mouse_2"], ["A", "B"]):
+        assert C.conditions_from_names(names) == []
+
+
+def test_a_second_name_for_the_condition_is_no_warning(sd):
+    d = copy.copy(sd)
+    old = d.samples["group"].eq("KO")
+    d.roles = {**sd.roles, "condition": "age"}
+    d.samples = d.samples[["group", "cells"]].assign(development_stage=np.where(old, "9 months", "3 months"))
+    assert not any("development_stage" in c.text for c in A.check_design(d))
+    d.samples = d.samples.assign(seq_run=np.where(old, "b", "a"), treatment=np.where(old, "drug", "none"))
+    text = " ".join(c.text for c in A.check_design(d))
+    assert "'seq_run' differs completely" in text and "'treatment' differs completely" in text
+
+
+def test_captions_do_not_start_as_a_list():
+    import re as _re
+    from pathlib import Path
+
+    for f in Path(SU.__file__).parent.glob("modules/sc_*.py"):
+        assert not _re.search(r"""caption=f?["'][*-] """, f.read_text()), f.name  # Markdown would show a bullet, not a star
+
+
+def test_long_names_do_not_squeeze_the_bars():
+    from labseq import sc_plots as SP
+
+    d = pd.DataFrame({"G1": [0.6, 0.7], "S": [0.4, 0.3]}, index=["professional antigen presenting cell epidermolysis bullosa", "b"])
+    assert SP.stacked(d, {}).layout.height > 650 and SP.stacked(d.set_axis(["a", "b"]), {}).layout.height == 480
+
+
+def test_start_gene_is_expressed(sd):
+    d = copy.copy(sd)
+    d.ko_gene, d.project = "", "other"
+    g = SU.first_gene(d)
+    assert (d.expr(next(i for i, v in sd.gene_names.items() if v == g)) > 0).mean() > 0.01

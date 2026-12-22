@@ -50,8 +50,8 @@ class ScGenes(Module):
             plot, box, _side = ui.plot_with_settings(k)
             with box:
                 m = SU.map_controls(ws, sd, k)
-                same = st.toggle("Same colour scale in every panel", True, key=f"{k}_same", disabled=not m["by"],
-                                 help="On: colours can be compared between the panels. Off: each panel uses its own range.")
+                same = not m["by"] or st.toggle(
+                    "Same colour scale in every panel", True, key=f"{k}_same", help="On: colours can be compared between the panels. Off: each panel uses its own range.")
                 top = st.toggle("Cells with most on top", False, key=f"{k}_top", help="Makes rare positive cells visible, but the gene then looks "
                                 "more widespread than it is. Off: mixed order.")
                 scale = st.selectbox("Colours", [*SP.SCALES, "style"], format_func=lambda v: "From the Figure studio" if v == "style" else
@@ -79,7 +79,7 @@ class ScGenes(Module):
         kw = dict(title=f"{name} per cell type", few=FEW)
         SU.figure(ws, "gene_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), title=f"{name} per cell type",
                   caption="Violins: single cells. Dots: the mean of all cells of one replicate. Compare the dots, not the violins: cells of one animal "
-                          "are not independent. The test is on the WT vs KO page.")
+                          "are not independent. The test is on the WT vs KO genes page.")
         with st.expander("Numbers", icon=":material/table_rows:"):
             t = reps.rename(columns={"group": "cell type", "size": "cells"})
             seen = pd.DataFrame({"group": sd.column("celltype").to_numpy()[mask], "sample": smp, "on": x[mask] > 0}).groupby(["group", "sample"])["on"].mean()
@@ -98,7 +98,7 @@ class ScGenes(Module):
             ui.note("Paste some genes, or pick a saved list or a pathway, to see them in every cell type.")
             return
         if len(ids) > 60:
-            st.caption(f"The first 60 of {len(ids)} genes are shown. For a whole gene set, use the Scores page.")
+            st.caption(f"The first 60 of {len(ids)} genes are shown. For a whole gene set, use the Cell cycle & scores page.")
             ids = ids[:60]
         c = st.columns(3)
         scaled = c[0].toggle("Compare within each gene", False, key="scg_many_z")
@@ -162,7 +162,7 @@ class ScGenes(Module):
         t = t.reindex([x for x in sd.levels("celltype") if x in t.index])
         t[["a", "b", "both", "by chance"]] *= 100
         t = t.rename(columns={"a": f"% {na}", "b": f"% {nb}", "both": "% both", "by chance": "% both by chance"})
-        st.dataframe(t, width="stretch", column_config={c_: st.column_config.NumberColumn(format="%.1f") for c_ in t if c_ != "cells"})
+        st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {c_: st.column_config.NumberColumn(format="%.1f") for c_ in t if c_ != "cells"})
         st.caption("'By chance': how many cells would have both genes if they were on independently of each other within the cell type. Cells with "
                    "both can also be two cells stuck together (doublets).")
 
