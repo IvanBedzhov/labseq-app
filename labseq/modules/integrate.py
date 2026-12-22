@@ -1202,8 +1202,9 @@ class Integrate(Module):
                 st.caption(f"No {what} changed in two or more datasets among those measured in every dataset.")
                 return
             st.caption(f"Only {what} measured in every dataset count here, so the numbers are smaller than in the plot. "
-                       "Expected: how many there would be if the datasets changed independently of each other. A ratio "
-                       "near 1 means the overlap says nothing.")
+                       "Each row is exactly that combination, with no change in the other datasets. Expected: how many "
+                       "there would be if the datasets changed independently of each other. A ratio near 1 means the "
+                       "overlap says nothing.")
             st.dataframe(tab, hide_index=True, width="stretch",
                          column_config={"expected": st.column_config.NumberColumn(format="%.1f"),
                                         "ratio": st.column_config.NumberColumn("times chance", format="%.1f")})

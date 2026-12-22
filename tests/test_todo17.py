@@ -294,6 +294,12 @@ MODULE.render(workspace())
     for lay in ("hub", "ring"):
         at.selectbox(key="ig_net_layout").set_value(lay).run()
         assert not at.exception, at.exception
+    # the TF whose targets change most comes first in the table and is named; ungrouped and unexpressed TFs work too
+    assert any("Foxa2" in c.value and "change more often" in c.value for c in at.caption)
+    assert next(d.value for d in at.dataframe if "% changed with motif" in d.value.columns)["tf"].iloc[0] == "Foxa2"
+    for k in ("ig_net_group", "ig_net_expr"):
+        at.toggle(key=k).set_value(False).run()
+        assert not at.exception, at.exception
     at.selectbox(key="ig_net_focus").set_value("TF: Foxa2").run()
     assert not at.exception, at.exception
     at.selectbox(key="ig_net_tgt").set_value("up").run()

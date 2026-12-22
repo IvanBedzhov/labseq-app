@@ -177,3 +177,53 @@ def test_tfs_with_the_same_targets_do_not_lie_on_each_other():
     size = np.ptp(np.array(list(pos.values())), axis=0).max()
     p = [pos["tf", x] for x in "ABC"]
     assert min(np.hypot(*(p[i] - p[j])) for i in range(3) for j in range(i)) > 0.1 * size
+
+
+def test_every_peak_choice_and_an_opposite_comparison_in_the_app(tmp_path, monkeypatch):
+    """The setup of the Integrate page on the example: each choice of peaks combines, and an H3K27ac comparison made
+    the other way round gives the same table with a note."""
+    from streamlit.testing.v1 import AppTest
+
+    from labseq.app import workspace
+    from labseq.modules import integrate as INT
+
+    monkeypatch.setenv("LABSEQ_HOME", str(tmp_path))
+    monkeypatch.setenv("LABSEQ_STRICT", "1")
+    ws = workspace()
+    for x in (ws.chrom, ws.results, ws.cache):
+        x.clear()
+    INT.load_example(ws)
+    setup = {**ws.store("integration")["setup"], "cuts": {}, "conds": ("liver", "forebrain")}
+    plain = INT.combine(ws, setup).table
+    k = next(k for k, cd in ws.chrom.items() if cd.assay == "chip")
+    store = ws.results[f"cde@{k}"]
+    name, res = next(iter(store.items()))
+    cd = ws.chrom[k]
+    back = run_de(cd.counts, cd.samples, DESettings("group", "liver", "forebrain"))
+    store.clear()
+    store[back.name] = back
+    pick = next(x for x, v in setup["comparisons"].items() if v == name and k in x)
+    turned = INT.combine(ws, {**setup, "comparisons": {**setup["comparisons"], pick: back.name}})
+    assert turned.turned == ["H3K27ac"]
+    a, b = (t["H3K27ac log2FC"].astype(float) for t in (plain, turned.table.reindex(plain.index)))
+    assert np.corrcoef(a.dropna(), b.reindex(a.dropna().index).fillna(0))[0, 1] > 0.99
+    saved = ws.store("integration")["setup"]
+    saved["comparisons"] = {**saved["comparisons"], pick: back.name}
+    at = AppTest.from_string("""
+from labseq.app import workspace
+from labseq.modules.integrate import MODULE
+MODULE.render(workspace())
+""", default_timeout=600).run()
+    assert not at.exception, at.exception
+    assert any("turned round here" in m.value for m in at.markdown)
+    for how in ("promoter", "mean"):
+        if not any(b.key == "ig_go" for b in at.button):
+            at.button(key="ig_edit").click().run()
+        at.selectbox(key="ig_how").set_value(how).run()
+        at.button(key="ig_go").click().run()
+        assert not at.exception, at.exception
+        assert ws.store("integration")["setup"]["how"] == how
+        assert any("Turned round to match: H3K27ac" in c.value for c in at.caption)
+    for x in (ws.chrom, ws.results, ws.cache):
+        x.clear()
+    ws.set_data(None, None)
