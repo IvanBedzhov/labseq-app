@@ -26,6 +26,9 @@ sys.path.insert(0, str(ROOT))
 from labseq.core import genomes as GN  # noqa: E402
 from labseq.core import repeats as R  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).parent))
+from make_mouse_examples import local  # noqa: E402  (downloads once: reading a remote bigWig is slow)
+
 OUT = ROOT / "labseq" / "data" / "example_integration"
 RMSK = "https://s3.amazonaws.com/igv.org.genomes/mm10/rmsk.txt.gz"
 S3 = "https://encode-public.s3.amazonaws.com/"
@@ -78,7 +81,7 @@ def main() -> None:
     keys = rep["name"].astype(str) + ":" + rep["family"].astype(str) + ":" + rep["cls"].astype(str)
     out = {}
     for sample, rel in SIGNAL.items():
-        F = integral(S3 + rel)
+        F = integral(local(S3 + rel))
         g = pd.Series(summed(F, ex["start"].to_numpy(), ex["end"].to_numpy()), index=ex.index).groupby(
             ex["gene_id"]).sum()
         both = pd.DataFrame({"signal": g, "count": sym[sample].groupby(level=0).sum().reindex(g.index)}).dropna()

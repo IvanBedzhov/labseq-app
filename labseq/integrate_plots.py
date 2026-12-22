@@ -162,7 +162,8 @@ def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Fig
     left = list(dict.fromkeys(trans.sort_values("n", ascending=False)["from"]))
     right = list(dict.fromkeys(trans.sort_values("n", ascending=False)["to"]))
     labels = [f"{x} ({a})" for x in left] + [f"{x} ({b})" for x in right]
-    colors = [_state_color(x, i) for i, x in enumerate(left)] + [_state_color(x, i) for i, x in enumerate(right)]
+    names = list(dict.fromkeys([*left, *right]))  # one colour per state on both sides
+    colors = [_state_color(x, names.index(x)) for x in [*left, *right]]
     src = [left.index(f) for f in trans["from"]]
     dst = [len(left) + right.index(t) for t in trans["to"]]
     link_col = [("rgba(150,150,150,0.25)" if f == t else "rgba(230,120,40,0.45)") for f, t in
@@ -188,17 +189,50 @@ def state_sankey(trans: pd.DataFrame, a: str, b: str, title: str = "") -> go.Fig
 
 @ST.styled("compare", after=S._finish)
 def s_state_sankey(trans, a, b, title=""):
-    """Static version: stacked bars of each starting state split by its end state."""
-    piv = trans.pivot_table(index="from", columns="to", values="n", aggfunc="sum", fill_value=0)
-    piv = piv.loc[piv.sum(axis=1).sort_values().index]
-    fig, ax = S._subplots((5, max(2.2, 0.35 * len(piv) + 1)))
-    left = np.zeros(len(piv))
-    for i, col in enumerate(piv.columns):
-        ax.barh(range(len(piv)), piv[col], left=left, color=_state_color(col, i), label=col, lw=0)
-        left += piv[col].to_numpy()
-    ax.set_yticks(range(len(piv)), list(piv.index))
-    ax.set_xlabel(f"Regions (state in {a}, coloured by state in {b})")
-    ax.legend(frameon=False, fontsize="x-small", bbox_to_anchor=(1, 1), loc="upper left", title=b)
+    """The same flow diagram as on screen, drawn with matplotlib."""
+    from matplotlib.patches import PathPatch, Rectangle
+    from matplotlib.path import Path as MPath
+
+    t = trans[trans["n"] > 0].sort_values("n", ascending=False)
+    left, right = list(dict.fromkeys(t["from"])), list(dict.fromkeys(t["to"]))
+    tot = float(t["n"].sum()) or 1.0
+    gap = 0.03
+    height = 1 + gap * (max(len(left), len(right)) - 1)
+    fig, ax = S._subplots((6.4, max(3.2, 0.42 * max(len(left), len(right)) + 1.4)))
+    tops: dict[tuple[int, str], float] = {}
+    every = list(dict.fromkeys([*left, *right]))
+    for side, (names, col) in enumerate(((left, "from"), (right, "to"))):
+        size = t.groupby(col)["n"].sum() / tot
+        y = height - (height - 1 - gap * (len(names) - 1)) / 2  # both columns centred
+        x = side * 0.96
+        for n in names:
+            h = float(size[n])
+            ax.add_patch(Rectangle((x, y - h), 0.04, h, color=_state_color(n, every.index(n)), lw=0))
+            if h >= 0.025:  # smaller states have no room for a name, as on screen
+                ax.text(x + (0.05 if side else -0.01), y - h / 2, n, va="center", ha="left" if side else "right",
+                        fontsize="x-small")
+            tops[side, n] = y
+            y -= h + gap
+    hidden = sum(1 for col in ("from", "to") for v in t.groupby(col)["n"].sum() if v / tot < 0.025)
+    for f in left:  # links leave and arrive in the order of the states, so that they cross as little as possible
+        for g in right:
+            n = float(t.loc[(t["from"] == f) & (t["to"] == g), "n"].sum()) / tot
+            if not n:
+                continue
+            y0, y1 = tops[0, f], tops[1, g]
+            tops[0, f], tops[1, g] = y0 - n, y1 - n
+            path = MPath([(0.04, y0), (0.5, y0), (0.5, y1), (0.96, y1), (0.96, y1 - n), (0.5, y1 - n), (0.5, y0 - n),
+                          (0.04, y0 - n), (0.04, y0)], [1, 4, 4, 4, 2, 4, 4, 4, 79])
+            ax.add_patch(PathPatch(path, facecolor="#969696" if f == g else "#e6782a", alpha=0.25 if f == g else 0.45,
+                                   lw=0))
+    ax.set_xlim(-0.45, 1.45)
+    ax.set_ylim(-0.02, height + 0.08)
+    ax.text(0.02, height + 0.03, a, ha="center", va="bottom", fontweight="bold")
+    ax.text(0.98, height + 0.03, b, ha="center", va="bottom", fontweight="bold")
+    ax.text(-0.45, -0.04, "Orange: regions that change state; grey: same state."
+            + (f" {hidden} small state(s) are unlabelled." if hidden else ""), fontsize="xx-small", color="#777777",
+            va="top")
+    ax.axis("off")
     S._title(ax, title or f"Chromatin states: {a} → {b}")
     return fig
 

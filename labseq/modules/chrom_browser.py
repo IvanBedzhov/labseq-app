@@ -381,6 +381,24 @@ def search_index(cd, genome: Genome) -> dict[str, tuple[str, int, int]]:
     return idx
 
 
+def _no_methylation(cd, chrom: str, start: int, end: int) -> str:
+    """Why the methylation tracks are empty in this window ("" when there are CpGs, or for other data)."""
+    cpg = getattr(cd, "cpg", None)
+    if cpg is None or not len(cpg):
+        return ""
+    pos = cpg.loc[cpg["chrom"].astype(str) == chrom, "pos"].to_numpy()
+    if len(pos) and ((pos >= start) & (pos <= end)).any():
+        return ""
+    if not len(pos):
+        have = list(dict.fromkeys(cpg["chrom"].astype(str)))
+        return f"No methylation data on {chrom}: the files cover {', '.join(have[:6])}{'…' if len(have) > 6 else ''}."
+    lo, hi = int(pos.min()), int(pos.max())
+    if end < lo or start > hi:
+        return (f"No methylation data here: the files cover {chrom}:{lo:,}-{hi:,}. The tracks are empty because "
+                "nothing was measured, not because the DNA is unmethylated.")
+    return "No CpG with reads in this window, so the methylation tracks are empty here."
+
+
 def build_spec(ws, cd, genome: Genome, samples, sets, diff, show, scale, rng, diff_pair, roi) -> dict:
     groups = cd.groups().to_dict()
     colors = CP._colors(list(cd.bigwigs), groups)
@@ -442,6 +460,9 @@ class ChromBrowser(Module):
         _, notes = _extra_tracks(cd)
         for n in notes:
             st.caption(f":material/info: {n}")
+        gap = _no_methylation(cd, chrom, start, end)
+        if gap:
+            st.info(gap, icon=":material/info:")
         st.caption("Drag to move, scroll or + / − to zoom, type a gene in igv's search box (all chromosomes), "
                    "choose **All** for the whole genome. Click a feature for details; the camera icon saves SVG/PNG.")
         self._tools(ws, cd, k, genome, chrom, start, end, samples, sets, diff, show, scale)
