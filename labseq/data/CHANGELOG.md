@@ -1,5 +1,23 @@
 # What's new
 
+## 0.12.0 (December 2026)
+**New: single-cell RNA-seq** (switch *Bulk / Single cell* at the top). For processed files from your facility.
+**This part is new, please check your results.** So far it was tested on made-up and simulated data, not on a real facility file. Compare a few genes and cell numbers with what you already know.
+- **Open a .h5ad**: cell types, UMAP, samples and values are used exactly as they are. Nothing is filtered, corrected or clustered again, and your file is never changed. The page shows what is in the file, lets you say which columns are cell type, condition and replicate, and checks the design (enough replicates, litter or batch mixed up with genotype, leaked RNA) before any test.
+- **UMAP, Cell types, Genes**: maps side by side per condition with the same number of cells and the same colour scale, markers, dot plots, violins with one dot per replicate, two genes together. A cell type has the same colour everywhere.
+- **Cell type shares**: which types become rarer or more common, tested on replicates.
+- **WT vs KO per cell type**: is the gene really lost, and which genes change. Reads are added up per animal (pseudobulk, DESeq2), so cells never count as replicates.
+- **Scores**: cell-cycle phase, ready-made scores (signalling, ageing and senescence, inflammation, hormones and others) with the paper behind each one, your own genes, and **your bulk result scored in every cell type**.
+- **Results**: the main findings on one page, marked strong or weak, with the reason.
+- *Preview at print size* shows a figure in millimetres as it will be printed.
+- Example: made-up embryos with known changes. Not included yet: the SenCat senescence lists, trajectories, and pages for dormancy, inflammation and uterus.
+
+**Also new: a box for your own genes**
+- **"Your genes" box in plain sight**: type or paste gene names above the *Integrate* heatmap and it shows exactly these genes. Before, the box was hidden in the *Genes* menu. The same box is now always visible on the heatmaps of differential expression, of several comparisons and of differential methylation. It says which names were not found; empty it to go back to the automatic choice.
+- **Label your genes** on *Integrate > FC vs FC* (new) and on the methylation scatter plots (was inside *Plot options*).
+- *Methylation profile heatmaps* can be split by genes you type, not only by a saved list.
+- Fixed: in the exported methylation heatmap the gene names were hidden under the hyper / hypo strip.
+
 ## 0.10.2 (December 2026)
 **Integrate: results that change.** Please combine your datasets again if you used an earlier version:
 - **All nearby peaks of a gene count together.** Their reads are added up and tested as one, so one small peak no longer speaks for the gene (methylation: the reads of all linked regions). Promoter only, nearest, largest change and mean are still choices in the setup. Genes with regions going up and others going down are counted, and the table shows both numbers.

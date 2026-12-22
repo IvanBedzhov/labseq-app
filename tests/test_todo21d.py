@@ -332,11 +332,16 @@ I.MODULE._change_heat(ws, st.session_state["comb_"])
     assert not drawn()
     at.selectbox(key="ig_sum_pat_rna").set_value("up").run()
     assert drawn()
-    at.selectbox(key="ig_sum_mode").set_value("own").run()
-    at.text_area(key="ig_sum_own").set_value("Snap47, Igf2bp1, notagene").run()
-    assert drawn() and any("NOTAGENE" in c.value for c in at.caption)
+    # the box for own genes is always there and wins over the drop-down, with symbols or gene IDs
+    de = next(iter(ws.store("de").values())).table
+    gid = de.index[de["gene_name"] == "Igf2bp1"][0]
+    at.text_area(key="ig_sum_paste").set_value(f"snap47, {gid}, notagene").run()
+    assert drawn() and any("2 of 3 genes found. Not found: notagene" in c.value for c in at.caption)
+    assert at.selectbox(key="ig_sum_mode").disabled
     at.button(key="ig_sum_save").click().run()
-    assert any("my genes" in n for n in ws.store("genelists"))
+    saved = next(v for n, v in ws.store("genelists").items() if "my genes" in n)
+    assert len(saved.genes) == 2 and gid in saved.genes
+    at.text_area(key="ig_sum_paste").set_value("").run()
     at.selectbox(key="ig_sum_mode").set_value("list").run()
     assert drawn()
 

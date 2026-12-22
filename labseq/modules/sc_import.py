@@ -1,0 +1,255 @@
+"""Open a processed single-cell file (.h5ad), confirm its columns, and check whether the design allows a comparison."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from labseq import scui as SU
+from labseq import ui
+from labseq.analysis import singlecell as A
+from labseq.core import singlecell as C
+from labseq.core.registry import Module
+from labseq.core.workspace import Workspace
+
+EXAMPLE = ("**Made-up data, not an experiment:** about 9,000 cells of mouse gastrula-stage embryos, 3 WT and 3 *Eomes* KO, in 3 litters. The "
+           "gene names are real, the numbers are invented, with known changes built in (fewer nascent mesoderm cells, a weaker Wnt response "
+           "and fewer cycling cells in the primitive streak). It is made on this computer; nothing is downloaded.")
+ICON = {"good": ":material/check_circle:", "care": ":material/warning:", "poor": ":material/error:"}
+FROM_NAMES = "sample_from_cell_names"
+
+
+def load_example(ws: Workspace, progress=None) -> str:
+    from labseq.analysis.sc_example import KO_GENE, example_file
+
+    p = example_file(progress)
+    sd = C.load(C.scan(p), project="embryo", progress=progress)
+    sd.label, sd.source, sd.ko_gene = "Embryos, made-up", "Example: made-up mouse embryos, WT and Eomes KO", KO_GENE
+    return ws.place(sd, True)[0]
+
+
+def show_checks(checks: list[A.Check]) -> None:
+    for level, fn in (("poor", st.error), ("care", st.warning), ("good", st.success)):
+        t = [c.text for c in checks if c.level == level]
+        if t:
+            fn("\n".join(f"- {x}" for x in t) if len(t) > 1 else t[0], icon=ICON[level])
+
+
+class ScImport(Module):
+    def render(self, ws: Workspace) -> None:
+        st.title("Open a single-cell file")
+        st.write("Start from the processed **.h5ad** of your facility. Cell types, UMAP, samples and values are used exactly as they are in the "
+                 "file: nothing is filtered, corrected or clustered again, and the file itself is never changed. Nothing leaves this computer.")
+        st.info(SU.NEW, icon=":material/new_releases:")
+        t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
+        with t_file:
+            self._file(ws)
+        with t_ex:
+            st.markdown(EXAMPLE)
+            if st.button("Load example data", key="sci_ex", icon=":material/play_arrow:", type="primary"):
+                ui.long_task("Making the single-cell example", load_example, ws, estimate=12)
+                st.rerun()
+        sd = SU.data(ws)
+        if sd is not None:
+            st.divider()
+            self._loaded(ws, sd)
+
+    # ----------------------------------------------------------------- a new file
+    def _file(self, ws: Workspace) -> None:
+        path = ui.path_input("Single-cell file (.h5ad)", "sci_path", placeholder="/data/embryos.h5ad", drop_types=["h5ad"],
+                             help="Browse uses the file where it is; that is best for large files.")
+        if not path:
+            return
+        try:
+            p = Path(path).expanduser()
+            stamp = (str(p), p.stat().st_mtime_ns if p.exists() else 0)
+            if st.session_state.get("_sci_stamp") != stamp:
+                st.session_state["_sci_scan"] = ui.long_task("Reading the file", C.scan, path, estimate=10)
+                st.session_state["_sci_stamp"] = stamp
+            sc: C.Scan = st.session_state["_sci_scan"]
+        except C.SingleCellError as e:
+            ui.problem(str(e), what="This file could not be opened")
+            return
+        self._found(sc)
+        st.subheader("What is what in the file")
+        guess = C.guess_roles(sc.obs)
+        names = C.barcode_ending(sc.barcodes) if not guess["sample"] else None
+        cols = [c for c in sc.obs if C.looks_like(sc.obs, c) in ("groups", "yes / no", "one value")]
+        k = f"sci_{ui.slug(p.name)}"
+        c = st.columns(3)
+        roles: dict[str, str | None] = {}
+        none = "(not in the file)"
+        for box, (role, label) in zip(c, C.ROLES.items(), strict=True):
+            opts = [none, *cols] + ([FROM_NAMES] if role == "sample" and names is not None else [])
+            g = guess[role] or (FROM_NAMES if role == "sample" and names is not None else none)
+            v = box.selectbox(label[0].upper() + label[1:], opts, index=opts.index(g) if g in opts else 0, key=f"{k}_{role}",
+                              format_func=lambda x: "from the cell names" if x == FROM_NAMES else x)
+            roles[role] = None if v == none else v
+            if roles[role]:
+                x = names if v == FROM_NAMES else C.text(sc.obs[v])
+                vc = x[x != ""].value_counts()
+                box.caption(f"{len(vc)} values: " + ", ".join(f"{a} ({b:,})" for a, b in vc.head(6).items()) + ("…" if len(vc) > 6 else ""))
+        if roles["sample"] and roles["condition"] and roles["sample"] != FROM_NAMES and not C.nested(sc.obs, roles["sample"], roles["condition"]):
+            st.warning(f"One value of **{roles['sample']}** occurs in several values of **{roles['condition']}**. A replicate is one animal or "
+                       "embryo and has one condition, so this is probably not the replicate column.", icon=":material/warning:")
+        if not roles["sample"]:
+            st.info("Without a replicate column all plots work, but WT vs KO cannot be tested. Ask which cells come from which animal or embryo.",
+                    icon=":material/info:")
+        c = st.columns(2)
+        proj = c[0].segmented_control("What is this project about?", list(C.PROJECTS), format_func=C.PROJECTS.get, default="embryo",
+                                      key=f"{k}_project", help="Decides which checks and which scores come first. You can change it later.")
+        ko = c[1].text_input("Which gene is knocked out? (optional)", key=f"{k}_ko", placeholder="e.g. Eomes",
+                             help="The app then checks first whether its RNA is really lost.")
+        with st.expander("More: values and species", icon=":material/tune:"):
+            ok = [s for s in sc.slots.values() if s.kind != "scaled" and s.maximum > 0]
+            vals = st.selectbox("Values shown on the plots", [s.key for s in ok], index=[s.key for s in ok].index(sc.values),
+                                format_func=lambda x: sc.slots[x].label, key=f"{k}_values",
+                                help="Normalised log values are used as they are. Raw counts are normalised to 10,000 per cell and logged for "
+                                     "display only.")
+            org = st.segmented_control("Species", ["mouse", "human"], default="human" if sc.organism == "human" else "mouse", key=f"{k}_org",
+                                       help="Read from the gene names. Decides which gene lists the scores use.")
+        if st.button("Open", type="primary", key=f"{k}_go", icon=":material/play_arrow:"):
+            if roles["sample"] == FROM_NAMES:
+                sc.obs[FROM_NAMES] = names.to_numpy()
+            try:
+                sd = ui.long_task("Opening the single-cell file", C.load, sc, roles, vals, proj or "other",
+                                  estimate=5 + sum(s.shape[0] for s in sc.slots.values()) / 4000)
+            except C.SingleCellError as e:
+                ui.problem(str(e), what="This file could not be opened")
+                return
+            sd.organism, sd.ko_gene = org or sd.organism, ko.strip()
+            ws.place(sd, True)
+            st.rerun()
+
+    @staticmethod
+    def _found(sc: C.Scan) -> None:
+        with st.container(border=True):
+            c = st.columns(4)
+            c[0].metric("Cells", f"{len(sc.obs):,}")
+            c[1].metric("Genes", f"{len(sc.slots[sc.values].genes):,}")
+            c[2].metric("Maps", len(sc.embeddings), help="UMAP, t-SNE, PCA stored in the file")
+            c[3].metric("Raw counts", "yes" if sc.counts_key else "no", help="Whole-number counts, needed for testing genes between conditions")
+            st.markdown("\n".join(f"- {s.label}" for s in sc.slots.values()))
+            if sc.embeddings:
+                st.markdown("- maps: " + ", ".join(SU.map_name(k) for k in sc.embeddings))
+            st.markdown("**Earlier corrections seen in the file:** " + (" ".join(sc.notes) if sc.notes else "none recorded. That does not mean "
+                        "none were made; ask the facility what 'corrected' covers."))
+            if not sc.counts_key:
+                st.warning("There are no raw counts in this file. Plots, cell type shares and scores work; the test of single genes (WT vs KO) "
+                           "does not. Ask for a file with raw counts, in a layer called 'counts' or in 'raw'.", icon=":material/warning:")
+            if C.decimals(sc.slots, sc.counts_key):
+                st.warning(C.decimals(sc.slots, sc.counts_key), icon=":material/warning:")
+            with st.expander(f"All {sc.obs.shape[1]} columns of the cell table"):
+                st.dataframe(pd.DataFrame([{"Column": c_, "Holds": C.looks_like(sc.obs, c_), "Values": sc.obs[c_].nunique(),
+                                            "For example": ", ".join(C.text(sc.obs[c_]).drop_duplicates().head(4))} for c_ in sc.obs]),
+                             hide_index=True, width="stretch")
+
+    # ----------------------------------------------------------------- the open file
+    def _loaded(self, ws: Workspace, sd: C.SCData) -> None:
+        if SU.needs(ws, new=False) is None:
+            return
+        st.subheader(sd.label or "The open file")
+        c = st.columns(5)
+        c[0].metric("Cells", f"{sd.n_cells:,}")
+        c[1].metric("Genes", f"{len(sd.gene_names):,}")
+        c[2].metric("Cell types", len(sd.levels("celltype")))
+        c[3].metric("Replicates", len(sd.samples) or "unknown")
+        c[4].metric("Raw counts", "yes" if sd.counts_key else "no")
+        st.markdown("#### Can the conditions be compared?")
+        show_checks(A.check_design(sd))
+        self._samples(ws, sd)
+        self._types(ws, sd)
+        with st.expander("Leaked RNA (a light check)", icon=":material/water_drop:"):
+            if len(sd.levels("celltype")) >= 4:
+                bad = A.leaked(SU.means(ws, sd), sd.gene_names)
+                if bad:
+                    st.warning("Seen in most cells of nearly every cell type: " + "; ".join(bad) + ". This is typical of RNA that leaked from burst "
+                               "cells. Don't read these genes as expressed in the other types. The app does not remove anything.",
+                               icon=":material/water_drop:")
+                else:
+                    st.success("Typical leaking genes (haemoglobin, S100a8/a9, liver proteins) are not spread over all cell types.",
+                               icon=":material/check_circle:")
+            else:
+                st.caption("Needs at least 4 cell types.")
+
+    def _samples(self, ws: Workspace, sd: C.SCData) -> None:
+        st.markdown("#### Samples & conditions")
+        k = f"sci_s_{SU.dsid(ws)}_{sd.version}"
+        if not SU.has_samples(sd):
+            cols = [c for c in SU.group_columns(sd) if c != sd.roles.get("celltype")]
+            names = C.barcode_ending(sd.barcodes) if sd.barcodes is not None else None
+            opts = cols + ([FROM_NAMES] if names is not None else [])
+            if not opts:
+                st.info("No column of the file tells the animals or embryos apart, and the cell names don't either.", icon=":material/info:")
+                return
+            c = st.columns([3, 1], vertical_alignment="bottom")
+            v = c[0].selectbox("Column that tells the replicates apart", opts, key=f"{k}_col",
+                               format_func=lambda x: "from the cell names" if x == FROM_NAMES else x)
+            if c[1].button("Use it", key=f"{k}_use", width="stretch"):
+                if v == FROM_NAMES:
+                    sd.obs[FROM_NAMES] = names.to_numpy()
+                sd.roles["sample"] = v
+                C.set_samples(sd)
+                st.rerun()
+            return
+        st.caption("One row per animal or embryo. Correct the condition, or add what the file does not say (litter, stage, age, pregnancy day): the "
+                   "tests can account for it.")
+        base = sd.samples.copy()
+        lib = np.asarray(sd.lib) if sd.lib is not None else np.zeros(0)
+        if sd.counts_key and len(lib) == sd.n_cells:
+            base["counts per cell"] = pd.Series(lib).groupby(sd.column("sample").to_numpy()).median().reindex(base.index).round().to_numpy()
+        base = base.rename(columns={"group": "condition"})
+        extra = st.multiselect("Add columns", [x for x in ("litter", "stage", "age", "sex", "pregnancy day", "batch") if x not in base],
+                               key=f"{k}_add", placeholder="litter, stage, age…")
+        for x in extra:
+            base[x] = ""
+        ed = st.data_editor(base.reset_index(), key=f"{k}_editor_{len(extra)}", hide_index=True, width="stretch",
+                            disabled=["sample", "cells", "counts per cell"],
+                            column_config={"counts per cell": st.column_config.NumberColumn(format="%d", help="Median raw counts per cell")})
+        lv = [x for x in dict.fromkeys(ed["condition"].fillna("").astype(str)) if x]
+        c = st.columns([2, 2, 1], vertical_alignment="bottom")
+        ref = c[0].selectbox("Control", lv, index=lv.index(sd.reference) if sd.reference in lv else 0, key=f"{k}_ref") if lv else ""
+        rest = [x for x in lv if x != ref]
+        tgt = c[1].selectbox("Compared with it", rest, index=rest.index(sd.target) if sd.target in rest else 0, key=f"{k}_tgt") if rest else ""
+        new = ed.set_index("sample").drop(columns="counts per cell", errors="ignore").rename(columns={"condition": "group"}).fillna("")
+        new = new[[x for x in new if x in ("group", "cells") or (new[x].astype(str) != "").any()]]
+        same = new.astype(str).equals(sd.samples.fillna("").astype(str)) and (ref, tgt) == (sd.reference, sd.target)
+        if c[2].button("Save", key=f"{k}_save", type="secondary" if same else "primary", disabled=same, width="stretch", icon=":material/save:"):
+            sd.reference, sd.target = ref, tgt or ""
+            C.set_samples(sd, new)
+            st.toast("Saved. Results made before are kept; run them again to use the new table.")
+            st.rerun()
+        c = st.columns(2)
+        pr = c[0].segmented_control("Project", list(C.PROJECTS), format_func=C.PROJECTS.get, default=sd.project, key=f"{k}_project")
+        ko = c[1].text_input("Knocked-out gene", sd.ko_gene, key=f"{k}_ko", placeholder="e.g. Eomes")
+        if (pr or sd.project, ko.strip()) != (sd.project, sd.ko_gene):
+            sd.project, sd.ko_gene = pr or sd.project, ko.strip()
+            st.rerun()
+
+    @staticmethod
+    def _types(ws: Workspace, sd: C.SCData) -> None:
+        lv = sd.levels("celltype")
+        with st.expander("Order and colours of the cell types", icon=":material/palette:"):
+            st.caption("Used in every plot and figure. Colours come from the file when it has them.")
+            k = f"sci_t_{SU.dsid(ws)}_{sd.version}"
+            col = SU.colors(ws, sd, "celltype")
+            n = sd.column("celltype").value_counts()
+            ed = st.data_editor(pd.DataFrame({"Position": range(1, len(lv) + 1), "Cell type": lv, "Cells": [int(n[x]) for x in lv]}),
+                                key=f"{k}_order_editor", hide_index=True, disabled=["Cell type", "Cells"], width="stretch")
+            want = list(ed.sort_values("Position", kind="stable")["Cell type"])
+            if want != lv and st.button("Use this order", key=f"{k}_order", icon=":material/swap_vert:"):
+                sd.order["celltype"] = want
+                sd.version += 1
+                st.rerun()
+            cols = st.columns(4)
+            for i, v in enumerate(lv):
+                new = cols[i % 4].color_picker(v, col[v], key=f"{k}_c{i}")
+                if new.lower() != col[v].lower():
+                    sd.colors[sd.roles["celltype"]] = {**col, v: new}
+
+
+MODULE = ScImport(id="sc_import", name="Open .h5ad", category="Data", description="Open a processed single-cell file, confirm its columns and "
+                  "check the design.", icon=":material/upload_file:", provides=("sc",), order=10, assays=("scrna",))

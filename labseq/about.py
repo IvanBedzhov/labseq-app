@@ -17,7 +17,7 @@ REPO = "IvanBedzhov/labseq-app"
 ISSUES = f"https://github.com/{REPO}/issues/new"
 
 LIBRARIES = ["numpy", "pandas", "scipy", "pydeseq2", "gseapy", "PyWGCNA", "plotly", "matplotlib", "openpyxl",
-             "pybigtools", "certifi", "psutil"]
+             "pybigtools", "anndata", "h5py", "certifi", "psutil"]
 
 
 def changelog() -> str:

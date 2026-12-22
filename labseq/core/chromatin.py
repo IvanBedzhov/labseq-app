@@ -27,7 +27,7 @@ import pandas as pd
 from labseq.core.io import InputError, _maybe_gunzip, _read_bytes
 
 ASSAYS = {"chip": "ChIP-seq", "cutrun": "CUT&RUN / CUT&Tag", "atac": "ATAC-seq"}
-ASSAY_SHORT = {"rna": "RNA-seq", "chip": "ChIP-seq", "cutrun": "CUT&RUN", "atac": "ATAC-seq", "meth": "Methylation"}
+ASSAY_SHORT = {"rna": "RNA-seq", "chip": "ChIP-seq", "cutrun": "CUT&RUN", "atac": "ATAC-seq", "meth": "Methylation", "scrna": "scRNA-seq"}
 PEAK_COLS = ["chrom", "start", "end", "name", "score", "strand", "signal", "pvalue", "qvalue", "summit"]
 BIGWIG_EXT = (".bigwig", ".bw")
 PEAK_EXT = (".narrowpeak", ".broadpeak", ".bed", ".narrowpeak.gz", ".broadpeak.gz", ".bed.gz")

@@ -371,6 +371,8 @@ def s_meth_heatmap(beta, groups, title="", scale="pct", cluster_rows=True, clust
     show = labels if labels is not None else len(b) <= 60
     ax.set_yticks(range(len(b)) if show else [], list(b.index.astype(str)) if show else [], fontsize="xx-small")
     fig.colorbar(im, ax=ax, label=cb, shrink=0.6)
+    if rs is not None and show:  # names go left of the hyper / hypo strip, which is 0.6 columns wide
+        ax.tick_params(axis="y", length=0, pad=0.6 * ax.get_window_extent().width / len(cols) * 72 / fig.dpi + 3)
     strip = max(1, len(b) * 0.03) * ax.get_window_extent().height / len(b) * 72 / fig.dpi
     S._title(ax, title or "Methylation of the changed regions", pad=strip + 5)
     handles = [matplotlib.patches.Patch(color=gc[k], label=k) for k in dict.fromkeys(g.reindex(cols).astype(str))

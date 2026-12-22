@@ -83,6 +83,19 @@ first time you load it.
 | **Analysis history** | Every analysis with its settings and outcome; re-run one on the current data (after excluding a sample or correcting a batch) or reopen its page with the same settings. |
 | **Help** | Undo / Reset on settings panels, and a notice when a newer version is on GitHub (once a day, can be switched off). |
 
+### Single-cell RNA-seq
+
+Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on made-up and simulated data only: please check your results.
+
+| Page | What it does |
+|---|---|
+| **Open a file** | Shows what the file holds, confirms the columns for cell type, condition and replicate (or assigns replicates by hand), checks the design. *Load example data* makes a simulated WT / KO embryo dataset. |
+| **UMAP, Cell types, Genes** | Maps from the file side by side per condition, markers, dot plots, violins with replicate dots, two genes together. One cell filter for all plots. |
+| **Cell type shares** | Share of each type per replicate; moderated t-test on transformed shares (as propeller). |
+| **WT vs KO** | KO check and pseudobulk DESeq2 per cell type. Needs raw counts and at least 2 replicates per condition. |
+| **Scores** | Cell-cycle phase, ready-made scores with references, own gene lists, genes of a bulk result; tested on replicate means against random gene sets. |
+| **Results** | Main findings, marked strong or weak. |
+
 ### ChIP-seq, CUT&RUN and ATAC-seq (bulk)
 
 Switch assay at the top of the app (**RNA-seq · ChIP-seq · CUT&RUN · ATAC-seq**). Each assay keeps its own data and results, and an assay can hold several datasets (e.g. two ChIP-seq marks, picked at the top); gene lists, the Figure studio and the report are shared. A sidebar line shows CPU, memory and free disk, with a warning before heavy jobs that may not fit in memory.

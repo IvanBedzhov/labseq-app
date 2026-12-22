@@ -112,6 +112,7 @@ PLOT_KINDS: dict[str, str] = {
     "activity": "TF / pathway activity and gene-set scores",
     "modules": "Co-expression modules (WGCNA)",
     "chromatin": "Peaks & signal (profiles, annotation, motifs, tracks)",
+    "singlecell": "Single-cell plots (UMAP, violins, dots per replicate)",
 }
 
 # Fields a plot kind may override; everything else is shared by all plots.
@@ -370,6 +371,8 @@ USES: dict[str, set[str]] = {
              "reverse_sequential", "point_size", "label_size", "legend", "grid"},
     "activity": {"palette", "up_down", "up_color", "down_color", "diverging", "reverse_diverging", "sequential",
                  "reverse_sequential", "point_size", "opacity", "outline", "legend", "grid", "label_size"},
+    "singlecell": {"palette", "diverging", "reverse_diverging", "sequential", "reverse_sequential", "point_size", "opacity", "outline",
+                   "label_size", "legend", "grid"},
     "modules": {"palette", "diverging", "reverse_diverging", "sequential", "reverse_sequential", "point_size",
                 "opacity", "outline", "label_size", "legend", "grid"},
 }
@@ -423,7 +426,7 @@ def styled(kind: str, after: Callable[[Any], Any] | None = None):
                 fig = fn(*args, **kw)
                 return after(fig) if after is not None else fig
             except Exception as e:  # noqa: BLE001
-                if outer is None and PLACEHOLDER is not None and fn.__module__ == "labseq.plots":
+                if outer is None and PLACEHOLDER is not None and fn.__module__ in ("labseq.plots", "labseq.sc_plots") and not fn.__name__.startswith("s_"):
                     return PLACEHOLDER(e, fn.__name__)
                 raise
             finally:

@@ -53,9 +53,12 @@ class Workspace:
 
     # ------------------------------------------------------------- chromatin
     def datasets(self, assay: str | None = None) -> list[str]:
-        """Dataset ids of one assay (all chromatin datasets when ``assay`` is "all")."""
+        """Dataset ids of one assay (all chromatin and methylation datasets when ``assay`` is "all"; single-cell data have no
+        genome regions, so they are not among them)."""
         a = assay or self.assay
-        return [k for k, v in self.chrom.items() if a == "all" or getattr(v, "assay", k.split("-")[0]) == a]
+        if a == "all":
+            return [k for k, v in self.chrom.items() if getattr(v, "assay", "") != "scrna"]
+        return [k for k, v in self.chrom.items() if getattr(v, "assay", k.split("-")[0]) == a]
 
     def dataset_id(self, assay: str | None = None) -> str:
         """The dataset shown for an assay (its first one unless another was picked)."""
@@ -117,7 +120,7 @@ class Workspace:
     @staticmethod
     def _fingerprint(data) -> tuple:
         smp = getattr(data, "samples", None)
-        n = 0
+        n = int(getattr(data, "n_cells", 0))
         for attr in ("cpg", "consensus", "counts"):
             v = getattr(data, attr, None)
             if v is not None and hasattr(v, "shape"):
@@ -191,6 +194,8 @@ class Workspace:
         if kind == "samples":
             return self.samples is not None and self.samples.shape[1] > 0
         cd = self.chrom_data()
+        if kind == "sc":
+            return getattr(cd, "assay", "") == "scrna"
         if kind == "chrom":
             return cd is not None
         if kind == "chrom_counts":
@@ -201,7 +206,7 @@ class Workspace:
             return cd is not None and cd.genes is not None
         if kind == "meth":
             return cd is not None and getattr(cd, "assay", "") == "meth"
-        if kind in ("cde", "peaksets", "motifs", "great"):
+        if kind in ("cde", "peaksets", "motifs", "great", "scde", "scscore"):
             return bool(self.results.get(self.chrom_kind(kind)))
         return bool(self.results.get(kind))
 

@@ -40,7 +40,7 @@ def library_page(mods: list[Module], ws: Workspace) -> None:
                 missing = m.missing(ws)
                 c2.write(":green[Ready]" if not missing else ":gray[Needs " + ", ".join(missing) + "]")
     with st.container(border=True):
-        st.markdown("**Coming next:** single cell, and splicing / isoform analysis once salmon transcript or rMATS "
+        st.markdown("**Coming next:** more single-cell pages (immune cells, dormancy, the uterus), and splicing / isoform analysis once salmon transcript or rMATS "
                     "outputs are part of your runs.")
 
 
@@ -62,7 +62,12 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             # DNA methylation
             "meth_import": "Data", "meth_qc": "Quality control", "meth_diff": "Differential methylation",
             "meth_joint": "Differential methylation", "meth_regions": "Regions & signal",
-            "meth_expression": "Integration", "meth_tools": "Regions & signal", "meth_locus": "Regions & signal"}
+            "meth_expression": "Integration", "meth_tools": "Regions & signal", "meth_locus": "Regions & signal",
+            # single cell
+            "sc_import": "Data", "sc_umap": "Explore", "sc_celltypes": "Explore", "sc_genes": "Explore",
+            "sc_composition": "Compare conditions", "sc_de": "Compare conditions", "sc_scores": "Compare conditions",
+            "sc_results": "Results"}
+SC_GROUPS = ["Home", "Data", "Explore", "Compare conditions", "Results", "Figures & report"]
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
 METH_GROUPS = ["Home", "Data", "Quality control", "Differential methylation", "Regions & signal", "Motifs & GO",
@@ -361,7 +366,7 @@ def update_notice() -> None:
 def sidebar_groups(mods: list[Module], assay: str) -> dict[str, list[Module]]:
     """Sidebar sections of an assay in order: the assay's pages, then Integration (Transposable elements,
     Integrate), then Figures & report always last (Ivan, 2026-12-21)."""
-    out: dict[str, list[Module]] = {g: [] for g in (GROUPS if assay == "rna" else METH_GROUPS if assay == "meth"
+    out: dict[str, list[Module]] = {g: [] for g in (GROUPS if assay == "rna" else METH_GROUPS if assay == "meth" else SC_GROUPS if assay == "scrna"
                                                     else CHROM_GROUPS)}
     for m in mods:
         if not (assay in m.assays or m.id in SHARED):
@@ -426,6 +431,8 @@ def main() -> None:
         cd = ws.chrom_data()
         if meth and cd is not None and getattr(cd, "cpg", None) is not None:
             st.caption(f"**Data:** {len(cd.samples)} samples · {len(cd.cpg):,} CpGs")
+        elif ws.assay == "scrna" and cd is not None:
+            st.caption(f"**Data:** {cd.n_cells:,} cells · {len(cd.levels('celltype'))} cell types · {len(cd.samples)} replicates")
         elif not rna and cd is not None:
             st.caption(f"**Data:** {chromui.summary_line(cd)}")
         if rna and ws.counts is not None:
@@ -463,7 +470,7 @@ def main() -> None:
     ws.ui["page_id"] = page_id
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True
-    if page_id.startswith(("chrom_", "meth_")) and ws.assay != "rna":
+    if page_id.startswith(("chrom_", "meth_", "sc_")) and ws.assay != "rna":
         ws.ui[f"visited_{page_id}_{ws.assay}"] = True
     if page_id not in NO_WORKFLOW:
         ui.workflow_bar(ws, page_id)

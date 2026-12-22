@@ -67,7 +67,7 @@ def chrom_overview(ws: Workspace) -> None:
             rows = [{"Comparison": n, **{k: v for k, v in r.summary().items()},
                      "Can I trust it?": trust.assess(r, "peaks", cd).label} for n, r in store.items()]
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    other = [(f"cde@{a}", n) for a, n in ws.chrom.items() if a != ws.assay]
+    other = [a for a in ws.chrom if a != ws.assay]
     if other or ws.counts is not None:
         st.subheader("Other data in this project")
         if ws.counts is not None:
@@ -77,15 +77,66 @@ def chrom_overview(ws: Workspace) -> None:
                 st.markdown(f"- {ws.dataset_label(a)}: {len(d.samples)} samples")
 
 
+SC_NEXT = {
+    "sc_import": "Open the .h5ad of your facility (or the example data)", "sc_umap": "Look at the UMAP",
+    "sc_genes": "See where your gene is on", "sc_composition": "Compare how many cells of each type there are",
+    "sc_de": "Test which genes change in each cell type", "sc_scores": "Look at the cell cycle and at gene scores",
+    "sc_results": "Read the main findings",
+}
+
+
+def sc_overview(ws: Workspace) -> None:
+    from labseq import scui as SU
+    from labseq.modules.sc_import import show_checks
+
+    sd = SU.data(ws)
+    st.title("Single-cell overview")
+    st.caption(f":material/new_releases: {SU.NEW}")
+    todo = [k for k, v in ui.workflow_done(ws).items() if not v and k in ui.PAGES]
+    if todo:
+        c = st.columns([4, 1])
+        c[0].info(f"**Next step:** {SC_NEXT[todo[0]]}.", icon=":material/assistant_navigation:")
+        c[1].page_link(ui.PAGES[todo[0]], label="Go", icon=":material/arrow_forward:")
+    if sd is None:
+        autosave.start_panel(ws)
+        st.write("Start from the processed .h5ad of your facility: see its UMAPs and genes, check that a knocked-out gene is lost, compare cell "
+                 "type shares, genes, cell cycle and gene scores between WT and KO on replicates, and export figures.")
+        return
+    from labseq.analysis.singlecell import check_design
+
+    c = st.columns(5)
+    c[0].metric("Cells", f"{sd.n_cells:,}")
+    c[1].metric("Cell types", len(sd.levels("celltype")))
+    c[2].metric("Replicates", len(sd.samples) or "unknown")
+    c[3].metric("Raw counts", "yes" if sd.counts_key else "no")
+    c[4].metric("Figures in report", len(ws.report))
+    st.caption(f"Data: {sd.source}")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.subheader("Can the conditions be compared?")
+        show_checks(check_design(sd))
+    with right:
+        st.subheader("Samples")
+        if sd.samples.empty:
+            st.caption("The file does not say which cells come from which animal.")
+        else:
+            st.dataframe(sd.samples.rename(columns={"group": "condition"}), width="stretch")
+    rows = [{"Test": n, "Cell types tested": len(r.results), "Up": r.summary()["up"], "Down": r.summary()["down"]} for n, r in SU.store(ws, "scde").items()]
+    if rows:
+        st.subheader("Genes, WT vs KO")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 ASSAY_INTRO = {
     "rna": "Bulk RNA-seq: QC, DESeq2 / limma, GO and GSEA, co-expression modules, genome browser",
     "chip": "ChIP-seq: peaks, differential binding, annotation, profiles, motifs, genome browser",
     "cutrun": "CUT&RUN / CUT&Tag: the same peak pages, tuned for low-background data",
     "atac": "ATAC-seq: open chromatin, TSS enrichment, differential accessibility, TF footprints by motif",
     "meth": "DNA methylation (EM-seq, E5hmC-seq, WGBS): QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view",
+    "scrna": "scRNA-seq (under Single cell): your processed .h5ad: UMAPs, genes, cell type shares, WT vs KO per cell type, cell cycle, scores",
 }
 SHARED_INTRO = ("Transposable elements (RepeatMasker families, TE expression, peaks and methylation over TEs) and "
-                "Integrate (RNA + chromatin + methylation) are in every assay's sidebar.")
+                "Integrate (RNA + chromatin + methylation) are in the sidebar of every bulk assay.")
 
 
 def assays_intro() -> None:
@@ -95,7 +146,7 @@ def assays_intro() -> None:
 
     st.markdown("**What you can analyse** (pick the assay in the tabs at the top):")
     st.markdown("\n".join(f"- **{ASSAY_SHORT[a]}**: {ASSAY_INTRO[a].split(': ', 1)[1]}" for a in ALL_ASSAYS))
-    st.caption(SHARED_INTRO + " Single cell (scRNA-seq, scATAC-seq, multiome) is coming.")
+    st.caption(SHARED_INTRO + " scATAC-seq and multiome are planned.")
 
 
 class Overview(Module):
@@ -104,6 +155,9 @@ class Overview(Module):
             from labseq.modules import meth_import
 
             meth_import.overview(ws)
+            return
+        if ws.assay == "scrna":
+            sc_overview(ws)
             return
         if ws.assay != "rna":
             chrom_overview(ws)

@@ -105,7 +105,7 @@ def record(ws, kind: str, name: str, obj: Any = None, summary: str = "", setting
     log = getattr(obj, "log", None)
     entries(ws).append({"time": datetime.now(), "kind": kind, "name": name, "page": page, "assay": ws.assay,
                         "params": params, "widgets": _widgets(), "summary": summary or _summary(obj),
-                        "top": _top(obj) if kind.split("@")[0] not in ("de", "cde") else [],
+                        "top": _top(obj) if kind.split("@")[0] not in ("de", "cde", "scde", "scscore") else [],
                         "log": [str(x) for x in log][:40] if isinstance(log, (list, tuple)) else [],
                         "excluded": sorted(getattr(ws, "excluded", set()))})
     del entries(ws)[:-500]
@@ -114,7 +114,7 @@ def record(ws, kind: str, name: str, obj: Any = None, summary: str = "", setting
 KINDS = {"de": "Differential expression", "cde": "Differential peaks", "cfc": "Fold changes (not tested)", "gsea": "GSEA", "ora": "Over-representation",
          "activity": "TF & pathway activity", "promoter_motifs": "Motifs in promoters", "modules": "WGCNA modules",
          "scores": "Gene set scores", "great": "GREAT", "motifs": "Motif enrichment", "batch": "Batch correction",
-         "genelists": "Gene list"}
+         "genelists": "Gene list", "scde": "WT vs KO per cell type", "scscore": "Single-cell score"}
 
 
 def readable(params: dict) -> dict[str, str]:
@@ -180,7 +180,22 @@ def _rerun_cde(ws, entry: dict) -> str:
     return res.label
 
 
-RERUN.update({"de": _rerun_de, "cde": _rerun_cde})
+def _rerun_scde(ws, entry: dict) -> str:
+    from labseq.analysis.deseq import DESettings
+    from labseq.modules.sc_de import run_and_store
+
+    dsid, p = entry["kind"].split("@", 1)[1], entry["params"]
+    sd = ws.chrom.get(dsid)
+    if sd is None:
+        raise ValueError("The single-cell dataset of this run is not loaded.")
+    ws.active["scrna"] = dsid
+    names = {f.name for f in dataclasses.fields(DESettings)}
+    s = DESettings(**{k: v for k, v in p.items() if k in names})
+    return run_and_store(ws, sd, s, [t for t in p.get("celltypes") or sd.levels("celltype") if t in sd.levels("celltype")],
+                         int(p.get("min_cells", 20)))
+
+
+RERUN.update({"de": _rerun_de, "cde": _rerun_cde, "scde": _rerun_scde})
 
 
 def table(ws):

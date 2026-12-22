@@ -262,12 +262,19 @@ class MethDiff(Module):
         return P.selected_gene_ids(ev) if ev is not None else []
 
     HEAT_ROWS = {"top": "Most significant", "delta": "Largest |Δ|", "hyper": "Hypermethylated only",
-                 "hypo": "Hypomethylated only", "picked": "Points picked on the volcano", "list": "A gene list"}
+                 "hypo": "Hypomethylated only", "picked": "Points picked on the volcano", "list": "A saved gene list"}
 
     def _heatmap(self, ws, md, res, sig, key, picked) -> None:
         t = res.table
+        g_names = t["gene_name"].dropna().astype(str)
+        g_names = pd.Series(g_names.to_numpy(), index=g_names.to_numpy())
+        g_names = g_names[~g_names.index.duplicated()]
+        mine = ui.paste_genes(ws, f"{key}_hlist", g_names, note=ui.ONLY_YOURS,
+                              help="Symbols separated by commas, spaces or new lines. The heatmap shows the regions of "
+                                   "these genes, changed or not.")
         c = st.columns([2, 1, 2])
-        rows = c[0].selectbox("Regions", list(self.HEAT_ROWS), format_func=self.HEAT_ROWS.get, key=f"{key}_hrows")
+        rows = c[0].selectbox("Regions", list(self.HEAT_ROWS), format_func=self.HEAT_ROWS.get, key=f"{key}_hrows",
+                              disabled=bool(mine))
         top = c[1].number_input("How many", 5, 2000, 100, 10, key=f"{key}_ntop")
         scale = c[2].radio("Values", list(MP.HEAT_SCALES), format_func=MP.HEAT_SCALES.get, horizontal=True,
                            key=f"{key}_hscale",
@@ -281,7 +288,9 @@ class MethDiff(Module):
                             help="Hypermethylated regions on top, hypomethylated below, with a coloured bar.")
         lab = o[4].selectbox("Row labels", ["auto", "show", "hide"], key=f"{key}_hlab")
         pool = sig
-        if rows == "hyper":
+        if mine:
+            pool = t[t["gene_name"].astype(str).isin(set(mine))]
+        elif rows == "hyper":
             pool = sig[sig["delta"] > 0]
         elif rows == "hypo":
             pool = sig[sig["delta"] < 0]
@@ -291,15 +300,13 @@ class MethDiff(Module):
                 st.info("Pick points on the volcano (box or lasso) first.")
                 return
         elif rows == "list":
-            names = t["gene_name"].astype(str)
-            got = ui.gene_list_input(ws, f"{key}_hlist", pd.Series(names.to_numpy(), index=names.to_numpy()),
-                                     allow_sets=False)
+            got = ui.gene_list_input(ws, f"{key}_hlist", g_names, allow_sets=False, paste=False)
             want = {str(x).upper() for v in got.values() for x in v}
             pool = t[t["gene_name"].astype(str).str.upper().isin(want)]
             if pool.empty:
-                st.info("Choose a gene list (or paste genes) to show their regions.")
+                st.info("Choose a saved gene list to show its regions.")
                 return
-        order = pool["delta"].abs().sort_values(ascending=False).index if rows == "delta" else \
+        order = pool["delta"].abs().sort_values(ascending=False).index if rows == "delta" and not mine else \
             pool["pvalue"].sort_values().index
         ids = list(order[:int(top)])
         b = res.normalized.loc[res.normalized.index.intersection(ids)]
@@ -324,7 +331,7 @@ class MethDiff(Module):
         rs = rs.rename(index=ren) if rs is not None else None
         grp = res.samples["group"].astype(str)
         labels = None if lab == "auto" else lab == "show"
-        title = f"{self.HEAT_ROWS[rows]}: {res.name}"
+        title = f"{'Your genes' if mine else self.HEAT_ROWS[rows]}: {res.name}"
         kw = dict(scale=scale, cluster_rows=crow, cluster_cols=ccol and not means, means=means, row_split=rs,
                   labels=labels)
         ui.figure(ws, f"{key}_heat", MP.meth_heatmap(b, grp, title, **kw),

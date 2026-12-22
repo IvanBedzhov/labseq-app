@@ -14,7 +14,7 @@ _version = re.search(r'__version__ = "([^"]+)"', (_root / "labseq" / "__init__.p
 _b = _root / "labseq" / "_build.py"
 _build_no = (re.search(r"'number': (\d+)", _b.read_text()).group(1) if _b.exists() else "0")
 
-for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata",
+for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic_contrasts", "anndata", "h5py",
             "PyWGCNA", "pyvis", "seaborn", "reactome2py", "biomart", "pybigtools", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d
@@ -24,7 +24,7 @@ for pkg in ("streamlit", "plotly", "gseapy", "pydeseq2", "formulaic", "formulaic
 # Streamlit executes labseq/gui/streamlit_app.py from disk, and the example data is read from disk.
 datas += collect_data_files("labseq", include_py_files=True)
 
-for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "plotly", "pandas", "numpy", "scipy",
+for dist in ("streamlit", "pydeseq2", "gseapy", "anndata", "h5py", "plotly", "pandas", "numpy", "scipy",
              "scikit-learn", "matplotlib", "openpyxl", "labseq", "formulaic", "pyarrow", "PyWGCNA", "seaborn",
              "statsmodels", "reactome2py", "biomart", "rsrc", "pybigtools"):
     try:
