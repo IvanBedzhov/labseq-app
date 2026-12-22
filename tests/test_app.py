@@ -150,7 +150,7 @@ def test_visualisation_pages(offline_library):
     at.text_area(key=f"de_volcano_{key}_hl_paste").input("\n".join(top[2:5]) + "\nNotAGene").run()
     at.toggle(key=f"de_volcano_{key}_dim").set_value(True).run()
     no_errors(at)
-    assert any("3 of 4 pasted genes found" in c.value for c in at.caption)
+    assert any("3 of 4 genes found" in c.value for c in at.caption)
     at.button(key=f"de_volcano_{key}_hl_paste_save").click().run()
     no_errors(at)
     assert "My genes" in ws.store("genelists")

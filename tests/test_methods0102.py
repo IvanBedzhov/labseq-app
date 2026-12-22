@@ -216,8 +216,6 @@ MODULE.render(workspace())
 """, default_timeout=600).run()
     assert not at.exception, at.exception
     assert any("turned round here" in m.value for m in at.markdown)
-    at.text_area(key="ig_fc_names").set_value("Snap47").run()
-    assert not at.exception, at.exception
     for how in ("promoter", "mean"):
         if not any(b.key == "ig_go" for b in at.button):
             at.button(key="ig_edit").click().run()
@@ -226,6 +224,8 @@ MODULE.render(workspace())
         assert not at.exception, at.exception
         assert ws.store("integration")["setup"]["how"] == how
         assert any("Turned round to match: H3K27ac" in c.value for c in at.caption)
+    at.text_area(key="ig_fc_names").set_value("Snap47").run()
+    assert not at.exception, at.exception
     for x in (ws.chrom, ws.results, ws.cache):
         x.clear()
     ws.set_data(None, None)
