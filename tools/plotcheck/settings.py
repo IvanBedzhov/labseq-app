@@ -213,7 +213,7 @@ def main() -> None:
     _record_options()
     ws, _ = K.setup()
     OUT.write_text("")
-    for assay in ("rna", "chip", "atac", "meth"):
+    for assay in ("rna", "chip", "atac", "meth", "scrna"):
         if assay != "rna" and not ws.datasets(assay):
             continue
         for m in modules():
