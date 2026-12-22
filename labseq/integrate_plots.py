@@ -407,7 +407,7 @@ def tf_network(edges: pd.DataFrame, tf_lfc: Mapping[str, float] | None = None, t
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     tfs_of = edges.groupby("gene")["tf"].apply(lambda x: ", ".join(dict.fromkeys(x)))
     vals = [float(lfc.get(n[1], 0)) for n in genes]
-    lim = max(max(abs(v) for v in vals), 0.5)
+    lim = lfc_limit(vals)
     top = set(sorted(genes, key=lambda n: -abs(lfc.get(n[1], 0)))[: int(label_genes)])
     fig.add_trace(go.Scatter(
         x=[pos[n][0] for n in genes], y=[pos[n][1] for n in genes], mode="markers+text" if top else "markers",
@@ -456,7 +456,7 @@ def s_tf_network(edges, tf_lfc=None, title="", layout="spring", modules=None, la
     genes = [n for n in g.nodes if n[0] == "gene"]
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     vals = np.array([lfc.get(n[1], 0) for n in genes], dtype=float)
-    lim = max(float(np.abs(vals).max()), 0.5)
+    lim = lfc_limit(vals)
     sc = ax.scatter([pos[n][0] for n in genes], [pos[n][1] for n in genes], c=vals, cmap=s.div_cmap, vmin=-lim,
                     vmax=lim, s=[S._ps(10 + 5 * g.degree(n)) for n in genes], edgecolors="#333333", linewidths=0.3,
                     zorder=2)
@@ -480,15 +480,15 @@ def s_tf_network(edges, tf_lfc=None, title="", layout="spring", modules=None, la
 
 
 def tf_target_matrix(edges: pd.DataFrame, max_genes: int = 60) -> pd.DataFrame:
-    """TF x target gene: the gene's RNA log2FC where the TF's motif is in a linked peak, blank otherwise; genes
-    with most TFs first (then largest change), both axes ordered by shared pattern."""
+    """TF x target gene: number of changed peaks linked to the gene that carry the TF's motif, blank without one;
+    genes with most TFs first (then largest change), both axes ordered by shared pattern."""
     if edges.empty:
         return pd.DataFrame()
     e = edges.drop_duplicates(["tf", "gene"])
     ntf = e.groupby("gene")["tf"].nunique()
     lfc = e.drop_duplicates("gene").set_index("gene")["rna_lfc"]
     keep = sorted(ntf.index, key=lambda gn: (-ntf[gn], -abs(lfc[gn])))[: int(max_genes)]
-    m = e[e["gene"].isin(keep)].pivot(index="tf", columns="gene", values="rna_lfc")
+    m = e[e["gene"].isin(keep)].pivot(index="tf", columns="gene", values="n_peaks")
     b = m.notna().astype(float)
     if len(b) > 2:
         from scipy.cluster.hierarchy import leaves_list, linkage
@@ -501,42 +501,85 @@ def tf_target_matrix(edges: pd.DataFrame, max_genes: int = 60) -> pd.DataFrame:
     return m
 
 
+def lfc_limit(values, cap: float = 5.0) -> float:
+    """Colour range for log2 fold changes: the largest one, but at most ``cap`` (a gene with next to no reads in one
+    group reaches 10 and would make every other colour pale)."""
+    v = np.abs(np.asarray(values, dtype=float))
+    v = v[np.isfinite(v)]
+    return float(np.clip(v.max() if len(v) else 0.5, 0.5, cap))
+
+
+def _tf_target_parts(edges: pd.DataFrame, max_genes: int):
+    m = tf_target_matrix(edges, max_genes)
+    lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"].reindex(m.columns) if len(m) else None
+    return m, lfc
+
+
 @ST.styled("compare", after=P._tag)
 def tf_target_heatmap(edges: pd.DataFrame, max_genes: int = 60, title: str = "") -> go.Figure:
+    """TF x target genes: colour = peaks behind the link; the strip on top = the gene's own RNA change."""
+    from plotly.subplots import make_subplots
+
     s = ST.get()
-    m = tf_target_matrix(edges, max_genes)
+    m, lfc = _tf_target_parts(edges, max_genes)
     if m.empty:
         return P.placeholder(ValueError("No TF-target links with these settings."))
-    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
-    fig = go.Figure(go.Heatmap(z=m.to_numpy(), x=list(m.columns), y=list(m.index), colorscale=s.div_scale,
-                               zmin=-lim, zmax=lim, colorbar=dict(title="RNA log2FC"), xgap=1, ygap=1,
-                               customdata=np.array([[c] * len(m.index) for c in m.columns]).T,
-                               hovertemplate="%{y} → %{x}<br>RNA log2FC %{z:.2f}<extra></extra>"))
-    fig.update_xaxes(tickangle=-60, tickfont=dict(size=9))
-    fig.update_yaxes(autorange="reversed")
-    return P._layout(fig, title or "TF × target genes", height=max(320, 26 * len(m) + 160))
+    lim = lfc_limit(lfc)
+    top = max(1.0, float(np.nanmax(m.to_numpy())))
+    h = max(380, 26 * len(m) + 200)
+    strip = 20 / (h - 160)
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[strip, 1 - strip],
+                        vertical_spacing=8 / (h - 160))
+    bar = dict(lenmode="pixels", len=110, thickness=14, yanchor="top", x=1.02, xanchor="left")
+    genes = list(m.columns)
+    fig.add_trace(go.Heatmap(z=[lfc.to_numpy()], x=genes, y=["RNA change"], colorscale=s.div_scale, zmin=-lim,
+                             zmax=lim, xgap=1, colorbar=dict(title="RNA log2FC", y=1.0, **bar), customdata=[genes],
+                             hovertemplate="%{x}<br>RNA log2FC %{z:.2f}<extra></extra>"), row=1, col=1)
+    fig.add_trace(go.Heatmap(z=m.to_numpy(), x=genes, y=list(m.index), xgap=1, ygap=1, zmin=0, zmax=top,
+                             colorscale=[[0, _mix(ST.ink(), "#ffffff", 0.9)], [1, s.colors[0]]],
+                             colorbar=dict(title="Peaks with<br>the motif", y=1 - 150 / (h - 160),
+                                           **({"dtick": 1} if top < 6 else {}), **bar),
+                             customdata=np.array([[g] * len(m.index) for g in genes]).T,
+                             hovertemplate="%{y} → %{x}<br>%{z:.0f} changed peaks with the motif<extra></extra>"),
+                  row=2, col=1)
+    fig.update_xaxes(showticklabels=False, ticks="", row=1, col=1)
+    fig.update_xaxes(tickangle=-60, tickfont=dict(size=9), row=2, col=1)
+    fig.update_yaxes(autorange="reversed", row=2, col=1)
+    fig.update_yaxes(ticks="", row=1, col=1)
+    return P._layout(fig, title or "TF × target genes", height=h)
 
 
 @ST.styled("compare", after=S._finish)
 def s_tf_target_heatmap(edges, max_genes=60, title=""):
+    from matplotlib.colors import LinearSegmentedColormap
+
     s = ST.get()
-    m = tf_target_matrix(edges, max_genes)
-    fig, ax = S._subplots((max(4, 0.16 * m.shape[1] + 2), max(2.5, 0.22 * len(m) + 1.2)))
+    m, lfc = _tf_target_parts(edges, max_genes)
+    height = max(2.8, 0.22 * len(m) + 1.5)
+    fig, axs = S._subplots((max(4.5, 0.16 * m.shape[1] + 2.2), height), nrows=2, sharex=True,
+                           gridspec_kw={"height_ratios": [1, max(len(m), 1)]})
     if m.empty:
-        ax.text(0.5, 0.5, "No TF-target links", ha="center")
-        ax.set_axis_off()
+        for ax in axs:
+            ax.set_axis_off()
+        axs[1].text(0.5, 0.5, "No TF-target links", ha="center")
         return fig
-    lim = max(float(np.nanmax(np.abs(m.to_numpy()))), 0.5)
-    im = ax.imshow(np.ma.masked_invalid(m.to_numpy(float)), cmap=s.div_cmap, vmin=-lim, vmax=lim, aspect="auto",
-                   interpolation="nearest")
-    ax.set_facecolor("#f1f1f1")
-    ax.set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=5.5, style="italic")
-    ax.set_yticks(range(len(m)), m.index, fontsize="x-small")
-    ax.tick_params(length=0)
-    for sp in ax.spines.values():
-        sp.set_visible(False)
-    fig.colorbar(im, ax=ax, label="RNA log2FC", shrink=0.6)
-    S._title(ax, title or "TF × target genes")
+    lim = lfc_limit(lfc)
+    top = max(1.0, float(np.nanmax(m.to_numpy())))
+    links = LinearSegmentedColormap.from_list("links", [_mix(ST.ink(), "#ffffff", 0.9), s.colors[0]])
+    a = axs[0].imshow([lfc.to_numpy()], cmap=s.div_cmap, vmin=-lim, vmax=lim, aspect="auto", interpolation="nearest")
+    axs[0].set_yticks([0], ["RNA change"], fontsize="x-small")
+    b = axs[1].imshow(np.ma.masked_invalid(m.to_numpy(float)), cmap=links, vmin=0, vmax=top, aspect="auto",
+                      interpolation="nearest")
+    axs[1].set_xticks(range(m.shape[1]), m.columns, rotation=90, fontsize=5.5, style="italic")
+    axs[1].set_yticks(range(len(m)), m.index, fontsize="x-small")
+    for ax in axs:
+        ax.tick_params(length=0)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    axs[0].tick_params(labelbottom=False)
+    fig.colorbar(b, ax=axs, label="Peaks with the motif", shrink=0.6, ticks=range(int(top) + 1) if top < 6 else None)
+    fig.colorbar(a, ax=axs, label="RNA log2FC", shrink=0.6)
+    S._title(axs[0], title or "TF × target genes")
     return fig
 
 
@@ -637,7 +680,7 @@ def network_html(edges: pd.DataFrame, layout: str = "spring", modules: Mapping[s
         return "<p>No TF-target links.</p>"
     g, pos = _layout_network(edges, layout)
     lfc = edges.drop_duplicates("gene").set_index("gene")["rna_lfc"]
-    lim = max(float(lfc.abs().max()), 0.5)
+    lim = lfc_limit(lfc)
     mc = _module_colors(modules)
     nodes, idx = [], {}
     for n in g.nodes:

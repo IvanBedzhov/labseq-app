@@ -1018,10 +1018,9 @@ class Integrate(Module):
         m.index = top["gene_name"].astype(str)
         m = m[~m.index.duplicated()]
         c = st.columns([2, 1, 1, 1])
-        cl = c[0].segmented_control("Cluster", list(IP.CLUSTER_CHOICES), format_func=IP.CLUSTER_CHOICES.get,
-                                    default="both", key="ig_sum_cluster",
-                                    help="Group genes with similar changes, and datasets that change alike "
-                                         "(hierarchical clustering).") or "none"
+        cl = c[0].selectbox("Cluster", list(IP.CLUSTER_CHOICES), format_func=IP.CLUSTER_CHOICES.get, index=3,
+                            key="ig_sum_cluster", help="Group genes with similar changes, and datasets that change "
+                                                       "alike (hierarchical clustering).")
         method = c[1].selectbox("Linkage", ["average", "complete", "ward", "single"], key="ig_sum_link",
                                 disabled=cl == "none")
         metric = c[2].selectbox("Distance", ["euclidean", "correlation"], key="ig_sum_metric",
@@ -1091,8 +1090,7 @@ class Integrate(Module):
         t = res.table
         by_label = {m.label: m for m in MO.motifs_for(None)}
         c = st.columns([4, 1, 1])
-        view = c[0].segmented_control("Plot", self.MOTIF_VIEWS, default=self.MOTIF_VIEWS[0], key="ig_mo_view") \
-            or self.MOTIF_VIEWS[0]
+        view = c[0].selectbox("Plot", self.MOTIF_VIEWS, key="ig_mo_view")
         top = c[1].number_input("Motifs", 5, 60, 20, key="ig_mo_top")
         tf = None
         if comb.rna is not None:
@@ -1238,7 +1236,13 @@ class Integrate(Module):
                   section=SECTION, title="Motif families: changed in all")
 
     # ------------------------------------------------------------------ TF network
+    NET_NOTE = "A motif means the TF could bind there, not that it does: ChIP-seq or CUT&RUN shows binding."
     NET_VIEWS = ["Network", "Draggable network", "TF × target heatmap", "Chord diagram", "TF modules"]
+
+    @staticmethod
+    def _net_default(results: list[str]) -> str:
+        """The motif result to start with: the latest one of changed peaks, else the latest."""
+        return next((r for r in reversed(results) if not r.startswith("All consensus")), results[-1])
 
     def _net_edges(self, ws, comb: Combined, p, rn: str, n_tf: int, direction: str) -> pd.DataFrame | None:
         """Edges TF -> gene for one chromatin dataset (motif scan of its changed peaks is cached)."""
@@ -1275,24 +1279,36 @@ class Integrate(Module):
                        + (f" {', '.join(missing)} also need the genome FASTA (chromatin Import page)." if missing
                           else ""))
             return
-        c = st.columns([3, 3, 1, 1])
+        c = st.columns([2, 1.3, 2.4])
+        view = c[0].selectbox("View", self.NET_VIEWS, key="ig_net_view")
+        targets = c[1].selectbox("Target genes", list(IG.NET_TARGETS), key="ig_net_tgt",
+                                 format_func=IG.NET_TARGETS.get)
+        focus_at = c[2].empty()  # filled below, once the links are known
+        more = st.expander("More settings", icon=":material/tune:")
+        with more:
+            c = st.columns([3, 3, 1.2, 1.2])
         src = c[0].multiselect("Motifs from (mark / dataset)", [x.label for x in ready], default=[ready[0].label],
                                key="ig_net_srcs", help="Several datasets: their links are pooled; a TF found in "
                                "both counts the peaks of both.")
         picks = [x for x in ready if x.label in src]
         if not picks:
-            ui.problem("Choose at least one dataset.")
+            ui.problem("Choose at least one dataset (More settings).")
             return
         if len(picks) == 1:
-            res = ws.results[f"motifs@{picks[0].key}"]
-            rns = {picks[0].key: c[1].selectbox("Motif result", list(res), index=len(res) - 1, key="ig_net_res")}
+            res = list(ws.results[f"motifs@{picks[0].key}"])
+            rns = {picks[0].key: c[1].selectbox("Motif result", res, index=res.index(self._net_default(res)),
+                                                key="ig_net_res")}
         else:
-            rns = {x.key: list(ws.results[f"motifs@{x.key}"])[-1] for x in picks}
-            c[1].caption("Latest motif result of each dataset:\n\n" + "\n\n".join(
-                f"{x.label}: {rns[x.key]}" for x in picks))
+            rns = {x.key: self._net_default(list(ws.results[f"motifs@{x.key}"])) for x in picks}
+            c[1].caption("Motif results used:\n\n" + "\n\n".join(f"{x.label}: {rns[x.key]}" for x in picks))
         n_tf = c[2].number_input("Motifs scanned", 3, 40, 15, key="ig_net_ntf",
                                  help="Top enriched motifs scanned in the changed peaks.")
         direction = c[3].selectbox("Peaks", ["changed", "up", "down"], key="ig_net_dir")
+        general = [x.label for x in picks if rns[x.key].startswith("All consensus")]
+        if general:
+            st.info(f"The motifs come from **all** peaks of {', '.join(general)}, so they are typical of the tissue "
+                    "rather than of the change. For motifs behind the change, run a motif search on the changed peaks "
+                    "(Motifs page, or 'Find motifs' in the Summary tab).", icon=":material/info:")
         parts = []
         for x in picks:
             e = self._net_edges(ws, comb, x, rns[x.key], int(n_tf), direction)
@@ -1305,14 +1321,37 @@ class Integrate(Module):
             ui.problem("No changed gene is linked to a changed peak containing these motifs.")
             return
 
-        # filters
-        f = st.columns([1, 1.3, 1, 2])
+        with more:
+            f = st.columns([1.2, 1.2, 2, 2, 1.2], vertical_alignment="bottom")
         top_n = f[0].number_input("Top TFs", 2, 60, 12, key="ig_net_top", help="TFs with most target genes.")
-        targets = f[1].segmented_control("Targets", list(IG.NET_TARGETS), default="both", key="ig_net_tgt",
-                                         format_func=lambda k: {"both": "Up + down", "up": "Up",
-                                                                "down": "Down"}[k]) or "both"
-        min_pk = f[2].number_input("Min peaks per link", 1, 20, 1, key="ig_net_minpk")
-        view = f[3].segmented_control("View", self.NET_VIEWS, default="Network", key="ig_net_view") or "Network"
+        min_pk = f[1].number_input("Min peaks per link", 1, 20, 1, key="ig_net_minpk")
+        only_expr = f[2].toggle("Only expressed TFs", True, key="ig_net_expr",
+                                help="Leaves out TFs with fewer than 10 normalised reads on average in the RNA-seq "
+                                     "data: a TF that is not there cannot bind.")
+        grouped = f[3].toggle("Group similar motifs", True, key="ig_net_group",
+                              help="TFs of one family bind nearly the same sequence and so get nearly the same "
+                                   "targets (at least half in common). They are drawn once, under the name of the "
+                                   "best expressed member; '+2' means two more could be meant.")
+        n_lab = f[4].number_input("Label genes", 0, 100, 0, key="ig_net_lab",
+                                  help="Label the most changed genes.") if view == "Network" else 0
+        info = IG.tf_info(edges["tf"].unique(), comb.rna.res.table,
+                          ws.counts.gene_names if ws.counts is not None else None)
+        low = info.index[info["status"] == "low"]
+        if only_expr and len(low):
+            edges = edges[~edges["tf"].isin(low)]
+            st.caption(f"Left out, not expressed in the RNA-seq data: {', '.join(info['symbol'][low].unique())}.")
+            if edges.empty:
+                ui.problem("None of these TFs is expressed in the RNA-seq data. Turn off 'Only expressed TFs' (More "
+                           "settings) to see them anyway.")
+                return
+        if grouped:
+            from labseq.analysis import motifs as MO
+
+            edges, nodes_t = IG.group_similar_tfs(edges, info, {m.name: m.family for m in MO.motifs_for(None)})
+        else:
+            edges = edges.assign(tf=edges["tf"].astype(str).map(info["symbol"]))
+            nodes_t = info.reset_index(drop=True).assign(tf=info["symbol"].to_numpy(), similar="")
+        nodes_t = nodes_t.drop_duplicates("tf").set_index("tf")
 
         # focus (a click on a TF in the network sets it)
         all_e = IG.collapse_edges(IG.filter_edges(edges, None, targets, int(min_pk)))
@@ -1324,12 +1363,14 @@ class Integrate(Module):
             st.session_state["ig_net_focus"] = nxt
         if st.session_state.get("ig_net_focus") not in opts:
             st.session_state["ig_net_focus"] = "(none)"
-        fc = st.columns([3, 2, 1])
-        focus = fc[0].selectbox("Focus on", opts, key="ig_net_focus",
-                                help="One TF and its target genes, or one gene and the TFs that may control it. "
-                                     "Clicking a TF in the network focuses on it.")
-        layout = fc[1].selectbox("Layout", list(IP.NET_LAYOUTS), format_func=IP.NET_LAYOUTS.get, key="ig_net_layout")
-        n_lab = fc[2].number_input("Label genes", 0, 100, 0, key="ig_net_lab", help="Label the most changed genes.")
+        focus = focus_at.selectbox("Focus on", opts, key="ig_net_focus",
+                                   help="One TF and its target genes, or one gene and the TFs that may control it. "
+                                        "Clicking a TF in the network focuses on it.")
+        layout = "spring"
+        if view in ("Network", "Draggable network"):
+            with more:
+                layout = st.selectbox("Layout", list(IP.NET_LAYOUTS), format_func=IP.NET_LAYOUTS.get,
+                                      key="ig_net_layout")
         ftf = focus[4:] if focus.startswith("TF: ") else None
         fgene = focus[6:] if focus.startswith("Gene: ") else None
         draw = IG.collapse_edges(IG.filter_edges(edges, int(top_n), targets, int(min_pk), focus_tf=ftf,
@@ -1343,8 +1384,7 @@ class Integrate(Module):
         min_shared = st.session_state.get("ig_net_shared", 0.2)
         mods, sim = IG.tf_modules(draw, float(min_shared))
         mod_of = dict(zip(mods["tf"], mods["module"], strict=True))
-        r = IG.rna_by_symbol(comb.rna.res.table)
-        tf_lfc = {tf: r["log2FoldChange"].get(str(tf).upper().split("::")[0], np.nan) for tf in draw["tf"].unique()}
+        tf_lfc = {tf: nodes_t["lfc"].get(tf, np.nan) for tf in draw["tf"].unique()}
         title = "TF → target genes" + (f": {ftf}" if ftf else f": {fgene}" if fgene else "")
 
         if view == "Network":
@@ -1354,7 +1394,7 @@ class Integrate(Module):
                            caption="Diamonds: TF motifs (size = target genes, colour = TF module); circles: changed "
                                    "genes linked to a changed peak with that motif (colour = RNA change, size = number "
                                    "of TFs); line width = peaks behind the link. Scroll to zoom, drag to pan, hover "
-                                   "for details. Click a gene for its card, a TF to focus on it.")
+                                   "for details. Click a gene for its card, a TF to focus on it. " + self.NET_NOTE)
             self._net_click(ev)
         elif view == "Draggable network":
             import streamlit.components.v1 as components
@@ -1371,9 +1411,10 @@ class Integrate(Module):
             ev = ui.figure(ws, "ig_net_hm", IP.tf_target_heatmap(draw, int(mg), "TF × target genes"),
                            lambda: IP.s_tf_target_heatmap(draw, int(mg), "TF × target genes"), section=SECTION,
                            title="TF × target genes", select=True,
-                           caption="A filled cell: the TF's motif is in a changed peak linked to the gene; colour = "
-                                   "the gene's RNA change. Rows and columns are ordered by shared targets. Click a "
-                                   "cell for the gene's card.")
+                           caption="A filled cell: the TF's motif is in a changed peak linked to the gene (darker = in "
+                                   "more peaks); blank: no motif. Top strip: the gene's RNA change. Rows and columns "
+                                   "are ordered by shared targets. Click a cell for the gene's card. "
+                                   + self.NET_NOTE)
             self._net_click(ev)
         elif view == "Chord diagram":
             mt = st.slider("TFs shown", 3, 40, 20, key="ig_net_ch_n")
@@ -1402,12 +1443,16 @@ class Integrate(Module):
         # tables + export
         hubs = IG.hub_table(draw)
         hubs["module"] = hubs["tf"].map(mod_of)
+        hubs["similar motifs"] = hubs["tf"].map(nodes_t["similar"])
         hubs["TF expression log2FC"] = hubs["tf"].map(tf_lfc)
+        hubs["TF mean count"] = hubs["tf"].map(nodes_t["base"])
+        hubs["TF RNA"] = hubs["tf"].map(nodes_t["status"])
         with st.expander("Hub TFs, links and export", expanded=False):
             st.dataframe(hubs, hide_index=True, width="stretch",
-                         column_config={"TF expression log2FC": st.column_config.NumberColumn(format="%.2f")})
-            st.caption("A TF whose own gene also changes (last column) is a stronger candidate driver. Motifs are "
-                       "shared within TF families: check which family member is expressed.")
+                         column_config={"TF expression log2FC": st.column_config.NumberColumn(format="%.2f"),
+                                        "TF mean count": st.column_config.NumberColumn(format="%.0f")})
+            st.caption("A TF whose own gene also changes is a stronger candidate driver. Similar motifs: other TFs of "
+                       "the family that fit the same sites.")
             ui.table_download(draw, "TF target edges", "ig_net_tbl")
             nodes, e_tab = IG.network_tables(draw)
             st.markdown("**Cytoscape**: import the GraphML (File → Import → Network from File), or the edge table "

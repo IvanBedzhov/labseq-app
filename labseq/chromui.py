@@ -243,7 +243,7 @@ def top_bar(ws: Workspace, appearance) -> bool:
     st.html("""<style>
 div.st-key-ib_kind button, div.st-key-assay_pick button { min-height: 2.5rem; }
 div.st-key-assay_pick button p { font-size: 1.02rem; font-weight: 600; white-space: nowrap; }
-div.st-key-assay_pick [data-testid="stButtonGroup"] { flex-wrap: wrap; }
+[data-testid="stButtonGroup"], [data-testid="stButtonGroup"] > div { flex-wrap: wrap; }
 div.st-key-assay_pick [data-testid="stButtonGroup"] > div { width: 100%; }
 div.st-key-assay_pick button { flex: 1 1 8.5rem; }
 .ib-chip { display: inline-flex; align-items: center; gap: .45rem; padding: .28rem .75rem; border-radius: 999px;

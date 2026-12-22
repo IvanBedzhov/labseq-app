@@ -90,7 +90,7 @@ class Activity(Module):
         picks = ui.table_picks(tk)
         views = ["Bar", "Dots", "Volcano", "Per sample (heatmap)", "Per group", "Compare comparisons",
                  "Target network"]
-        view = st.segmented_control("Plot", views, default=views[0], key=f"act_view_{k}") or views[0]
+        view = st.selectbox("Plot", views, key=f"act_view_{k}", width=360)
         smp = r["samples"]
         net_name = A.NETWORKS.get(kind, "own network")
         with ui.guarded(view):

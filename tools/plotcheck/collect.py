@@ -175,7 +175,7 @@ def main() -> None:
         at.selectbox(key="act_org").set_value("Other (match symbols only)").run()
         at.button(key="act_run").click().run()
         for view in ["Dots", "Volcano", "Per sample (heatmap)", "Per group", "Target network", "Bar"]:
-            seg = next((w for w in at.get("button_group") if (w.key or "").startswith("act_view_")), None)
+            seg = next((w for w in at.selectbox if (w.key or "").startswith("act_view_")), None)
             if seg is None:
                 break
             seg.set_value(view).run()

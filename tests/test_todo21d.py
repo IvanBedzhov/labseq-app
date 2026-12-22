@@ -222,3 +222,25 @@ def test_export_labels_do_not_cover_each_other():
         boxes = [mt.Text.get_window_extent(t) for t in ax.texts]
         assert not any(a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
         plt.close(fig)
+
+
+def test_similar_tfs_are_grouped_under_the_expressed_one():
+    import pandas as pd
+
+    from labseq.analysis import integrate as IG
+
+    rna = pd.DataFrame({"gene_name": ["Erg", "Elk3", "Zfp395", "Neurod1", "Hnf4a"],
+                        "log2FoldChange": [0.5, 2.0, 1.0, -3.0, 4.0], "padj": 0.01,
+                        "baseMean": [50.0, 900.0, 30.0, 2.0, 700.0]}, index=list("abcde"))
+    info = IG.tf_info(["ERG", "ELK3", "FEV", "ZNF395", "Neurod1", "Hnf4a"], rna, ["Erg", "Fev"])
+    assert info["symbol"].to_dict() == {"ERG": "Erg", "ELK3": "Elk3", "FEV": "Fev", "ZNF395": "Zfp395",
+                                        "Neurod1": "Neurod1", "Hnf4a": "Hnf4a"}
+    assert info["status"].to_dict() == {"ERG": "expressed", "ELK3": "expressed", "FEV": "low", "ZNF395": "expressed",
+                                        "Neurod1": "low", "Hnf4a": "expressed"}
+    rows = [(tf, g, n) for tf, n in (("ERG", 1), ("ELK3", 2), ("FEV", 3)) for g in ("A", "B", "C")]
+    rows += [("Hnf4a", g, 1) for g in ("A", "B", "C")] + [("ZNF395", "D", 1)]
+    e = pd.DataFrame(rows, columns=["tf", "gene", "n_peaks"]).assign(rna_lfc=1.0, direction="up")
+    out, nodes = IG.group_similar_tfs(e, info, {"ERG": "Ets", "ELK3": "Ets", "FEV": "Ets", "Hnf4a": "NR"})
+    assert set(out["tf"]) == {"Elk3 +2", "Hnf4a", "Zfp395"}  # another family with the same targets stays apart
+    assert (out.loc[out["tf"] == "Elk3 +2", "n_peaks"] == 3).all() and len(out) == 7
+    assert nodes.set_index("tf").loc["Elk3 +2", "similar"] == "Erg, Fev"

@@ -5,6 +5,7 @@ enhancer-gene links (Fulco et al. 2019) and chromatin states from combinations o
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -509,6 +510,73 @@ def hub_table(edges: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- TF network helpers
+def tf_info(names, rna: pd.DataFrame, measured=None, min_count: float = 10.0) -> pd.DataFrame:
+    """The TF genes behind motif names: ``symbol`` as written in the RNA-seq data (JASPAR mixes human and mouse
+    names: ZNF395, Erg), their own ``lfc`` and mean normalised count ``base``, and ``status``: expressed, low (below
+    ``min_count``, or removed as too low) or not measured. Dimers (A::B) count as low when one partner is low."""
+    r = rna_by_symbol(rna)
+    known = {str(g).upper(): str(g) for g in (measured if measured is not None else [])}
+    rows = []
+    for name in dict.fromkeys(map(str, names)):
+        syms, base, lfcs, states = [], [], [], []
+        for part in name.split("::"):
+            up = part.upper()
+            sym = next((x for x in (up, re.sub("^ZNF", "ZFP", up)) if x in r.index or x in known), None)
+            if sym is None:
+                syms.append(part)
+                states.append("not measured")
+            elif sym in r.index:
+                syms.append(str(r.loc[sym, "gene_name"]))
+                b = float(r.loc[sym].get("baseMean", np.nan))
+                base.append(b)
+                lfcs.append(float(r.loc[sym, "log2FoldChange"]))
+                states.append("low" if b < min_count else "expressed")
+            else:
+                syms.append(known[sym])
+                base.append(0.0)
+                states.append("low")
+        state = next(x for x in ("low", "not measured", "expressed") if x in states)
+        rows.append((name, "::".join(syms), max(lfcs, key=abs) if lfcs else np.nan, min(base) if base else np.nan,
+                     state))
+    return pd.DataFrame(rows, columns=["tf", "symbol", "lfc", "base", "status"]).set_index("tf")
+
+
+def group_similar_tfs(edges: pd.DataFrame, info: pd.DataFrame, family: dict[str, str],
+                      min_shared: float = 0.5) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One node per kind of motif: TFs of the same family with at least ``min_shared`` of their target genes in
+    common (shared / all) cannot be told apart by their motif, so the best expressed one stands for them. A link
+    keeps the largest number of peaks of any member. Returns the edges with the new TF names and a table with
+    ``tf`` (node name), ``symbol``, ``similar`` (the other members), ``lfc``, ``base`` and ``status``."""
+    cols = ["tf", "symbol", "similar", "lfc", "base", "status"]
+    if edges.empty:
+        return edges, pd.DataFrame(columns=cols)
+    sets = {str(tf): set(g) for tf, g in edges.groupby("tf")["gene"]}
+    # measured TFs first, best expressed on top
+    order = sorted(sets, key=lambda t: (-np.nan_to_num(info["base"].get(t, np.nan), nan=-1.0), t))
+    groups: list[list[str]] = []
+    for tf in order:
+        for g in groups:
+            a, b = sets[g[0]], sets[tf]
+            same = info["symbol"][tf] == info["symbol"][g[0]]
+            fam = family.get(tf) and family.get(tf) == family.get(g[0])
+            if same or (fam and len(a & b) / max(len(a | b), 1) >= min_shared):
+                g.append(tf)
+                break
+        else:
+            groups.append([tf])
+    rows, name_of = [], {}
+    for g in groups:
+        sym = info["symbol"][g[0]]
+        other = [x for x in dict.fromkeys(info["symbol"][t] for t in g) if x != sym]
+        node = f"{sym} +{len(other)}" if other else sym
+        name_of.update(dict.fromkeys(g, node))
+        rows.append((node, sym, ", ".join(other), *info.loc[g[0], ["lfc", "base", "status"]]))
+    e = edges.assign(tf=edges["tf"].astype(str).map(name_of))
+    keys = ["tf", "gene"] + (["dataset"] if "dataset" in e else [])
+    e = e.sort_values("n_peaks", ascending=False, kind="stable").drop_duplicates(keys).sort_index()
+    return e.reset_index(drop=True), pd.DataFrame(rows, columns=cols)
+
+
 NET_TARGETS = {"both": "Up and down genes", "up": "Up genes only", "down": "Down genes only"}
 
 

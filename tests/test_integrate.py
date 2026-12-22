@@ -322,7 +322,7 @@ def test_motif_views(monkeypatch):
     next(b for b in at.button if b.label == "Find motifs").click().run()
     assert not at.exception, at.exception
     for v in ("Ranked with logos", "Volcano", "Position around summits", "Similar motifs", "Footprints"):
-        at.segmented_control(key="chrom_atac_mo_view").set_value(v).run()
+        at.selectbox(key="chrom_atac_mo_view").set_value(v).run()
         assert not at.exception, (v, at.exception)
     # no BAMs -> a plain note, not an error
     assert any("BAM" in str(w.value) for w in [*at.warning, *at.info])

@@ -136,7 +136,7 @@ class ChromMotifs(Module):
         by_label = {m.label: m for m in MO.motifs_for(None)}
         views = ["Dot plot", "Ranked with logos", "Volcano", "Across peak sets", "Position around summits",
                  "Similar motifs", "Footprints"]
-        view = st.segmented_control("Plot", views, default=views[0], key=f"{k}_view") or views[0]
+        view = st.selectbox("Plot", views, key=f"{k}_view", width=360)
         with ui.guarded(view):
             self._motif_view(ws, cd, seqs, res, by_label, view, k)
         cols = ["motif", "id", "family", "consensus", "pct_target", "pct_background", "fold", "pvalue", "padj"]
