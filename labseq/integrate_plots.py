@@ -878,37 +878,140 @@ def s_link_arcs(links, gene, tss, chrom, score="abc", title="", genes=None, peak
     return fig
 
 
+LFC_END = 6.0  # bars of the gene card stop here; the number beside them is the real value
+
+
+def _arrow_rows(rows: pd.DataFrame) -> list[tuple[str, pd.DataFrame, float]]:
+    """The gene card's rows by unit: (unit, rows with ``draw`` and ``text``, end of the axis)."""
+    d = rows.copy()
+    for col, default in (("unit", "log2FC"), ("note", ""), ("missing", "")):
+        if col not in d:
+            d[col] = default
+        d[col] = d[col].fillna(default)
+    out = []
+    for unit in dict.fromkeys(d["unit"]):
+        x = d[d["unit"] == unit].copy()
+        end = LFC_END if unit == "log2FC" else 100.0
+        big = float(x["lfc"].abs().max()) if x["lfc"].notna().any() else 1.0
+        end = min(end, max(1.0 if unit == "log2FC" else 10.0, big))
+        x["draw"] = x["lfc"].clip(-end, end).fillna(0.0)
+        x["text"] = [f"no data{': ' + m if m else ''}" if pd.isna(v) else
+                     ("▲ " if v > 0 else "▼ ") + (f"{v:+.2f}" if unit == "log2FC" else f"{v:+.0f}%") + stars(p)
+                     + (f"  {n}" if n else "")
+                     for v, p, n, m in zip(x["lfc"], x["padj"].astype(float), x["note"], x["missing"], strict=True)]
+        out.append((unit, x, end))
+    return out
+
+
+def _arrow_axis(unit: str) -> str:
+    return "log2 fold change" if unit == "log2FC" else "Δ methylation (percentage points)"
+
+
 @ST.styled("compare", after=P._tag)
 def gene_arrows(rows: pd.DataFrame, gene: str, title: str = "") -> go.Figure:
-    """One gene across datasets: a bar per dataset (log2FC), stars for adjusted p < 0.05."""
+    """One gene across datasets: a bar per dataset with its value, stars for the adjusted p and a note; methylation
+    has its own axis; datasets without data keep their row and say why. ``rows``: dataset, lfc, padj and optionally
+    unit, note, missing."""
     s = ST.get()
-    cols = [s.up if v > 0 else s.down for v in rows["lfc"]]
-    fig = go.Figure(go.Bar(x=rows["lfc"], y=rows["dataset"], orientation="h", marker_color=cols,
-                           text=[("▲ " if v > 0 else "▼ ") + f"{v:+.2f}" + (" *" if p < 0.05 else "")
-                                 for v, p in zip(rows["lfc"], rows["padj"].fillna(1), strict=True)],
-                           textposition="outside", hovertemplate="%{y}<br>log2FC %{x:.2f}<extra></extra>"))
-    fig.add_vline(x=0, line=dict(color=ST.faint()))
-    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.4)
-    fig.update_xaxes(title="log2 fold change", range=[-lim, lim])
-    fig.update_yaxes(autorange="reversed")
-    return P._layout(fig, title or f"{gene} in every dataset", height=max(220, 50 * len(rows) + 100))
+    parts = _arrow_rows(rows)
+    n = [len(x) for _u, x, _e in parts]
+    fig = make_subplots(rows=len(parts), cols=1, row_heights=n, vertical_spacing=min(0.3, 70 / (50 * sum(n) + 60))
+                        if len(parts) > 1 else 0)
+    for i, (unit, x, end) in enumerate(parts, 1):
+        fig.add_trace(go.Bar(x=x["draw"], y=x["dataset"], orientation="h", showlegend=False, width=0.6,
+                             marker_color=[s.up if v > 0 else s.down for v in x["draw"]],
+                             customdata=[[t] for t in x["text"]], hovertemplate="%{y}<br>%{customdata[0]}<extra></extra>"),
+                      row=i, col=1)
+        # the text starts at the middle line, on the side without the bar: never cut off and never on the bar
+        for ds, v, t, gone in zip(x["dataset"], x["draw"], x["text"], x["lfc"].isna(), strict=True):
+            fig.add_annotation(x=-end if gone else 0, y=ds, text=t, showarrow=False,
+                               xanchor="right" if v > 0 else "left", xshift=-6 if v > 0 else 6, font=dict(color=ST.faint() if gone else ST.ink()), row=i,
+                               col=1)
+        if x["lfc"].notna().any():
+            fig.add_vline(x=0, line=dict(color=ST.faint()), row=i, col=1)
+        else:
+            fig.update_xaxes(visible=False, row=i, col=1)
+        fig.update_xaxes(title=_arrow_axis(unit), range=[-1.05 * end, 1.05 * end], row=i, col=1)
+        fig.update_yaxes(autorange="reversed", ticks="", row=i, col=1)
+    return P._layout(fig, title or f"{gene} in every dataset", height=max(240, 50 * sum(n) + 90 * len(parts) + 60))
 
 
 @ST.styled("compare", after=S._finish)
 def s_gene_arrows(rows, gene, title=""):
     s = ST.get()
-    fig, ax = S._subplots((4, max(1.6, 0.4 * len(rows) + 0.8)))
-    ax.barh(range(len(rows)), rows["lfc"], color=[s.up if v > 0 else s.down for v in rows["lfc"]])
-    for i, (v, p) in enumerate(zip(rows["lfc"], rows["padj"].fillna(1), strict=True)):
-        ax.annotate(f"{v:+.2f}" + (" *" if p < 0.05 else ""), (v, i), xytext=(3 if v >= 0 else -3, 0),
-                    textcoords="offset points", ha="left" if v >= 0 else "right", va="center", fontsize="small")
-    ax.axvline(0, color="#999999", lw=0.8)
-    ax.set_yticks(range(len(rows)), list(rows["dataset"]))
-    ax.invert_yaxis()
-    lim = max(1.0, float(rows["lfc"].abs().max()) * 1.5)
-    ax.set_xlim(-lim, lim)
-    ax.set_xlabel("log2 fold change")
-    S._title(ax, title or f"{gene} in every dataset")
+    parts = _arrow_rows(rows)
+    n = [len(x) for _u, x, _e in parts]
+    fig, axs = S._subplots((4.4, 0.4 * sum(n) + 0.75 * len(parts) + 0.3), nrows=len(parts), squeeze=False,
+                           gridspec_kw={"height_ratios": n, "hspace": 1.6 / max(1.0, sum(n) / len(n))})
+    for ax, (unit, x, end) in zip(axs[:, 0], parts, strict=True):
+        ax.barh(range(len(x)), x["draw"], height=0.6, color=[s.up if v > 0 else s.down for v in x["draw"]])
+        for i, (v, t, gone) in enumerate(zip(x["draw"], x["text"], x["lfc"].isna(), strict=True)):
+            ax.annotate(t.replace("▲ ", "").replace("▼ ", ""), (-end if gone else 0, i), xytext=(-4 if v > 0 else 4, 0),
+                        textcoords="offset points", ha="right" if v > 0 else "left", va="center", fontsize="small",
+                        color="#888888" if gone else "#222222")
+        if x["lfc"].notna().any():
+            ax.axvline(0, color="#888888", lw=0.6)
+        else:
+            ax.set_xticks([])
+            ax.spines["bottom"].set_visible(False)
+        ax.set_yticks(range(len(x)), x["dataset"])
+        ax.set_ylim(len(x) - 0.5, -0.5)
+        ax.set_xlim(-1.05 * end, 1.05 * end)
+        ax.set_xlabel(_arrow_axis(unit) if x["lfc"].notna().any() else "")
+    S._title(axs[0, 0], title or f"{gene} in every dataset")
+    return fig
+
+
+@ST.styled("compare", after=P._tag)
+def gene_samples(panels: list[dict], gene: str, title: str = "") -> go.Figure:
+    """One gene, every sample: a small panel per dataset with a point per sample and a line at each group's mean.
+    ``panels``: dicts with title, unit, values (Series by sample), groups (Series by sample)."""
+    fig = make_subplots(rows=1, cols=len(panels), horizontal_spacing=min(0.12, 0.3 / len(panels)),
+                        subplot_titles=[f"{p['title']}<br><sup>{p['unit']}</sup>" for p in panels])
+    for i, p in enumerate(panels, 1):
+        g = p["groups"].astype(str).reindex(p["values"].index)
+        cols = P.group_colors(g)
+        for k, lv in enumerate(dict.fromkeys(g)):
+            v = p["values"][g == lv].astype(float)
+            off = (np.arange(len(v)) - (len(v) - 1) / 2) * min(0.16, 0.6 / max(len(v), 1))
+            m = float(v.mean())
+            fig.add_trace(go.Scatter(x=[k - 0.3, k + 0.3], y=[m, m], mode="lines", showlegend=False, hoverinfo="skip",
+                                     line=dict(color=ST.ink(), width=2)), row=1, col=i)
+            fig.add_trace(go.Scatter(x=k + off, y=v, mode="markers", showlegend=False, text=list(v.index),
+                                     marker=dict(size=S_POINT, color=cols[lv], line=dict(width=0.6, color=ST.ink())),
+                                     hovertemplate="%{text}<br>%{y:,.1f}<extra></extra>"), row=1, col=i)
+        lv = list(dict.fromkeys(g))
+        fig.update_xaxes(tickvals=list(range(len(lv))), ticktext=lv, range=[-0.6, len(lv) - 0.4], tickangle=-35,
+                         row=1, col=i)
+        top = 100.0 if p.get("percent") else max(1.0, float(p["values"].max()) * 1.12)
+        fig.update_yaxes(range=[0, top], tickformat="~s" if top >= 10_000 else None, row=1, col=i)
+    fig.update_annotations(font=dict(size=ST.get().font_size))
+    fig = P._layout(fig, title or f"{gene} in every sample", height=380)
+    fig.update_layout(margin=dict(t=100))
+    return fig
+
+
+S_POINT = 9
+
+
+@ST.styled("compare", after=S._finish)
+def s_gene_samples(panels, gene, title=""):
+    fig, axs = S._subplots((1.55 * len(panels) + 0.4, 2.7), ncols=len(panels), squeeze=False)
+    S._own_room(fig)
+    for ax, p in zip(axs[0], panels, strict=True):
+        g = p["groups"].astype(str).reindex(p["values"].index)
+        cols = P.group_colors(g)
+        lv = list(dict.fromkeys(g))
+        for k, name in enumerate(lv):
+            v = p["values"][g == name].astype(float)
+            off = (np.arange(len(v)) - (len(v) - 1) / 2) * min(0.16, 0.6 / max(len(v), 1))
+            ax.plot([k - 0.3, k + 0.3], [v.mean()] * 2, color="#222222", lw=1.4, zorder=2)
+            ax.scatter(k + off, v, s=S._ps(22), color=cols[name], edgecolors="#222222", linewidths=0.4, zorder=3)
+        ax.set_xticks(range(len(lv)), lv, rotation=35, ha="right")
+        ax.set_xlim(-0.6, len(lv) - 0.4)
+        ax.set_ylim(0, 100 if p.get("percent") else max(1.0, float(p["values"].max()) * 1.12))
+        ax.set_title(f"{p['title']}\n{p['unit']}", fontsize="small")
+    fig.suptitle(title or f"{gene} in every sample")
     return fig
 
 

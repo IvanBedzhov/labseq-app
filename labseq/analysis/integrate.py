@@ -157,6 +157,20 @@ def call(lfc: pd.Series, padj: pd.Series, alpha: float, cut: float) -> pd.Series
     return pd.Series(np.select([sig & (lfc > 0), sig & (lfc < 0)], ["up", "down"], ""), index=lfc.index)
 
 
+def fold_words(lfc: float, ref_mean: float, test_mean: float, ref: str, test: str, low: float = 5.0) -> str:
+    """A fold change in words that hold up: with almost no reads in one group the ratio is arbitrary, so say where
+    the signal is; very large folds are given as 'more than'."""
+    up = lfc > 0
+    if np.isfinite(ref_mean) and np.isfinite(test_mean):
+        weak, strong, where = (ref_mean, test_mean, test) if up else (test_mean, ref_mean, ref)
+        if weak < low <= strong:
+            return f"only detected in {where}"
+        if max(ref_mean, test_mean) < 2 * low:
+            return f"{'up' if up else 'down'}, but on very few reads"
+    f = 2 ** abs(lfc)
+    return f"{'up' if up else 'down'} " + ("more than 100×" if f > 100 else f"{f:.1f}×")
+
+
 def change_groups(calls: pd.DataFrame, meth: list[str], by: str = "agree", max_patterns: int = 6) -> pd.Series:
     """Label genes (rows) by their calls per dataset: whether the changed datasets agree (less methylation counts as
     up), or the exact pattern; rare patterns become "other"."""

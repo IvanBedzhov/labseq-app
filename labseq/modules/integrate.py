@@ -22,6 +22,7 @@ from labseq import style as ST
 from labseq import ui
 from labseq.analysis import integrate as IG
 from labseq.core import genomes as GN
+from labseq.core import methylation as ME
 from labseq.core.chromatin import ASSAY_SHORT
 from labseq.core.registry import ALL_ASSAYS, Module
 from labseq.core.workspace import Workspace
@@ -772,38 +773,29 @@ class Integrate(Module):
     def gene_card(self, ws, comb: Combined, sym: str) -> None:
         t = comb.table
         name = str(t.loc[sym, "gene_name"])
-        rows = []
-        for p in comb.picks:
-            col = f"{p.label} log2FC"
-            if p.kind == "meth":  # percentage points, not log2FC: in the summary line and the region table
-                continue
-            if col in t.columns and pd.notna(t.loc[sym, col]):
-                rows.append({"dataset": p.label, "lfc": float(t.loc[sym, col]),
-                             "padj": float(t.loc[sym, f"{p.label} padj"]) if pd.notna(t.loc[sym, f"{p.label} padj"])
-                             else np.nan})
-        rows = pd.DataFrame(rows)
+        info = self._card_info(comb, sym)
         st.markdown(f"### {name}")
-        st.info(self._summary_line(comb, sym, name), icon=":material/lightbulb:")
+        st.info(self._summary_line(comb, sym, name, info), icon=":material/lightbulb:")
+        pair = f"{comb.conds[0]} vs {comb.conds[1]}"
+        rows = pd.DataFrame(info)
+        panels = self._card_panels(comb, sym, info)
         c = st.columns(2)
         with c[0]:
-            if len(rows):
-                ui.figure(ws, "ig_card_arrows", IP.gene_arrows(rows, name), lambda: IP.s_gene_arrows(rows, name),
-                          section=SECTION, title=f"{name} in every dataset")
+            t1 = f"{name}: {pair}"
+            ui.figure(ws, "ig_card_arrows", IP.gene_arrows(rows, name, t1), lambda: IP.s_gene_arrows(rows, name, t1),
+                      section=SECTION, title=f"{name} in every dataset",
+                      caption="Right (red) = more in " + comb.conds[0] + ". Peaks and methylation: the linked region "
+                              "with the largest change. * p < 0.05, ** p < 0.01, *** p < 0.001 (adjusted). Bars stop "
+                              "at log2FC 6; the number is the real value.")
         with c[1]:
-            rna = comb.rna
-            if rna is not None:
-                r = IG.rna_by_symbol(rna.res.table)
-                if sym in r.index:
-                    gid = r.loc[sym, "gene_id"]
-                    f = rna.res.settings.factor
-                    ui.figure(ws, "ig_card_expr",
-                              P.gene_expression(rna.res.normalized, gid, name, rna.res.samples, f,
-                                                padj=float(r.loc[sym, "padj"]) if pd.notna(r.loc[sym, "padj"]) else None,
-                                                pair=(rna.ref, rna.test)),
-                              lambda: S.gene_expression(rna.res.normalized, gid, name, rna.res.samples, f),
-                              section=SECTION, title=f"{name} expression")
+            if panels:
+                t2 = f"{name} in every sample"
+                ui.figure(ws, "ig_card_expr", IP.gene_samples(panels, name, t2),
+                          lambda: IP.s_gene_samples(panels, name, t2), section=SECTION, title=t2,
+                          caption="Points: samples; line: mean of the group. Reads are normalised for sequencing "
+                                  "depth.")
             else:
-                st.caption("No RNA-seq in this combination.")
+                st.caption("No values per sample for this gene.")
         # nearby peaks per chromatin dataset
         peaks_rows = []
         for p in comb.chrom:
@@ -865,47 +857,149 @@ class Integrate(Module):
             c[2].caption("Add RNA-seq bigWigs / BAMs on the RNA-seq Genome browser to see the reads here too.")
 
     @staticmethod
-    def _summary_line(comb: Combined, sym: str, name: str) -> str:
+    def _card_info(comb: Combined, sym: str) -> list[dict]:
+        """One dict per dataset for the gene card: value, adjusted p, the peak behind it, the groups' means, and the
+        reason when there is no value."""
         t = comb.table
+        out = []
+        for p in comb.picks:
+            col = f"{p.label} log2FC"
+            v = float(t.loc[sym, col]) if col in t.columns and pd.notna(t.loc[sym, col]) else np.nan
+            d = dict(dataset=p.label, kind=p.kind, lfc=v, padj=np.nan, call="", note="", missing="", peak=None,
+                     distance=np.nan, ref_mean=np.nan, test_mean=np.nan,
+                     unit="% methylation" if p.kind == "meth" else "log2FC")
+            out.append(d)
+            if np.isnan(v):
+                d["missing"] = Integrate._why_missing(comb, p, sym)
+                continue
+            d["padj"], d["call"] = float(t.loc[sym, f"{p.label} padj"]), str(t.loc[sym, f"{p.label} call"])
+            if p.kind == "rna":
+                row = IG.rna_by_symbol(p.res.table).loc[sym, "gene_id"]
+            else:
+                g = comb.gene_tables[p.key].loc[sym]
+                row = d["peak"] = g["peak"]
+                d["distance"] = float(g["distance"])
+            norm, smp = p.res.normalized, p.res.samples
+            if norm is not None and row in norm.index and p.res.settings.factor in smp:
+                grp = smp[p.res.settings.factor].astype(str).reindex(norm.columns)
+                d["ref_mean"] = float(norm.loc[row, (grp == p.ref).to_numpy()].mean())
+                d["test_mean"] = float(norm.loc[row, (grp == p.test).to_numpy()].mean())
+            if p.kind != "meth":
+                w = IG.fold_words(v, d["ref_mean"], d["test_mean"], p.ref, p.test)
+                d["note"] = w if "only" in w else "few reads" if "few" in w else ""
+        return out
+
+    @staticmethod
+    def _why_missing(comb: Combined, p: Pick, sym: str) -> str:
+        if p.kind == "rna":
+            return "not in the RNA-seq results (too few reads, or another gene name)"
+        g = comb.genes[comb.genes["gene_name"].astype(str).str.upper() == sym] if comb.genes is not None else None
+        if g is None or g.empty:
+            return "gene position unknown"
+        chrom, a, b = str(g.iloc[0]["chrom"]), int(g.iloc[0]["start"]), int(g.iloc[0]["end"])
+        if p.kind == "meth" and getattr(p.cd, "cpg", None) is not None:
+            pos = p.cd.cpg.loc[p.cd.cpg["chrom"].astype(str) == chrom, "pos"]
+            if not len(pos):
+                return f"no methylation data on {chrom}"
+            if b < pos.min() or a > pos.max():
+                return f"data cover only {chrom}:{pos.min() / 1e6:.0f}-{pos.max() / 1e6:.0f} Mb"
+            return "no tested region linked to it"
+        reg = p.cd.consensus
+        if reg is not None and chrom not in set(reg["chrom"].astype(str)):
+            return f"no peaks on {chrom}"
+        return "no peak linked to it"
+
+    @staticmethod
+    def _card_panels(comb: Combined, sym: str, info: list[dict]) -> list[dict]:
+        """Values per sample: RNA, the linked peak of each ChIP / ATAC dataset, and % methylation of the promoter
+        and the gene body."""
+        out = []
+        for p, d in zip(comb.picks, info, strict=True):
+            f = p.res.settings.factor
+            if p.kind == "meth":
+                g = comb.genes[comb.genes["gene_name"].astype(str).str.upper() == sym] if comb.genes is not None \
+                    else pd.DataFrame()
+                if g.empty:
+                    continue
+                tss = IG.tss_table(g).iloc[0]
+                reg = pd.DataFrame({"chrom": str(tss["chrom"]), "start": [int(tss["tss"]) - 1000, int(g.iloc[0]["start"])],
+                                    "end": [int(tss["tss"]) + 1000, int(g.iloc[0]["end"])]},
+                                   index=["promoter", "gene body"])
+                M, N, _ncpg = ME.region_sums(p.cd, reg)
+                Mm, Nm, names = ME.mark_counts(p.cd, p.mark or p.cd.marks()[0], M, N)
+                grp = p.cd.samples.loc[names, "group"].astype(str)
+                order = [*grp.index[grp == p.ref], *grp.index[grp == p.test]]
+                for i, part in enumerate(reg.index):
+                    ok = np.asarray(Nm[i]) >= 10
+                    if ok.sum() >= 2:
+                        v = pd.Series(np.asarray(Mm[i], float) / np.maximum(Nm[i], 1) * 100, index=names)[ok]
+                        v = v[[x for x in order if x in v.index]]
+                        out.append(dict(title=f"{p.label} {part}", unit="% methylation", values=v, groups=grp[v.index],
+                                        percent=True))
+                continue
+            row = IG.rna_by_symbol(p.res.table)["gene_id"].get(sym) if p.kind == "rna" else d["peak"]
+            norm = p.res.normalized
+            if row is None or norm is None or row not in norm.index or f not in p.res.samples:
+                continue
+            grp = p.res.samples[f].astype(str).reindex(norm.columns)
+            v = norm.loc[row][[*grp.index[grp == p.ref], *grp.index[grp == p.test]]]
+            out.append(dict(title=p.label if p.kind == "rna" else f"{p.label} peak", unit="normalised reads", values=v,
+                            groups=grp[v.index]))
+        return out
+
+    def _summary_line(self, comb: Combined, sym: str, name: str, info: list[dict] | None = None) -> str:
+        info = info or self._card_info(comb, sym)
+        by = {d["dataset"]: d for d in info}
         bits = []
         for p in comb.picks:
-            col = f"{p.label} call"
-            if col not in t.columns:
-                continue
-            call = t.loc[sym, col]
-            v = t.loc[sym, f"{p.label} log2FC"]
-            if pd.isna(v):
-                bits.append(f"{p.label}: no data")
+            d = by[p.label]
+            v, call = d["lfc"], d["call"]
+            at = "" if d["peak"] is None else f", {self._where(d['distance'])}"
+            if np.isnan(v):
+                bits.append(f"{p.label}: no data ({d['missing']})")
             elif call and p.kind == "meth":
-                bits.append(f"{p.label}: {'hyper' if call == 'up' else 'hypo'}methylated nearby ({v:+.0f} percentage "
-                            "points)")
+                bits.append(f"{p.label}: {'more' if call == 'up' else 'less'} methylated ({v:+.0f} percentage "
+                            f"points{at})")
             elif call:
-                what = "expression" if p.kind == "rna" else "nearby signal"
-                bits.append(f"{p.label} {what} {'up' if call == 'up' else 'down'} {2 ** abs(v):.1f}×")
+                what = "expression" if p.kind == "rna" else "signal"
+                bits.append(f"{p.label} {what} {IG.fold_words(v, d['ref_mean'], d['test_mean'], p.ref, p.test)}"
+                            + (f" ({at[2:]})" if at else ""))
             else:
-                bits.append(f"{p.label} unchanged")
-        calls = [t.loc[sym, f"{p.label} call"] for p in comb.picks if f"{p.label} call" in t.columns
-                 and p.kind != "meth"]
-        meth = [t.loc[sym, f"{p.label} call"] for p in comb.picks if p.kind == "meth" and f"{p.label} call" in t.columns]
-        rna_call = t.loc[sym, f"{comb.rna.label} call"] if comb.rna is not None and \
-            f"{comb.rna.label} call" in t.columns else ""
-        if meth and meth[0] and rna_call and meth[0] != rna_call:
-            meth_end = (" Methylation and expression move in opposite directions, as expected when methylation "
-                        "silences a gene" + (" (hypermethylated and down)." if meth[0] == "up" else
-                                             " (hypomethylated and up)."))
-        elif meth and meth[0] and rna_call:
-            meth_end = " Methylation and expression change in the same direction (common in gene bodies)."
-        else:
-            meth_end = ""
-        if calls and all(c == "up" for c in calls):
-            end = "All changes point the same way: likely activated through more accessible / active chromatin."
-        elif calls and all(c == "down" for c in calls):
-            end = "All changes point the same way: likely repressed through closing / less active chromatin."
-        elif comb.rna is not None and calls and calls[0] and any(c and c != calls[0] for c in calls[1:]):
-            end = "The changes disagree: chromatin and expression move in opposite directions here."
-        else:
-            end = ""
-        return f"**{name}:** " + "; ".join(bits) + ". " + end + meth_end
+                bits.append(f"{p.label} not significantly changed")
+        rna = by[comb.rna.label] if comb.rna is not None else None
+        chrom = [d for d in info if d["kind"] not in ("rna", "meth") and d["call"]]
+        meth = next((d for d in info if d["kind"] == "meth" and d["call"]), None)
+        end = ""
+        if rna is not None and rna["call"] and chrom:
+            word = {"up": "more", "down": "less"}
+            against = [d for d in chrom if d["call"] != rna["call"]]
+            if not against:
+                end = (" Chromatin and expression point the same way, as expected for a gene "
+                       + ("activated" if rna["call"] == "up" else "repressed") + " through its regulatory regions.")
+            else:
+                who = "; ".join(f"the {d['dataset']} peak {self._where(d['distance'])} has {word[d['call']]} signal"
+                                for d in against)
+                end = f" They do not all agree: expression goes {rna['call']}, but {who}."
+                far = [d for d in against if abs(d["distance"]) > 10_000]
+                weak = [d for d in against if max(np.nan_to_num(d["ref_mean"]), np.nan_to_num(d["test_mean"])) < 10]
+                if len(far) == len(against):
+                    end += " A peak that far away may belong to another gene, so this is weak evidence."
+                elif weak:
+                    end += " It rests on few reads, so this is weak evidence."
+        if meth is not None and rna is not None and rna["call"]:
+            if meth["call"] != rna["call"]:
+                end += (" Methylation and expression move in opposite directions, as expected when methylation "
+                        "silences a gene.")
+            else:
+                end += " Methylation and expression change in the same direction (common in gene bodies)."
+        return f"**{name}**, {comb.conds[0]} compared with {comb.conds[1]}: " + "; ".join(bits) + "." + end
+
+    @staticmethod
+    def _where(distance: float) -> str:
+        if abs(distance) <= 1000:
+            return "at the TSS"
+        side = "upstream" if distance < 0 else "downstream"
+        return f"{abs(distance) / 1000:.0f} kb {side} of the TSS"
 
     def _card_motifs(self, ws, comb: Combined, pr: pd.DataFrame) -> None:
         from labseq.analysis import motifs as MO
@@ -1883,14 +1977,10 @@ class Integrate(Module):
                 st.session_state.pop(state_key, None)
                 st.rerun()
             st.info(self._summary_line(comb, sym, name), icon=":material/lightbulb:")
-            rows = [{"dataset": p.label, "lfc": float(t.loc[sym, f"{p.label} log2FC"]),
-                     "padj": t.loc[sym, f"{p.label} padj"]}
-                    for p in comb.picks if p.kind != "meth" and f"{p.label} log2FC" in t.columns
-                    and pd.notna(t.loc[sym, f"{p.label} log2FC"])]
-            if rows:
-                rows = pd.DataFrame(rows)
-                ui.figure(ws, fig_key, IP.gene_arrows(rows, name), lambda: IP.s_gene_arrows(rows, name),
-                          section=SECTION, title=f"{name} in every dataset")
+            rows = pd.DataFrame(self._card_info(comb, sym))
+            t1 = f"{name}: {comb.conds[0]} vs {comb.conds[1]}"
+            ui.figure(ws, fig_key, IP.gene_arrows(rows, name, t1), lambda: IP.s_gene_arrows(rows, name, t1),
+                      section=SECTION, title=f"{name} in every dataset")
             st.caption("The full card (expression, nearby peaks, motifs, browser) is selected in the Gene cards tab.")
 
     # ------------------------------------------------------------------ ABC

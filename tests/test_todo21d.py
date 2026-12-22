@@ -339,3 +339,47 @@ I.MODULE._change_heat(ws, st.session_state["comb_"])
     assert any("my genes" in n for n in ws.store("genelists"))
     at.selectbox(key="ig_sum_mode").set_value("list").run()
     assert drawn()
+
+
+def test_gene_card_names_the_peak_and_missing_data():
+    """Snap47-like case: the strong peak is far away and has no reads in one group; methylation has no data."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    import pandas as pd
+
+    from labseq import integrate_plots as IP
+    from labseq.analysis import integrate as IG
+    from labseq.modules import integrate as I
+
+    assert IG.fold_words(9.6, 0.0, 156.0, "forebrain", "liver") == "only detected in liver"
+    assert IG.fold_words(-7.0, 40.0, 0.5, "forebrain", "liver") == "only detected in forebrain"
+    assert IG.fold_words(2.0, 1.0, 4.0, "a", "b") == "up, but on very few reads"
+    assert IG.fold_words(-2.0, 400.0, 100.0, "a", "b") == "down 4.0×"
+
+    def pick(key, kind, table, norm, cd=None):
+        smp = pd.DataFrame({"group": ["fb", "fb", "li", "li"]}, index=norm.columns)
+        return I.Pick(key, kind, key.upper(), "li vs fb", SimpleNamespace(table=table, normalized=norm, samples=smp,
+                      settings=SimpleNamespace(factor="group")), cd, 0.05, 1.0, "", "li", "fb")
+
+    cols = ["f1", "f2", "l1", "l2"]
+    rna = pick("rna", "rna", pd.DataFrame({"gene_name": ["Snap47"], "log2FoldChange": [-2.0], "padj": [1e-9]}, ["g1"]),
+               pd.DataFrame([[400.0, 420, 100, 110]], ["g1"], cols))
+    atac = pick("atac", "peaks", pd.DataFrame({"log2FoldChange": [9.6], "padj": [1e-6]}, ["p1"]),
+                pd.DataFrame([[0.0, 0, 150, 160]], ["p1"], cols))
+    meth = pick("wgbs", "meth", pd.DataFrame({"log2FoldChange": [], "padj": []}), pd.DataFrame(columns=cols),
+                SimpleNamespace(cpg=pd.DataFrame({"chrom": "chr11", "pos": [90_000_000, 106_000_000]})))
+    genes = pd.DataFrame({"gene_name": ["Snap47"], "chrom": "chr11", "start": [59_400_000], "end": [59_450_000],
+                          "strand": "+"})
+    links = pd.DataFrame({"peak": ["p1"], "sym": "SNAP47", "gene_name": "Snap47", "distance": [27_000]})
+    t = pd.DataFrame({"gene_name": ["Snap47"], "RNA log2FC": [-2.0], "RNA padj": [1e-9], "RNA call": ["down"],
+                      "ATAC log2FC": [9.6], "ATAC padj": [1e-6], "ATAC call": ["up"]}, index=["SNAP47"])
+    comb = I.Combined([rna, atac, meth], genes, None, {"atac": links},
+                      {"atac": IG.gene_changes(atac.res.table, links)}, t, ("li", "fb"))
+    info = I.MODULE._card_info(comb, "SNAP47")
+    line = I.MODULE._summary_line(comb, "SNAP47", "Snap47", info)
+    assert "only detected in li (27 kb downstream of the TSS)" in line and "weak evidence" in line
+    assert "WGBS: no data (data cover only chr11:90-106 Mb)" in line and "×" in line and "800" not in line
+    fig = IP.gene_arrows(pd.DataFrame(info), "Snap47")
+    shown = " ".join(a.text for a in fig.layout.annotations)
+    assert "no data" in shown and "+9.60***" in shown and max(np.abs(fig.data[0].x)) == IP.LFC_END
