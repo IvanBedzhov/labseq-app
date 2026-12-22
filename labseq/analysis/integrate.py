@@ -107,7 +107,7 @@ def peak_gene_links(regions: pd.DataFrame, genes: pd.DataFrame, mode: str = "nea
     return out.drop_duplicates(["peak", "sym"])
 
 
-PEAK_CHOICES = {"strongest": "Peak with the largest change", "nearest": "Peak nearest to the TSS",
+PEAK_CHOICES = {"sum": "All nearby peaks added together", "strongest": "Peak with the largest change", "nearest": "Peak nearest to the TSS",
                 "promoter": "Strongest peak in the promoter (±2 kb)", "mean": "Mean of all linked peaks"}
 
 
@@ -120,7 +120,8 @@ def simes(p: np.ndarray) -> float:
 def gene_changes(table: pd.DataFrame, links: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0,
                  how: str = "strongest") -> pd.DataFrame:
     """Per gene, the change of its linked peaks: lfc / padj of one peak (``how``, see PEAK_CHOICES; the mean gets the
-    Simes p of all its peaks), how many linked peaks went up / down, and that peak's id. Index = upper-case symbol."""
+    Simes p of all its peaks; "sum" needs the reads, see :func:`gene_test`, and falls back to the mean here), how many linked peaks went up / down, and that peak's id. Index = upper-case symbol."""
+    how = "mean" if how == "sum" else how
     d = links.join(table[["log2FoldChange", "padj"]], on="peak", how="inner").dropna(subset=["log2FoldChange"])
     if d.empty:
         return pd.DataFrame(columns=["gene_name", "lfc", "padj", "n_peaks", "n_up", "n_down", "peak", "distance"])
@@ -141,6 +142,117 @@ def gene_changes(table: pd.DataFrame, links: pd.DataFrame, alpha: float = 0.05, 
     agg = d.groupby("sym").agg(n_peaks=("peak", "size"), n_up=("up", "sum"), n_down=("down", "sum"))
     out = best[["gene_name", "log2FoldChange", "padj", "peak", "distance"]].rename(
         columns={"log2FoldChange": "lfc"}).join(agg)
+    return out
+
+
+def gene_test(res, cd, links: pd.DataFrame):
+    """The comparison ``res`` repeated per gene: the reads of all regions linked to a gene are added up and tested as
+    one (methylation: the reads of all its regions pooled). Several weak changes in the same direction count
+    together, and a small peak no longer speaks for the gene. Returns a DEResult indexed by upper-case symbol, or
+    None when the dataset has no counts."""
+    from dataclasses import replace
+
+    from labseq.analysis.deseq import DEResult, run_de
+
+    lk = links[links["peak"].isin(res.table.index)]
+    if lk.empty:
+        return None
+    names = lk.drop_duplicates("sym").set_index("sym")["gene_name"]
+    s = res.settings
+    if getattr(cd, "assay", "") == "meth":
+        from labseq.analysis import methylation as MA
+        from labseq.core import methylation as ME
+
+        reg = cd.consensus.loc[lk["peak"].unique()]
+        M, N, _ = ME.region_sums(cd, reg)
+        meta = res.diagnostics.get("methylation", {})
+        Mm, Nm, cols = ME.mark_counts(cd, meta.get("mark") or cd.marks()[0], M, N)
+        at = reg.index.get_indexer(lk["peak"])
+        ms, ns = (pd.DataFrame(np.asarray(x, float)[at], columns=cols).groupby(lk["sym"].to_numpy()).sum()
+                  for x in (Mm, Nm))
+        grp = cd.samples.loc[cols, s.factor].astype(str).to_numpy()
+        use = np.isin(grp, [s.reference, s.target])
+        t = MA.diff_test(ms.to_numpy()[:, use], ns.to_numpy()[:, use], grp[use] == s.target,
+                         min_cov=int(meta.get("min_cov", 5)))
+        t.index = ms.index
+        t.insert(0, "gene_name", names.reindex(t.index))
+        t["log2FoldChange"] = t["delta"]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            pct = (ms / ns * 100).loc[:, use]
+        return DEResult(s, t, pct, cd.samples.loc[pct.columns], label=res.label)
+    if cd.counts is None or res.normalized is None:
+        return None
+    cols = [c for c in res.normalized.columns if c in cd.counts.columns]
+    ids = res.normalized.index.intersection(cd.counts.index)
+    lk = lk[lk["peak"].isin(cd.counts.index)]
+    if not cols or lk.empty or not len(ids):
+        return None
+    # the size factors the comparison used, whatever the normalisation was
+    sf = cd.counts.loc[ids, cols].sum() / res.normalized.loc[ids, cols].sum()
+    sums = cd.counts.loc[lk["peak"], cols].groupby(lk["sym"].to_numpy()).sum()
+    try:
+        return run_de(sums, cd.samples.loc[cols], replace(s), names, size_factors=sf)
+    except Exception:  # noqa: BLE001 - too few genes or samples for the model: the caller uses the mean change
+        return None
+
+
+def flipped(res):
+    """The same comparison the other way round: B vs A instead of A vs B."""
+    from dataclasses import replace
+
+    s = replace(res.settings, reference=res.settings.target, target=res.settings.reference)
+    t = res.table.copy()
+    for c in ("log2FoldChange", "log2FoldChange_shrunk", "stat", "delta", "delta_vs_genome"):
+        if c in t:
+            t[c] = -t[c]
+    swap = {"meth_ref": "meth_test", "meth_test": "meth_ref", "n_ref": "n_test", "n_test": "n_ref"}
+    t = t.rename(columns={k: v for k, v in swap.items() if k in t})
+    return replace(res, settings=s, table=t, label="")
+
+
+def is_opposite(a, b) -> bool:
+    """Do two comparisons test the same two groups in opposite directions?"""
+    x, y = a.settings, b.settings
+    if x.test != "wald" or y.test != "wald":
+        return False
+    return (str(x.target).lower(), str(x.reference).lower()) == (str(y.reference).lower(), str(y.target).lower())
+
+
+def chance_overlap(calls: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Combinations of changes against chance. ``calls``: genes x datasets with 'up', 'down' or '' and missing where
+    the dataset has no value. Only genes measured in every dataset count. Expected: the number if each dataset
+    changed its share of genes independently of the others. Returns (table, number of genes)."""
+    c = calls.dropna()
+    n = len(c)
+    if not n:
+        return pd.DataFrame(columns=["combination", "datasets", "observed", "expected", "ratio"]), 0
+    share = {d: c[d].value_counts(normalize=True) for d in c}
+    rows = []
+    for key, obs in c.value_counts().items():
+        key = key if isinstance(key, tuple) else (key,)
+        exp = n * float(np.prod([share[d][v] for d, v in zip(c.columns, key, strict=True)]))
+        on = [f"{d} {v}" for d, v in zip(c.columns, key, strict=True) if v]
+        rows.append((" + ".join(on) or "no change", len(on), int(obs), exp, obs / exp))
+    out = pd.DataFrame(rows, columns=["combination", "datasets", "observed", "expected", "ratio"])
+    return out.sort_values(["datasets", "observed"], ascending=False).reset_index(drop=True), n
+
+
+def region_calls(changes: Mapping[str, tuple[pd.DataFrame, pd.Series]]) -> pd.DataFrame:
+    """``changes``: dataset -> (all its tested regions, call per region). Regions of all datasets are merged where they
+    overlap; per merged region and dataset 'up', 'down' or '' ('mixed' ones count as ''), missing where the dataset
+    has no region there."""
+    union = merge_intervals(pd.concat([r[["chrom", "start", "end"]] for r, _ in changes.values()], ignore_index=True))
+    out = pd.DataFrame(index=union.index)
+    for name, (reg, c) in changes.items():
+        ov = overlaps(union, reg)
+        v = c.reindex(ov["b"]).fillna("").to_numpy()
+        up = set(ov["a"][v == "up"])
+        down = set(ov["a"][v == "down"])
+        col = pd.Series(np.nan, index=union.index, dtype=object)
+        col[ov["a"].unique()] = ""
+        col[list(up - down)] = "up"
+        col[list(down - up)] = "down"
+        out[name] = col
     return out
 
 
@@ -402,9 +514,12 @@ def abc_links(regions: pd.DataFrame, activity: pd.Series, genes: pd.DataFrame, w
     return out.sort_values(["abc_raw", "abc"], ascending=False)
 
 
+MIN_PAIRS = 8  # paired samples from which a correlation of an element with a gene means something
+
+
 def link_correlation(links: pd.DataFrame, peak_values: pd.DataFrame, expr: pd.DataFrame,
                      sample_pairs: Mapping[str, str]) -> pd.Series:
-    """Pearson r across paired samples between each linked peak's signal and its gene's expression.
+    """(Below :data:`MIN_PAIRS` samples most links reach an r near 1 or -1 by chance.) Pearson r across paired samples between each linked peak's signal and its gene's expression.
     ``expr`` indexed by upper-case symbol; ``sample_pairs``: chromatin sample -> RNA sample."""
     cs = [s for s in sample_pairs if s in peak_values.columns and sample_pairs[s] in expr.columns]
     if len(cs) < 3:
@@ -481,12 +596,14 @@ def state_label(marks: set[str], promoter: bool) -> str:
 
 
 def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: pd.DataFrame | None = None,
-                     learned: bool = False, covered: Mapping[str, Mapping[str, pd.DataFrame]] | None = None
-                     ) -> pd.DataFrame:
+                     learned: bool = False, covered: Mapping[str, Mapping[str, pd.DataFrame]] | None = None,
+                     changed: Mapping[str, pd.DataFrame] | None = None) -> pd.DataFrame:
     """``present``: mark -> condition -> regions where the mark is present. Returns union regions with one
     ``state <condition>`` column per condition (standard names, or the plain combination when ``learned``).
     ``covered``: methylation layer -> condition -> regions where it was measured; other regions are labelled
-    "no methylation data" instead of "unmethylated"."""
+    "no methylation data" instead of "unmethylated". ``changed``: mark -> regions where it changes significantly
+    between the conditions. A mark that is called in one condition only, without such a change, sits near the peak
+    caller's cut-off: it counts as present in both. Column ``unsure`` marks the regions where that happened."""
     # DNA methylation is a layer on the other marks' regions (methylated / unmethylated), not regions of its own
     layer = {m for m in present if mark_key(m) == "METH"}
     allr = pd.concat([r[["chrom", "start", "end"]] for m, c in present.items() if m not in layer for r in c.values()
@@ -497,12 +614,29 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
     if genes is not None and len(genes):
         pl = peak_gene_links(union, genes, "promoter")
         prom.loc[pl["peak"].unique()] = True
+    on_in = {(mark, c): union.index.isin(overlaps(union, by[c])["a"].unique()) if c in by and len(by[c])
+             else np.zeros(len(union), bool) for mark, by in present.items() for c in conds}
+    unsure = np.zeros(len(union), bool)
+    for mark in present:
+        if changed is None or mark not in changed:
+            continue
+        r = changed[mark]
+        real = union.index.isin(overlaps(union, r)["a"].unique()) if len(r) else np.zeros(len(union), bool)
+        any_ = np.any([on_in[mark, c] for c in conds], axis=0)
+        all_ = np.all([on_in[mark, c] for c in conds], axis=0)
+        doubt = any_ & ~all_ & ~real
+        if mark in layer and covered:  # not measured in one condition is no change either way
+            for c in conds:
+                r = covered.get(mark, {}).get(c)
+                if r is not None:
+                    doubt &= union.index.isin(overlaps(union, r)["a"].unique()) if len(r) else False
+        unsure |= doubt
+        for c in conds:
+            on_in[mark, c] = on_in[mark, c] | doubt
     for c in conds:
         have = {}
-        for mark, by in present.items():
-            r = by.get(c)
-            hit = set(overlaps(union, r)["a"]) if r is not None and len(r) else set()
-            have[mark] = union.index.isin(list(hit))
+        for mark in present:
+            have[mark] = on_in[mark, c]
             union[f"{mark} {c}"] = have[mark]
         known = np.zeros(len(union), bool)
         for m in layer:
@@ -521,6 +655,7 @@ def chromatin_states(present: Mapping[str, Mapping[str, pd.DataFrame]], genes: p
                 labels.append(lab)
         union[f"state {c}"] = labels
     union["promoter"] = prom.to_numpy()
+    union["unsure"] = unsure
     return union
 
 
@@ -553,6 +688,48 @@ def tf_edges(hits: pd.DataFrame, links: pd.DataFrame, rna: pd.DataFrame, alpha: 
             rows.append((tf, r.loc[sym, "gene_name"], len(g), float(r.loc[sym, "log2FoldChange"]), c[sym]))
     out = pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
     return out
+
+
+def tf_ranking(hits: pd.DataFrame, links: pd.DataFrame, rna: pd.DataFrame, alpha: float = 0.05, lfc: float = 1.0
+               ) -> pd.DataFrame:
+    """Do genes with a TF's motif in their changed peaks change more often than genes whose changed peaks lack it?
+    Genes with more peaks have more motifs and also change more often, so genes are compared within groups with the
+    same number of peaks (1, 2, 3 or more; Mantel-Haenszel test, one-sided). Index: tf; columns: genes (with the
+    motif), changed (% of them), others (% changed without the motif), odds, pvalue, padj."""
+    from scipy.stats import norm
+
+    from labseq.analysis.methylation import bh
+
+    r = rna_by_symbol(rna)
+    c = call(r["log2FoldChange"], r["padj"].fillna(1), alpha, lfc)
+    hits = pd.DataFrame(np.asarray(hits, dtype=bool), index=list(hits.index), columns=[str(x) for x in hits.columns])
+    hits = hits.T.groupby(level=0, sort=False).any().T
+    lk = links[links["sym"].isin(r.index) & links["peak"].isin(hits.index)]
+    if lk.empty:
+        return pd.DataFrame(columns=["genes", "changed", "others", "odds", "pvalue", "padj"])
+    has = hits.loc[lk["peak"]].groupby(lk["sym"].to_numpy()).any()
+    de = (c.reindex(has.index) != "").to_numpy()
+    layer = lk.groupby("sym")["peak"].nunique().reindex(has.index).clip(upper=3).to_numpy()
+    rows = []
+    for tf in has.columns:
+        m = has[tf].to_numpy()
+        obs = exp = var = num = den = 0.0
+        for k in np.unique(layer):
+            w = layer == k
+            n, n1, d1 = w.sum(), (w & m).sum(), (w & de).sum()
+            a = (w & m & de).sum()
+            if n < 2:
+                continue
+            obs, exp = obs + a, exp + n1 * d1 / n
+            var += n1 * (n - n1) * d1 * (n - d1) / (n * n * (n - 1))
+            num += a * (n - n1 - d1 + a) / n
+            den += (n1 - a) * (d1 - a) / n
+        p = float(norm.sf((obs - exp - 0.5) / np.sqrt(var))) if var > 0 else 1.0
+        rows.append((tf, int(m.sum()), 100 * de[m].mean() if m.any() else np.nan,
+                     100 * de[~m].mean() if (~m).any() else np.nan, num / den if den else np.inf if num else np.nan, p))
+    out = pd.DataFrame(rows, columns=["tf", "genes", "changed", "others", "odds", "pvalue"]).set_index("tf")
+    out["padj"] = bh(out["pvalue"].to_numpy())
+    return out.sort_values(["pvalue", "genes"], ascending=[True, False])
 
 
 def hub_table(edges: pd.DataFrame) -> pd.DataFrame:
@@ -598,10 +775,11 @@ def tf_info(names, rna: pd.DataFrame, measured=None, min_count: float = 10.0) ->
 def group_similar_tfs(edges: pd.DataFrame, info: pd.DataFrame, family: dict[str, str],
                       min_shared: float = 0.5) -> tuple[pd.DataFrame, pd.DataFrame]:
     """One node per kind of motif: TFs of the same family with at least ``min_shared`` of their target genes in
-    common (shared / all) cannot be told apart by their motif, so the best expressed one stands for them. A link
+    common (shared / all), or of any family with 80 % and at least 10 genes in common, cannot be told apart by their motif, so the best expressed one stands for them. A link
     keeps the largest number of peaks of any member. Returns the edges with the new TF names and a table with
-    ``tf`` (node name), ``symbol``, ``similar`` (the other members), ``lfc``, ``base`` and ``status``."""
-    cols = ["tf", "symbol", "similar", "lfc", "base", "status"]
+    ``tf`` (node name), ``symbol``, ``similar`` (the other members), ``lfc``, ``base``, ``status`` and ``motif`` (the
+    name of the member that stands for the group)."""
+    cols = ["tf", "symbol", "similar", "lfc", "base", "status", "motif"]
     if edges.empty:
         return edges, pd.DataFrame(columns=cols)
     sets = {str(tf): set(g) for tf, g in edges.groupby("tf")["gene"]}
@@ -613,7 +791,8 @@ def group_similar_tfs(edges: pd.DataFrame, info: pd.DataFrame, family: dict[str,
             a, b = sets[g[0]], sets[tf]
             same = info["symbol"][tf] == info["symbol"][g[0]]
             fam = family.get(tf) and family.get(tf) == family.get(g[0])
-            if same or (fam and len(a & b) / max(len(a | b), 1) >= min_shared):
+            both = len(a & b) / max(len(a | b), 1)
+            if same or (fam and both >= min_shared) or (both >= 0.8 and len(a & b) >= 10):
                 g.append(tf)
                 break
         else:
@@ -624,7 +803,7 @@ def group_similar_tfs(edges: pd.DataFrame, info: pd.DataFrame, family: dict[str,
         other = [x for x in dict.fromkeys(info["symbol"][t] for t in g) if x != sym]
         node = f"{sym} +{len(other)}" if other else sym
         name_of.update(dict.fromkeys(g, node))
-        rows.append((node, sym, ", ".join(other), *info.loc[g[0], ["lfc", "base", "status"]]))
+        rows.append((node, sym, ", ".join(other), *info.loc[g[0], ["lfc", "base", "status"]], g[0]))
     e = edges.assign(tf=edges["tf"].astype(str).map(name_of))
     keys = ["tf", "gene"] + (["dataset"] if "dataset" in e else [])
     e = e.sort_values("n_peaks", ascending=False, kind="stable").drop_duplicates(keys).sort_index()
@@ -635,9 +814,10 @@ NET_TARGETS = {"both": "Up and down genes", "up": "Up genes only", "down": "Down
 
 
 def filter_edges(edges: pd.DataFrame, top_tfs: int | None = None, targets: str = "both", min_peaks: int = 1,
-                 datasets=None, focus_tf: str | None = None, focus_gene: str | None = None) -> pd.DataFrame:
+                 datasets=None, focus_tf: str | None = None, focus_gene: str | None = None,
+                 order: list[str] | None = None) -> pd.DataFrame:
     """Subset of TF -> gene edges for drawing: target direction, minimum peaks per edge, datasets, the ``top_tfs``
-    TFs with most targets, and an optional focus on one TF (its targets) or one gene (its TFs)."""
+    TFs that come first in ``order`` (without it: those with most targets), and an optional focus on one TF (its targets) or one gene (its TFs)."""
     e = edges
     if e.empty:
         return e
@@ -651,7 +831,8 @@ def filter_edges(edges: pd.DataFrame, top_tfs: int | None = None, targets: str =
     if focus_gene:
         e = e[e["gene"].astype(str).str.upper() == str(focus_gene).upper()]
     if top_tfs and not (focus_tf or focus_gene):
-        keep = e.groupby("tf")["gene"].nunique().sort_values(ascending=False).index[: int(top_tfs)]
+        n = e.groupby("tf")["gene"].nunique().sort_values(ascending=False)
+        keep = [t for t in order if t in n.index][: int(top_tfs)] if order is not None else n.index[: int(top_tfs)]
         e = e[e["tf"].isin(keep)]
     return e.reset_index(drop=True)
 

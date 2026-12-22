@@ -268,7 +268,9 @@ def test_tf_network_tab_in_app(monkeypatch):
                 for k, tf in enumerate(["Hnf4a", "Foxa2", "Cebpa", "Neurod1"]) for i in range(k * 7, k * 7 + 15)
                 if i < len(de)]
         calls[p.key] = rn
-        return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"])
+        rank = pd.DataFrame({"genes": 15, "changed": 60.0, "others": 40.0, "odds": 2.0, "pvalue": [0.001, 0.2, 0.3, 0.4],
+                             "padj": [0.004, 0.4, 0.4, 0.4]}, index=["Foxa2", "Hnf4a", "Cebpa", "Neurod1"])
+        return pd.DataFrame(rows, columns=["tf", "gene", "n_peaks", "rna_lfc", "direction"]), rank
 
     monkeypatch.setattr(I.Integrate, "_net_edges", fake_edges)
     for k in ws.chrom:

@@ -178,6 +178,13 @@ def _key_numbers(ws) -> dict:
     te = TE.te_de(TE.collapse(ws.te["counts"], "family"), smp, DESettings("tissue", "forebrain", "liver"),
                   ws.te.get("genes"))
     out["TE families"] = de(te)
+    from labseq.modules import integrate as INT
+
+    setup = {**ws.store("integration")["setup"], "cuts": {}, "conds": ("liver", "forebrain")}
+    comb = INT.combine(ws, setup)
+    for p in comb.picks:
+        c = comb.table[f"{p.label} call"]
+        out[f"Integrate {p.label}"] = {"up": int((c == "up").sum()), "down": int((c == "down").sum())}
     return out
 
 

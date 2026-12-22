@@ -205,6 +205,11 @@ def main() -> None:
             b.click().run()
         return at
 
+    def integ_net():
+        """The TF network: needs a motif search on a chromatin dataset first."""
+        motifs("atac")
+        return integ()
+
     def motifs(a):
         at = page(ws, "chrom_motifs", a).run()
         at.selectbox(key=f"chrom_{a}_mo_set").set_value("All consensus peaks").run()
@@ -267,6 +272,7 @@ def main() -> None:
 
     for n, f in [("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
+                 ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:
         step(n, f)
     print(len(list(FIGS.glob("*.json"))), "figures in", FIGS)
