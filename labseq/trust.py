@@ -220,19 +220,19 @@ def row_notes(res: DEResult) -> pd.Series:
     out = pd.Series("", index=t.index)
     if "baseMean" not in t or getattr(res.settings, "engine", "") == "methylation":
         return out
-    s, v, g = res.settings, res.normalized, _groups(res)
+    s, counts, g = res.settings, res.normalized, _groups(res)
     few = t["baseMean"] < FEW_READS
-    out[few] = "few reads (" + t.loc[few, "baseMean"].map("{:.0f}".format) + ")"
-    a, b = ([c for c in g.index[g == k] if c in v.columns] for k in (s.reference, s.target))
+    out[few] = [f"few reads ({v:.0f})" for v in t.loc[few, "baseMean"]]  # also when there are none
+    a, b = ([c for c in g.index[g == k] if c in counts.columns] for k in (s.reference, s.target))
     if a and b:
-        ma, mb = v[a].mean(axis=1).reindex(t.index), v[b].mean(axis=1).reindex(t.index)
+        ma, mb = counts[a].mean(axis=1).reindex(t.index), counts[b].mean(axis=1).reindex(t.index)
         for lo, hi, name in ((ma, mb, s.target), (mb, ma, s.reference)):
             only = (lo < 1) & (hi >= FEW_READS)
             out[only] = f"only detected in {name}"
         # one sample makes the difference: without the highest sample the group is at the other group's level
         for own, other, name in ((b, ma, s.target), (a, mb, s.reference)):
             if len(own) >= 3:
-                x = np.sort(v[own].reindex(t.index).to_numpy(float), axis=1)
+                x = np.sort(counts[own].reindex(t.index).to_numpy(float), axis=1)
                 one = (x[:, -1] > 5 * (x[:, -2] + 1)) & (x[:, -1] > 5 * (other.to_numpy() + 1)) & (x[:, -1] > 50)
                 out[one] = f"one {name} sample stands out"
     return out

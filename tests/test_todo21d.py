@@ -661,6 +661,8 @@ def test_row_notes_name_unreliable_genes():
     n = trust.row_notes(run_de(c, s, DESettings("group", "a", "b", min_count=1, shrink=False)))
     assert n["p0"] == "only detected in b" and n["p1"].startswith("few reads") and n["p2"] == "one b sample stands out"
     assert (n.drop(["p0", "p1", "p2"]) == "").all()
+    deep = trust.row_notes(run_de(c.iloc[3:] + 200, s, DESettings("group", "a", "b", min_count=1, shrink=False)))
+    assert (deep == "").all()  # no gene with few reads: an empty column, not a crash
 
 
 def test_methylation_files_read_in_blocks(tmp_path):

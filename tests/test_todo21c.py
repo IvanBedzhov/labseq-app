@@ -96,10 +96,14 @@ def test_heat_legend_sits_below_colourbar_in_pixels():
     fig.add_trace(go.Scatter(x=[None], y=[None], name="liver", legendgroup="Group", legendgrouptitle_text="Group"))
     fig.update_layout(height=400, margin=dict(t=70, b=50))
     P.heat_side(fig)
-    assert fig.layout.legend.yref == "container" and fig.layout.legend.xref == "container"
-    cb = fig.data[0].colorbar
-    top_px = (1 - fig.layout.legend.y) * fig.layout.height
-    assert top_px >= 70 + cb.len  # legend starts under the colour bar
+    cb, leg, m = fig.data[0].colorbar, fig.layout.legend, fig.layout.margin
+    assert leg.yref == cb.yref == "paper" and leg.x == cb.x  # one column beside the plot
+    plot_px = fig.layout.height - m.t - m.b
+    assert (1 - leg.y) * plot_px >= cb.len  # legend starts under the colour bar
+    P.heat_side(fig, names_px=80)  # row names on the right: the column hangs on the right edge of the figure
+    leg = fig.layout.legend
+    assert leg.yref == leg.xref == fig.data[0].colorbar.xref == "container"
+    assert (1 - leg.y) * fig.layout.height >= fig.layout.margin.t + fig.data[0].colorbar.len
 
 
 def test_log_ticks_are_plain_numbers():
