@@ -353,7 +353,13 @@ def s_meth_heatmap(beta, groups, title="", scale="pct", cluster_rows=True, clust
     show = labels if labels is not None else len(b) <= 60
     ax.set_yticks(range(len(b)) if show else [], list(b.index.astype(str)) if show else [], fontsize="xx-small")
     fig.colorbar(im, ax=ax, label=cb, shrink=0.6)
-    S._title(ax, title or "Methylation of the changed regions")
+    strip = max(1, len(b) * 0.03) * ax.get_window_extent().height / len(b) * 72 / fig.dpi
+    S._title(ax, title or "Methylation of the changed regions", pad=strip + 5)
+    handles = [matplotlib.patches.Patch(color=gc[k], label=k) for k in dict.fromkeys(g.reindex(cols).astype(str))
+               if k in gc]
+    if rs is not None:
+        handles += [matplotlib.patches.Patch(color=rc[k], label=k) for k in rc if (rs.astype(str) == k).any()]
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.0, 0.95), frameon=False, fontsize="small")
     return fig
 
 
@@ -803,7 +809,8 @@ def s_manhattan(t, sizes, alpha=0.05, delta=10.0, title=""):
     d = t.dropna(subset=["pvalue"])
     chroms, off = _genome_x(d, sizes)
     d = d[d["chrom"].astype(str).isin(chroms)]
-    x = d["chrom"].astype(str).map(off) + (d["start"] + d["end"]) / 2
+    one = len(chroms) == 1  # one chromosome: positions in Mb along the part with data
+    x = (d["start"] + d["end"]) / 2e6 if one else d["chrom"].astype(str).map(off) + (d["start"] + d["end"]) / 2
     y = -np.log10(d["pvalue"].clip(lower=1e-300))
     cls = _sig_class(d, alpha, delta)
     alt = d["chrom"].astype(str).map({c: i % 2 for i, c in enumerate(chroms)})
@@ -813,11 +820,15 @@ def s_manhattan(t, sizes, alpha=0.05, delta=10.0, title=""):
         ax.scatter(x[m], y[m], s=2, c=col, lw=0, rasterized=True)
     for k, col in (("hyper", UP), ("hypo", DOWN)):
         m = P.thin(d[cls == k]).index
-        ax.scatter(x[m], y[m], s=4, c=col, lw=0, label=k, rasterized=True)
-    ax.set_xticks([off[c] + sizes[c] / 2 for c in chroms], [c.replace("chr", "") for c in chroms],
-                  fontsize="x-small")
-    ax.set_ylabel("-log10 p")
-    ax.legend(frameon=False, fontsize="x-small")
+        ax.scatter(x[m], y[m], s=4, c=col, lw=0, label=f"{k}methylated ({int((cls == k).sum()):,})", rasterized=True)
+    if one:
+        ax.set_xlabel(f"{chroms[0]} position (Mb)")
+    else:
+        ax.set_xticks([off[c] + sizes[c] / 2 for c in chroms], [c.replace("chr", "") for c in chroms],
+                      fontsize="x-small")
+        ax.set_xlabel("Chromosome")
+    ax.set_ylabel("-log10 p-value")
+    ax.legend(frameon=False, fontsize="x-small", loc="upper left", bbox_to_anchor=(1.0, 1), markerscale=2)
     S._title(ax, title or "Changed regions along the genome")
     return fig
 
@@ -892,9 +903,16 @@ def s_karyogram(t, sizes, alpha=0.05, delta=10.0, title="", bin_mb=1.0):
     ax.set_xlim(0, max(sizes[c] for c in chroms) / 1e6 if chroms else 1)
     ax.set_ylim(-len(chroms) + 0.4, 0.6)
     ax.set_xlabel("Position (Mb)")
-    ax.plot([], [], color=UP, label="hyper")
-    ax.plot([], [], color=DOWN, label="hypo")
-    ax.legend(frameon=False, fontsize="x-small", loc="lower right")
+    tested = t.dropna(subset=["delta"])
+    if len(chroms) == 1 and len(tested):  # as on the screen: the part of the chromosome with data
+        lo, hi = float(tested["start"].min()) / 1e6, float(tested["end"].max()) / 1e6
+        if hi - lo < 0.6 * sizes[chroms[0]] / 1e6:
+            pad = 0.03 * (hi - lo)
+            ax.set_xlim(lo - pad, hi + pad)
+            ax.set_xlabel(f"Position (Mb; only {lo:.0f}-{hi:.0f} Mb has data)")
+    ax.plot([], [], color=UP, label="hypermethylated")
+    ax.plot([], [], color=DOWN, label="hypomethylated")
+    ax.legend(frameon=False, fontsize="x-small", loc="upper left", bbox_to_anchor=(1.0, 1))
     S._title(ax, title or "Changed regions on the chromosomes")
     return fig
 
@@ -1111,7 +1129,8 @@ def enrich_bars(df: pd.DataFrame, label: str, value: str = "log2 obs/exp", padj:
     pal = ST.get().colors
     if color_by and color_by in d:
         keys = list(dict.fromkeys(d[color_by].astype(str)))
-        cols = [pal[keys.index(str(v)) % len(pal)] for v in d[color_by].astype(str)]
+        te = P.te_class_colors(keys)
+        cols = [te.get(v, pal[keys.index(v) % len(pal)]) for v in d[color_by].astype(str)]
     else:
         cols = [UP if v > 0 else DOWN for v in d[value]]
 
@@ -1121,7 +1140,7 @@ def enrich_bars(df: pd.DataFrame, label: str, value: str = "log2 obs/exp", padj:
             return UP
         if low.startswith(("hypo", "down", "lost", "loss")):
             return DOWN
-        return pal[keys.index(k) % len(pal)]
+        return te.get(k, pal[keys.index(k) % len(pal)])
 
     star = ["*" if p < 0.05 else "" for p in d[padj]]
     ylab = [f"{a}{s}" for a, s in zip(d[label].astype(str), star, strict=True)]
@@ -1151,7 +1170,8 @@ def s_enrich_bars(df, label, value="log2 obs/exp", padj="padj", title="", color_
     pal = ST.get().colors
     if color_by and color_by in d:
         keys = list(dict.fromkeys(d[color_by].astype(str)))
-        cols = [pal[keys.index(str(v)) % len(pal)] for v in d[color_by].astype(str)]
+        te = P.te_class_colors(keys)
+        cols = [te.get(v, pal[keys.index(v) % len(pal)]) for v in d[color_by].astype(str)]
     else:
         cols = [UP if v > 0 else DOWN for v in d[value]]
     fig, ax = S._subplots((4, max(2, 0.2 * len(d) + 0.8)))
@@ -1159,7 +1179,11 @@ def s_enrich_bars(df, label, value="log2 obs/exp", padj="padj", title="", color_
     ax.set_yticks(range(len(d)), [f"{a}{'*' if p < 0.05 else ''}" for a, p in zip(d[label], d[padj], strict=True)],
                   fontsize="x-small")
     ax.axvline(0, color="#999999", lw=0.8)
-    ax.set_xlabel("log2 observed / expected")
+    if color_by and color_by in d:
+        colour = dict(zip(d[color_by].astype(str), cols, strict=True))
+        ax.legend(handles=[matplotlib.patches.Patch(color=colour[k], label=k) for k in keys], frameon=False,
+                  fontsize="x-small", loc="upper left", bbox_to_anchor=(1.01, 1))
+    ax.set_xlabel("log2 observed / expected\n* adjusted p < 0.05")
     S._title(ax, title or "Enrichment")
     return fig
 
@@ -1324,7 +1348,10 @@ def grouped_bars(d: pd.DataFrame, x: str, y: str, color: str, title: str = "", y
                              error_y=dict(type="data", array=sub[error]) if error and error in sub else None))
     if band:
         fig.add_hrect(y0=band[0], y1=band[1], fillcolor="#95a5a6", opacity=0.15, line_width=0)
-    fig.update_layout(barmode="group", bargap=0.05 if numeric else None,
+    single = not numeric and not d[x].duplicated().any()  # colour only marks a class: one full-width bar per x
+    if single:
+        fig.update_xaxes(categoryorder="array", categoryarray=list(d[x].astype(str)))
+    fig.update_layout(barmode="overlay" if single else "group", bargap=0.05 if numeric else None,
                       showlegend=d[color].nunique() > 1 or None)
     fig.update_yaxes(title=ylab or y)
     if xlab or numeric:
@@ -1337,8 +1364,24 @@ def grouped_bars(d: pd.DataFrame, x: str, y: str, color: str, title: str = "", y
 
 
 @ST.styled("qc", after=S._finish)
-def s_grouped_bars(d, x, y, color, title="", ylab="", band=None, error=None):
+def s_grouped_bars(d, x, y, color, title="", ylab="", band=None, error=None, xlab=""):
     gc = _gc(d[color].astype(str).unique())
+    if pd.api.types.is_numeric_dtype(d[x]) and d[color].nunique() == 1:  # a histogram: numeric axis
+        fig, ax = S._subplots((4.6, 3.0))
+        ax.bar(d[x], d[y], width=0.95, color=gc[str(d[color].iloc[0])])
+        ax.set_xlabel(xlab or x)
+        ax.set_ylabel(ylab or y)
+        S._title(ax, title)
+        return fig
+    if not d[x].duplicated().any() and d[color].nunique() > 1:  # colour only marks a class: one full bar per x
+        fig, ax = S._subplots((max(3.5, 0.32 * len(d) + 1.5), 3.2))
+        ax.bar(range(len(d)), d[y], color=[gc[v] for v in d[color].astype(str)])
+        ax.set_xticks(range(len(d)), list(d[x].astype(str)), rotation=45, ha="right", fontsize="x-small")
+        ax.set_ylabel(ylab or y)
+        ax.legend(handles=[matplotlib.patches.Patch(color=c, label=k) for k, c in gc.items()], frameon=False,
+                  fontsize="x-small", loc="upper left", bbox_to_anchor=(1.0, 1))
+        S._title(ax, title)
+        return fig
     xs = list(dict.fromkeys(d[x].astype(str)))
     gs = list(dict.fromkeys(d[color].astype(str)))
     fig, ax = S._subplots((max(3.5, 0.45 * len(xs) * max(1, len(gs) / 2) + 1.5), 3.2))
@@ -1352,7 +1395,7 @@ def s_grouped_bars(d, x, y, color, title="", ylab="", band=None, error=None):
         ax.axhspan(band[0], band[1], color="#95a5a6", alpha=0.15, lw=0)
     ax.set_xticks(range(len(xs)), xs, rotation=45, ha="right", fontsize="x-small")
     ax.set_ylabel(ylab or y)
-    ax.legend(frameon=False, fontsize="x-small")
+    ax.legend(frameon=False, fontsize="x-small", loc="upper left", bbox_to_anchor=(1.0, 1))
     S._title(ax, title)
     return fig
 

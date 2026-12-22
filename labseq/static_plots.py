@@ -643,7 +643,8 @@ def venn(counts, names, title=""):
         cx, cy = P.VENN_POS[n][i]
         c = cols[i % len(cols)]
         ax.add_patch(Circle((cx, cy), 1, facecolor=c, alpha=0.25, edgecolor=c, lw=1.5))
-        ax.text(cx * 1.9, cy + (1.15 if cy >= 0 else -1.15), nm, ha="center", va="center", color=c, weight="bold")
+        ax.text(cx * 1.9, cy + (1.08 if cy >= 0 else -1.08), "\n".join(P.venn_name(nm)), ha="center",
+                va="bottom" if cy >= 0 else "top", color=c, weight="bold", fontsize=ST.get().export_font_size * 0.9)
     for combo, cnt in counts.items():
         idx = tuple(names.index(x) for x in combo)
         x, y = P._venn_label_pos(idx, n)
@@ -1266,10 +1267,12 @@ def activity_volcano(table, labels=12, title=""):
     ax.scatter(d["score"], nl, s=_ps(6 + 30 * np.sqrt(d["n_targets"] / max(1, d["n_targets"].max()))), c=col,
                alpha=_op(0.85), linewidth=0.3, edgecolor="#333")
     lab = P._act_top(d, labels // 2 or 1)
-    label_points(fig, ax, lab["score"], -np.log10(lab["padj"].clip(lower=1e-300)), list(lab["source"]), d["score"],
-                 nl, 0.8)
     ax.axhline(-np.log10(0.05), color="#999", ls=":", lw=0.6)
     ax.axvline(0, color="#999", lw=0.6)
+    ax.margins(0.12)  # room for the names
+    ax.set_ylim(*ax.get_ylim())
+    label_points(fig, ax, lab["score"], -np.log10(lab["padj"].clip(lower=1e-300)), list(lab["source"]), d["score"],
+                 nl, 0.8)
     ax.set_xlabel("Activity score (t)")
     ax.set_ylabel("−log10 adjusted p")
     _title(ax, P.titled("Activity volcano", title))

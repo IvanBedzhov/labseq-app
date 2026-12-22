@@ -192,7 +192,8 @@ class Transposons(Module):
             t2 = f"{fam}: divergence from the consensus (younger to the left)"
             ui.figure(ws, "te_an_div", MP.grouped_bars(h, "divergence", "n", "group", t2, "elements",
                                                          xlab="Divergence from the consensus (%)"),
-                      lambda: MP.s_grouped_bars(h, "divergence", "n", "group", t2, "elements"), section=SECTION,
+                      lambda: MP.s_grouped_bars(h, "divergence", "n", "group", t2, "elements",
+                                                xlab="Divergence from the consensus (%)"), section=SECTION,
                       title=t2, caption="Divergence (% mismatches to the consensus) is a proxy for age: young, "
                                         "potentially active copies have low divergence.")
         st.caption(MULTI_NOTE)

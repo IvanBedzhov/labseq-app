@@ -145,7 +145,18 @@ def group_colors(values: pd.Series | list) -> dict[str, str]:
     """Colour per group level, stable across all plots (see FigureStyle.color_for)."""
     levels = list(dict.fromkeys(pd.Series(values).astype(str)))
     s = ST.get()
-    return {lvl: s.color_for(lvl) for lvl in levels}
+    return te_class_colors(levels) or {lvl: s.color_for(lvl) for lvl in levels}
+
+
+TE_CLASS_ORDER = ("LINE", "LTR", "SINE", "DNA", "Retroposon", "other")
+
+
+def te_class_colors(levels: list[str]) -> dict[str, str]:
+    """The same colour for a transposon class in every plot (empty when ``levels`` are not all TE classes)."""
+    pal = ST.get().colors
+    if not levels or not set(levels) <= set(TE_CLASS_ORDER):
+        return {}
+    return {v: pal[TE_CLASS_ORDER.index(v) % len(pal)] for v in levels}
 
 
 CLUSTER_COLORS = ["#8dd3c7", "#bebada", "#fb8072", "#80b1d3", "#fdb462", "#b3de69", "#fccde5", "#d9d9d9",
@@ -841,7 +852,8 @@ def venn(counts: Mapping[tuple[str, ...], int], names: list[str], title: str = "
         col = s.colors[i % len(s.colors)]
         fig.add_shape(type="circle", x0=cx - 1, x1=cx + 1, y0=cy - 1, y1=cy + 1, line=dict(color=col, width=2),
                       fillcolor=col, opacity=0.25)
-        fig.add_annotation(x=cx * 1.9, y=cy + (1.15 if cy >= 0 else -1.15), text=f"<b>{nm}</b>", showarrow=False,
+        fig.add_annotation(x=cx * 1.9, y=cy + (1.15 if cy >= 0 else -1.15), showarrow=False,
+                           text=f"<b>{'<br>'.join(venn_name(nm))}</b>",
                            font=dict(color=col))
     for combo, c in counts.items():
         idx = tuple(names.index(x) for x in combo)
@@ -850,6 +862,13 @@ def venn(counts: Mapping[tuple[str, ...], int], names: list[str], title: str = "
     fig.update_xaxes(visible=False, range=[-2.4, 2.4])
     fig.update_yaxes(visible=False, range=[-2.0, 2.2], scaleanchor="x")
     return _layout(fig, title or "Shared genes (Venn)", height=480)
+
+
+def venn_name(name: str) -> list[str]:
+    """A set's name on short lines, so that the names of two circles don't run into each other."""
+    import textwrap
+
+    return textwrap.wrap(str(name), 16, break_long_words=False) or [str(name)]
 
 
 FC_CATS = ("Neither", "First only", "Second only", "Both")

@@ -2233,11 +2233,19 @@ class Integrate(Module):
                            text="orange: promoter changed state · grey: same state", font=dict(size=11))
 
         def static():
-            fig_, ax = S._subplots((max(4, 0.7 * len(top) + 1.5), 3.2))
-            ax.boxplot([d.loc[d["transition"] == tr, "RNA log2FC"] for tr in top], showfliers=False)
-            ax.set_xticks(range(1, len(top) + 1), top, rotation=35, ha="right", fontsize="x-small")
-            ax.axhline(0, color="#999999", ls=":")
-            ax.set_ylabel("RNA log2FC")
+            fig_, ax = S._subplots((4.5, max(2.2, 0.32 * len(top) + 0.8)))
+            rows = top[::-1]
+            vals = [d.loc[d["transition"] == tr, "RNA log2FC"] for tr in rows]
+            bp = ax.boxplot(vals, vert=False, showfliers=False, patch_artist=True, widths=0.6)
+            for box, med, tr in zip(bp["boxes"], bp["medians"], rows, strict=True):
+                a_, b_ = tr.split(" → ", 1)
+                box.set(facecolor="#d5d5d5" if a_ == b_ else "#f3b58d", linewidth=0.7)
+                med.set(color="#222222")
+            ax.set_yticks(range(1, len(rows) + 1), [f"{tr} ({len(v)})" for tr, v in zip(rows, vals, strict=True)],
+                          fontsize="x-small")
+            ax.axvline(0, color="#999999", ls=":")
+            ax.set_xlabel("RNA log2FC of the gene\norange: promoter changed state, grey: same state")
+            S._title(ax, "Expression change by promoter state transition")
             return fig_
 
         ui.figure(ws, "ig_st_rna", fig, static, section=SECTION, title="State transitions and expression",

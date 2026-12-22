@@ -1225,7 +1225,8 @@ def change_heatmap(m: pd.DataFrame, units: Mapping[str, str] | None = None, padj
                                      line=dict(color=ink, width=1), hoverinfo="skip", showlegend=False), row=2, col=1)
     if strip:
         levels = list(dict.fromkeys(g))
-        cols = [s.colors[i % len(s.colors)] for i in range(len(levels))]
+        te = P.te_class_colors([str(v) for v in levels])
+        cols = [te.get(str(v), s.colors[i % len(s.colors)]) for i, v in enumerate(levels)]
         fig.add_trace(go.Heatmap(z=[[levels.index(v)] for v in g], y=ys, x=[0], showscale=False, zmin=-0.5,
                                  zmax=len(levels) - 0.5, colorscale=P._discrete_scale(cols),
                                  customdata=[[v] for v in g], hovertemplate="%{customdata}<extra></extra>"),
@@ -1306,7 +1307,8 @@ def s_change_heatmap(m, units=None, padj=None, own=True, cap=5.0, show="stars", 
     handles = [Patch(color=NO_DATA, label="no data")] if raw.isna().to_numpy().any() else []
     if strip:
         levels = list(dict.fromkeys(g))
-        cols = [s.colors[i % len(s.colors)] for i in range(len(levels))]
+        te = P.te_class_colors([str(v) for v in levels])
+        cols = [te.get(str(v), s.colors[i % len(s.colors)]) for i, v in enumerate(levels)]
         axl = fig.add_subplot(gs[1, 0])
         axl.imshow([[levels.index(v)] for v in g], cmap=ListedColormap(cols), vmin=-0.5, vmax=len(levels) - 0.5,
                    aspect="auto", interpolation="nearest")
