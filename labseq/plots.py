@@ -1731,15 +1731,16 @@ def soft_threshold(fit: pd.DataFrame, power: int) -> go.Figure:
                              textposition="top center", line=dict(color=ST.get().colors[0]), showlegend=False),
                   row=1, col=1)
     fig.add_hline(y=0.8, line=dict(color=up(), dash="dot", width=1), row=1, col=1, annotation_text="R² 0.8 (target)",
-                  annotation_position="bottom right", annotation_font=dict(size=10, color=ST.faint()))
+                  annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
     fig.add_trace(go.Scatter(x=fit["power"], y=fit["mean_k"], mode="lines+markers", line=dict(color=ST.get().colors[0]),
                              showlegend=False), row=1, col=2)
     for c in (1, 2):
-        fig.add_vline(x=power, line=dict(color=ST.faint(), dash="dot", width=1), row=1, col=c,
-                      annotation_text=f"chosen: {power}", annotation_position="top right", annotation_font=dict(size=10, color=ST.faint()))
+        fig.add_vline(x=power, line=dict(color=ST.faint(), dash="dot", width=1), row=1, col=c)
         fig.update_xaxes(title="Soft-threshold power", row=1, col=c)
     fig.update_yaxes(type="log", row=1, col=2)
-    return _layout(fig, f"Choosing the power (picked: {power})", height=360)
+    lo = min(0.0, float(fit["r2"].min()))
+    fig.update_yaxes(range=[lo - 0.08, 1.12], row=1, col=1)
+    return _layout(fig, f"Choosing the power (dotted line: {power})", height=360)
 
 
 # --------------------------------------------------------------------------- WGCNA
@@ -1860,6 +1861,20 @@ def module_sizes(sizes: pd.Series, title: str = "") -> go.Figure:
     return _layout(fig, title or "Module sizes", height=max(260, 28 * len(s) + 120))
 
 
+def _hub_names(fig: go.Figure, x: pd.Series, y: pd.Series, names: pd.Series, lim: tuple[float, float]) -> None:
+    """Names of the hub genes (they sit close together at high kME), moved apart, each with a line to its dot."""
+    if not len(names):
+        return
+    top = names.index
+    pos = repel(x[top].values, y[top].values, [str(n) for n in names], xlim=lim, ylim=lim,
+                obstacles=(x.values, y.values), char_w=0.011 * ST.get().label_size / 0.85,
+                line_h=0.045 * ST.get().label_size / 0.85)
+    for i, (tx, ty) in zip(top, pos, strict=True):
+        fig.add_annotation(x=x[i], y=y[i], ax=tx, ay=ty, axref="x", ayref="y", text=str(names[i]), showarrow=True,
+                           arrowhead=0, arrowwidth=0.7, arrowcolor=ST.faint(), bgcolor=ST.label_bg(),
+                           font=dict(size=ST.get().font_size * ST.get().label_size))
+
+
 @ST.styled("modules", after=_tag)
 def mm_vs_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: int = 10,
              title: str = "", highlight: list[str] | None = None) -> go.Figure:
@@ -1870,14 +1885,14 @@ def mm_vs_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: in
 
     x, y = df["kME"].abs(), df["GS"].abs()
     r, p = pearsonr(x, y) if len(df) > 2 else (np.nan, np.nan)
-    top = set(df.assign(s=x * y).sort_values("s", ascending=False)["gene_name"].head(n_labels))
+    top = df.assign(s=x * y).sort_values("s", ascending=False)["gene_name"].head(n_labels)
     fig = go.Figure(go.Scatter(
-        x=x, y=y, mode="markers+text", text=[g if g in top else "" for g in df["gene_name"]],
-        textposition="top center", textfont=dict(size=ST.get().font_size * ST.get().label_size),
+        x=x, y=y, mode="markers",
         marker=dict(color=color, size=7 * ST.get().point_size, opacity=0.8 * ST.get().opacity,
                     line=dict(color=ST.ink(), width=0.5)),
         customdata=df["gene_name"], hovertemplate="%{customdata}<br>|kME| %{x:.2f}<br>|GS| %{y:.2f}<extra></extra>",
         showlegend=False))
+    _hub_names(fig, x, y, top, (0, 1.02))
     _mark_genes(fig, df, highlight, True)
     fig.update_xaxes(title=f"Module membership in {module} (|kME|)", range=[0, 1.02])
     fig.update_yaxes(title=f"Gene significance for {trait} (|r|)", range=[0, 1.02])
@@ -2060,15 +2075,15 @@ def kme_gs(df: pd.DataFrame, module: str, trait: str, color: str, n_labels: int 
 
     x, y = df["kME"], df["GS"]
     rr, pp = pearsonr(x, y) if len(df) > 2 else (np.nan, np.nan)
-    top = set(df.assign(s=x.abs() * y.abs()).sort_values("s", ascending=False)["gene_name"].head(n_labels))
+    top = df.assign(s=x.abs() * y.abs()).sort_values("s", ascending=False)["gene_name"].head(n_labels)
     fig = go.Figure(go.Scatter(
-        x=x, y=y, mode="markers+text", text=[g if g in top else "" for g in df["gene_name"]],
-        textposition="top center", textfont=dict(size=ST.get().font_size * ST.get().label_size),
+        x=x, y=y, mode="markers",
         marker=dict(color=color, size=7 * ST.get().point_size, opacity=0.8 * ST.get().opacity,
                     line=dict(color=ST.ink(), width=0.5)),
         customdata=df["gene_name"], hovertemplate="%{customdata}<br>kME %{x:.2f}<br>GS %{y:.2f}<extra></extra>",
         showlegend=False))
     fig.add_hline(y=0, line=dict(color="#999", width=0.8))
+    _hub_names(fig, x, y, top, (-1.02, 1.02))
     _mark_genes(fig, df, highlight, False)
     fig.update_xaxes(title=f"Module membership in {module} (kME)", range=[-1.02, 1.02])
     fig.update_yaxes(title=f"Gene significance for {trait} (r)", range=[-1.02, 1.02])
@@ -2189,7 +2204,9 @@ def modules_heatmap(z: pd.DataFrame, module_of: pd.Series, colors: Mapping[str, 
     fig.update_yaxes(autorange="reversed", showticklabels=False, row=r)
     fig.update_xaxes(showticklabels=False, row=r, col=1)
     fig.update_xaxes(tickangle=-45, row=r, col=2)
-    return _layout(fig, title, height=min(1100, 380 + len(z) * 2))
+    fig = _layout(fig, title, height=min(1100, 380 + len(z) * 2))
+    fig.update_layout(margin_l=max(int(fig.layout.margin.l or 0), 24 + 6 * max(len(str(m)) for m in mods)))
+    return heat_side(fig)
 
 
 @ST.styled("modules", after=_tag)
@@ -2208,7 +2225,7 @@ def eigengene_heatmap(me: pd.DataFrame, groups: pd.Series | None = None,
                              hovertemplate="%{y} · %{x}<br>%{z:.2f}<extra></extra>"), row=2 if has_g else 1, col=1)
     fig.update_yaxes(autorange="reversed", row=2 if has_g else 1)
     fig.update_xaxes(tickangle=-45)
-    return _layout(fig, title, height=200 + 28 * len(me))
+    return heat_side(_layout(fig, title, height=200 + 28 * len(me)))
 
 
 def eigengene_summary(me: pd.DataFrame, groups: pd.Series) -> pd.DataFrame:

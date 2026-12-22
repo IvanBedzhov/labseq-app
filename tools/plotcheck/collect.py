@@ -220,9 +220,32 @@ def main() -> None:
         next(b for b in at.button if b.label == "Run").click().run()
         return at
 
+    def coexpression():
+        """The example has 4 samples, too few for modules: 18 simulated ones with 5 modules. Replaces the RNA data, so
+        it runs last."""
+        import dataclasses
+
+        r = np.random.default_rng(0)
+        cond, hours = np.repeat(["control", "drug", "drug + washout"], 6), np.tile([0, 0, 6, 6, 24, 24], 3)
+        base = ws.counts.counts.mean(axis=1)
+        base = base[base > 50].head(1100)
+        prog = r.normal(size=(6, 18))
+        prog[0] += 2 * (cond == "drug")
+        prog[1] -= 2 * (hours == 24)
+        prog[5] = 0  # the last genes follow no programme
+        mod = np.repeat(np.arange(6), [200, 170, 140, 110, 80, 400])[: len(base)]
+        mu = np.outer(base, r.uniform(0.7, 1.4, 18)) * 2 ** (prog[mod] * r.uniform(0.6, 1.2, len(base))[:, None])
+        c = pd.DataFrame(r.negative_binomial(15, 15 / (15 + mu)), index=base.index, columns=[f"s{i + 1}" for i in range(18)])
+        smp = pd.DataFrame({"condition": cond, "hours": hours.astype(str)}, index=pd.Index(c.columns, name="sample"))
+        ws.set_data(dataclasses.replace(ws.counts, counts=c, gene_names=ws.counts.gene_names.loc[c.index]), smp)
+        at = page(ws, "coexpression", "rna").run()
+        at.button(key="cx_run").click().run()
+        at.button(key="cx_go_run").click().run()
+        return at.run()
+
     for n, f in [("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
-                 ("run/great", lambda: great("atac"))]:
+                 ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:
         step(n, f)
     print(len(list(FIGS.glob("*.json"))), "figures in", FIGS)
     bad = [json.loads(x) for x in LOG.read_text().splitlines() if x.strip()]

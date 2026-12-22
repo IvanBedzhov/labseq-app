@@ -318,6 +318,12 @@ def _de_scatter(ax, fig, d, xcol, ycol, n_labels, labels, highlight, alpha, lfc,
         label_points(fig, ax, d.loc[lab.index, xcol], d.loc[lab.index, ycol], list(lab["gene_name"]), d[xcol], d[ycol])
 
 
+def _ink_on(im, value) -> str:
+    """Black or white, whichever reads better on the colour ``im`` gives ``value``."""
+    r, g, b, _a = im.cmap(im.norm(value))
+    return "white" if 0.299 * r + 0.587 * g + 0.114 * b < 0.45 else "#222222"
+
+
 def label_points(fig, ax, x, y, texts, all_x, all_y, size: float = 1.0, **text) -> None:
     """Names next to points, moved apart so that they don't cover each other, with a thin line to their point.
     Call it after the axis scales and limits are set."""
@@ -969,7 +975,8 @@ def _matrix_heatmap(m, title, center, cbar, text, samples, annotate, label_len, 
             for j in range(k):
                 v = text.iat[i, j]
                 if isinstance(v, str) and v:
-                    ax.text(j, i, v, ha="center", va="center", fontsize=_label_fs() * 0.8)
+                    ax.text(j, i, v, ha="center", va="center", fontsize=_label_fs() * 0.8,
+                            color=_ink_on(im, m.values[i, j]) if np.isfinite(m.values[i, j]) else "#222222")
     handles, labels_ = [], []
     for i, (name, v, levels, colors) in enumerate(annot):
         axi = fig.add_subplot(gs[i, 0], sharex=ax)
@@ -1348,7 +1355,8 @@ def target_network(tt, source, top=40):
 
 @ST.styled("modules", after=_finish)
 def soft_threshold(fit, power):
-    fig, axes = _subplots((6, 2.6), 1, 2)
+    fig, axes = _subplots((6.6, 2.6), 1, 2)
+    fig.subplots_adjust(wspace=0.4)
     axes[0].plot(fit["power"], fit["r2"], marker="o", ms=3, color=ST.get().colors[0])
     axes[0].axhline(0.8, color=P.up(), ls=":", lw=0.8)
     axes[0].set_ylabel("Scale-free fit R²")
@@ -1455,11 +1463,10 @@ def mm_vs_gs(df, module, trait, color, n_labels=10, title="", highlight=None):
     fig, ax = _subplots((3.4, 3.2))
     ax.scatter(x, y, s=_ps(12), color=color, alpha=0.8 * ST.get().opacity, edgecolor="#333", linewidth=0.3)
     top = df.assign(s=x * y).sort_values("s", ascending=False).head(n_labels)
-    for g, xx, yy in zip(top["gene_name"], top["kME"].abs(), top["GS"].abs(), strict=True):
-        ax.text(xx, yy, g, fontsize=_label_fs(), style="italic", ha="center", va="bottom")
-    _mark_genes(ax, df, highlight, True)
     ax.set_xlim(0, 1.02)
     ax.set_ylim(0, 1.02)
+    label_points(fig, ax, top["kME"].abs(), top["GS"].abs(), list(top["gene_name"]), x, y, style="italic")
+    _mark_genes(ax, df, highlight, True)
     ax.set_xlabel(f"Module membership in {module} (|kME|)")
     ax.set_ylabel(f"Gene significance for {trait} (|r|)")
     _title(ax, title or f"{module}: r = {r:.2f}, {P._pfmt(p)}")
@@ -1550,7 +1557,7 @@ def module_expression(z, eigengene, groups, color="#4c72b0", title="", kind="bar
         ax0.bar(x, eg.values, color=np.where(eg.values >= 0, color, "#9aa0a6"), width=0.8)
     ax0.axhline(0, color="#777", lw=0.5)
     ax0.set_xlim(-0.5, len(samples) - 0.5)
-    ax0.set_xticks([])
+    ax0.tick_params(axis="x", bottom=False, labelbottom=False)
     ax0.set_ylabel("eigengene", fontsize="small")
     r = 1
     if gl is not None:
@@ -1560,7 +1567,7 @@ def module_expression(z, eigengene, groups, color="#4c72b0", title="", kind="bar
         axg.imshow([[lv.index(g) for g in gl]], aspect="auto", cmap=ListedColormap([cols[v] for v in lv]),
                    vmin=-0.5, vmax=len(lv) - 0.5, extent=(-0.5, len(samples) - 0.5, 1, 0), interpolation="nearest")
         axg.set_yticks([])
-        axg.set_xticks([])
+        axg.tick_params(axis="x", bottom=False, labelbottom=False)
         from matplotlib.patches import Patch
 
         ax0.legend(handles=[Patch(color=cols[v], label=v) for v in lv], fontsize="x-small", frameon=False,
@@ -1618,12 +1625,11 @@ def kme_gs(df, module, trait, color, n_labels=10, title="", signed=True, highlig
     fig, ax = _subplots((3.4, 3.2))
     ax.scatter(x, y, s=_ps(12), color=color, alpha=0.8 * ST.get().opacity, edgecolor="#333", linewidth=0.3)
     top = df.assign(s=x.abs() * y.abs()).sort_values("s", ascending=False).head(n_labels)
-    for g, xx, yy in zip(top["gene_name"], top["kME"], top["GS"], strict=True):
-        ax.text(xx, yy, g, fontsize=_label_fs(), style="italic", ha="center", va="bottom")
     ax.axhline(0, color="#999", lw=0.5)
-    _mark_genes(ax, df, highlight, False)
     ax.set_xlim(-1.02, 1.02)
     ax.set_ylim(-1.02, 1.02)
+    label_points(fig, ax, top["kME"], top["GS"], list(top["gene_name"]), x, y, style="italic")
+    _mark_genes(ax, df, highlight, False)
     ax.set_xlabel(f"Module membership in {module} (kME)")
     ax.set_ylabel(f"Gene significance for {trait} (r)")
     _title(ax, title or f"{module}: r = {rr:.2f}, {P._pfmt(pp)}")
@@ -1731,9 +1737,13 @@ def eigengene_heatmap(me, groups=None, title="Module eigengenes"):
     if groups is not None:
         cols, cs = _strip_colors(groups.reindex(me.columns).astype(str))
         for j, c in enumerate(cs):
-            ax.add_patch(plt.Rectangle((j - 0.5, -1.3), 1, 0.6, color=c, clip_on=False))
+            ax.add_patch(plt.Rectangle((j - 0.5, -1.1), 1, 0.5, color=c, clip_on=False, lw=0))
+        from matplotlib.patches import Patch
+
+        ax.legend(handles=[Patch(color=c, label=g) for g, c in cols.items()], frameon=False, fontsize="small",
+                  bbox_to_anchor=(1.02 + 1.1 / fig.get_figwidth(), 1), loc="upper left")
     fig.colorbar(im, ax=ax, fraction=0.03, label="eigengene")
-    _title(ax, title, pad=14)
+    _title(ax, title, pad=8 if groups is None else 8 + 0.7 * ax.get_window_extent().height / len(me) * 72 / fig.dpi)
     return fig
 
 
@@ -1754,7 +1764,8 @@ def eigengene_lines(me, groups, colors, mode="overlay", title="Module eigengenes
         return fig
     ncol = min(4, len(mods))
     nrow = int(np.ceil(len(mods) / ncol))
-    fig, axes = _subplots((2.4 * ncol, 2.0 * nrow), nrow, ncol, sharey=True, squeeze=False)
+    fig, axes = _subplots((2.4 * ncol, 2.4 * nrow), nrow, ncol, sharey=True, squeeze=False)
+    fig.subplots_adjust(hspace=0.85, top=1 - 0.5 / (2.4 * nrow))
     for i, ax in enumerate(axes.flat):
         if i >= len(mods):
             ax.axis("off")
@@ -1763,7 +1774,7 @@ def eigengene_lines(me, groups, colors, mode="overlay", title="Module eigengenes
         ax.errorbar(s["group"], s["mean"], yerr=s["se"], marker="o", color=colors.get(mods[i], "#555"), capsize=3)
         ax.axhline(0, color="#999", lw=0.5)
         ax.set_title(mods[i], fontsize="small")
-        ax.tick_params(axis="x", labelrotation=30, labelsize="x-small")
+        ax.set_xticks(range(len(s)), list(s["group"]), rotation=30, ha="right", fontsize="x-small")
     fig.suptitle(title, x=0.01, ha="left", fontsize=ST.get().export_font_size * ST.get().title_scale)
     return fig
 
@@ -1793,7 +1804,8 @@ def eigengene_dendrogram(me, colors, title="Eigengene dendrogram and correlation
     if len(c) <= 15:
         for i in range(len(c)):
             for j in range(len(c)):
-                ax.text(j, i, f"{c.values[i, j]:.2f}", ha="center", va="center", fontsize="x-small")
+                ax.text(j, i, f"{c.values[i, j]:.2f}", ha="center", va="center", fontsize="x-small",
+                        color=_ink_on(im, c.values[i, j]))
     ax.set_xticks(range(len(order)), order, rotation=45, ha="right", fontsize="small")
     ax.set_yticks(range(len(order)), order, fontsize="small")
     fig.colorbar(im, ax=ax, fraction=0.04, label="r")
