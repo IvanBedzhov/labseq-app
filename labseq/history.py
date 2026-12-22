@@ -111,7 +111,7 @@ def record(ws, kind: str, name: str, obj: Any = None, summary: str = "", setting
     del entries(ws)[:-500]
 
 
-KINDS = {"de": "Differential expression", "cde": "Differential peaks", "gsea": "GSEA", "ora": "Over-representation",
+KINDS = {"de": "Differential expression", "cde": "Differential peaks", "cfc": "Fold changes (not tested)", "gsea": "GSEA", "ora": "Over-representation",
          "activity": "TF & pathway activity", "promoter_motifs": "Motifs in promoters", "modules": "WGCNA modules",
          "scores": "Gene set scores", "great": "GREAT", "motifs": "Motif enrichment", "batch": "Batch correction",
          "genelists": "Gene list"}

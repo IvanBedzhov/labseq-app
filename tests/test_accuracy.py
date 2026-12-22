@@ -198,7 +198,7 @@ def test_motif_enrichment_known_and_nothing():
     hit = [s[:90] + word + s[90 + len(word):] if i < 100 else s for i, s in enumerate(fg)]
     t = MO.enrichment(MO.best_hits(hit, mots), back, mots)
     assert target.name in set(t["motif"].head(3)) and t["pct_target"].iloc[0] >= 33
-    loose, strict = (MO.best_hits(hit, mots, min_rel=x).sum() for x in (0.8, 0.95))
+    loose, strict = (MO.best_hits(hit, mots, cut=x).sum() for x in (1e-3, 1e-5))
     assert loose > strict > 0
 
 

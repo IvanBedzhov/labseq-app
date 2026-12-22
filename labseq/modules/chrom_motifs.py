@@ -100,7 +100,9 @@ class ChromMotifs(Module):
             c = st.columns(3)
             width = c[0].number_input("Width around the centre/summit (bp)", 50, 2000, 200, 50, key=f"{k}_w",
                                       help="HOMER uses 200 bp for transcription factors.")
-            rel = c[1].slider("Match threshold (% of the best score)", 70, 95, 85, key=f"{k}_rel")
+            cut = c[1].selectbox("Match strictness", list(MO.STRICTNESS), 1, format_func=MO.STRICTNESS.get,
+                                 key=f"{k}_cut", help="How often random DNA matches as well at one position. The same "
+                                 "strictness holds for every motif, short or long.")
             mx = c[2].number_input(CU.words(ws, "At most peaks"), 100, 20000, 2000, 100, key=f"{k}_max")
             go = st.button("Find motifs", type="primary", key=f"{k}_go", icon=":material/play_arrow:",
                            disabled=regions is None)
@@ -114,11 +116,11 @@ class ChromMotifs(Module):
                     st.caption(CU.words(ws, "All peaks against all peaks makes no sense: random genome sequence is used."))
                 try:
                     res = ui.long_task("Scanning motifs", MO.motif_enrichment, seqs, regions, motifs, int(width),
-                                       background, 2, rel / 100, int(mx), 0, name, estimate=40)
+                                       background, 2, float(cut), int(mx), 0, name, estimate=40)
                     res.settings["tax"] = tax
                     ws.put(ws.chrom_kind("motifs"), f"{name} ({tax})", res, settings={
                         "peaks": f"{CU.words(ws, name)} ({len(regions):,})", "compared with": bg, "width (bp)": int(width),
-                        "match threshold (%)": int(rel), "at most peaks": int(mx), "motif collection": tax,
+                        "match strictness": MO.cut_text(cut), "at most peaks": int(mx), "motif collection": tax,
                         "motifs": len(motifs)})
                     st.session_state[f"{k}_res"] = f"{name} ({tax})"
                 except ValueError as e:
@@ -133,7 +135,7 @@ class ChromMotifs(Module):
         t = res.table
         sig = t[t["padj"] < 0.05]
         st.caption(f"{res.n_target:,} target sequences vs {res.n_background:,} background ({res.settings['background']}"
-                   f", {res.settings['width']} bp, match ≥ {res.settings['min_rel'] * 100:.0f}% of the best score). "
+                   f", {res.settings['width']} bp, {MO.cut_text(MO.cut_of(res.settings))}). "
                    f"{len(sig)} motifs with adjusted p < 0.05.")
         by_label = {m.label: m for m in MO.motifs_for(None)}
         views = ["Dot plot", "Ranked with logos", "Volcano", "Across peak sets", "Position around summits",
@@ -246,7 +248,7 @@ class ChromMotifs(Module):
             m = by_label.get(lab)
             if m is None:
                 continue
-            sites = MO.motif_sites(seqs, regions, m, res.settings.get("min_rel", 0.85), int(width), 5000)
+            sites = MO.motif_sites(seqs, regions, m, MO.cut_of(res.settings), int(width), 5000)
             offs[lab.rsplit(" (", 1)[0]] = sites["offset"].to_numpy()
         if not any(len(v) for v in offs.values()):
             ui.problem(CU.words(ws, "No matches of these motifs were found in the peaks. Try another motif, or a larger set of "
@@ -351,7 +353,7 @@ class ChromMotifs(Module):
             m = by_label[lab]
 
             def job(progress=None):
-                sites = MO.motif_sites(seqs, regions, m, max(res.settings.get("min_rel", 0.85), 0.85), None, 20000)
+                sites = MO.motif_sites(seqs, regions, m, MO.cut_of(res.settings), None, 20000)
                 if sites.empty:
                     raise ValueError("No matches of this motif in the peaks.")
                 sites = sites.sort_values("score", ascending=False)
@@ -403,7 +405,7 @@ class ChromMotifs(Module):
                 s, idx = MO.region_sequences(seqs, peaks, int(width))
                 if len(s) < 50:
                     raise ValueError("Fewer than 50 peak sequences were found in the genome FASTA.")
-                hits = MO.best_hits(s, motifs, 0.85, progress=progress)
+                hits = MO.best_hits(s, motifs, progress=progress)
                 return MO.chromvar(cd.counts.loc[idx], s, hits, motifs, int(nbg))
             try:
                 cache[ck] = ui.long_task("chromVAR deviations", job, estimate=60, memory_gb=RS.estimate_chromvar(

@@ -1467,7 +1467,7 @@ class Integrate(Module):
         for lab in mot:
             m = by_label.get(lab)
             if m is not None:
-                offs[lab.rsplit(" (", 1)[0]] = MO.motif_sites(seqs, reg, m, res.settings.get("min_rel", 0.85),
+                offs[lab.rsplit(" (", 1)[0]] = MO.motif_sites(seqs, reg, m, MO.cut_of(res.settings),
                                                              int(width), 5000)["offset"].to_numpy()
         if not any(len(v) for v in offs.values()):
             ui.problem("None of these motifs occurs in the regions. Pick other motifs or a larger region set.")

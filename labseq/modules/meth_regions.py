@@ -33,6 +33,7 @@ class MethRegions(Module):
         md = MI.needs(ws)
         if md is None:
             return
+        MI.shift_note(ws, md)
         names = ["Region types", "Profiles across genes and peaks", "Profile heatmaps", "Islands, shores & shelves",
                  "CpG density & promoter classes"]
         tabs = ui.tabs(names, key="mreg_tabs")
@@ -83,12 +84,15 @@ class MethRegions(Module):
                           "active promoters are usually unmethylated, gene bodies of expressed genes methylated.")
         st.caption(" · ".join(notes))
         rows = []
+        base = MA.genome_levels(md, mark)
         for name, lev in levels.items():
             for g in groups.unique():
                 cols = [s for s in lev.columns if groups.get(s) == g]
                 v = lev[cols].mean(axis=1).dropna()
                 rows.append({"regions": name, "group": g, "median %": round(float(v.median()), 1) if len(v) else None,
-                             "mean %": round(float(v.mean()), 1) if len(v) else None, "regions with data": len(v)})
+                             "mean %": round(float(v.mean()), 1) if len(v) else None,
+                             "mean minus all CpGs": round(float(v.mean() - base[g]), 1) if len(v) and g in base else None,
+                             "regions with data": len(v)})
         tab = pd.DataFrame(rows)
         st.dataframe(tab, hide_index=True, width="stretch")
         ui.table_download(tab, "methylation by region", "mreg_tbl")

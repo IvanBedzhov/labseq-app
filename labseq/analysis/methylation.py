@@ -170,6 +170,20 @@ def _settings(group_col: str, ref: str, test: str, alpha: float, delta: float) -
                       independent_filter=False)
 
 
+def genome_levels(md: ME.MethData, mark: str, group_col: str = "group") -> pd.Series:
+    """% methylation of all measured CpGs together per group: mean of its samples' overall levels."""
+    M, N, names = ME.mark_counts(md, mark, md.meth, md.cov)
+    pct = np.asarray(M, float).sum(axis=0) / np.maximum(np.asarray(N, float).sum(axis=0), 1) * 100
+    grp = md.samples.loc[names, group_col].astype(str).to_numpy()
+    return pd.Series(pct).groupby(grp, sort=False).mean()
+
+
+def genome_change(md: ME.MethData, mark: str, ref: str, test: str, group_col: str = "group") -> float:
+    """Δ methylation (test − ref, percentage points) of all CpGs together."""
+    lv = genome_levels(md, mark, group_col)
+    return float(lv.get(test, np.nan) - lv.get(ref, np.nan))
+
+
 def _result(md: ME.MethData, table: pd.DataFrame, regions: pd.DataFrame, beta: pd.DataFrame, samples: list[str],
             s: DESettings, label: str, log: list[str], meta: dict) -> DEResult:
     t = table.copy()
@@ -186,6 +200,9 @@ def _result(md: ME.MethData, table: pd.DataFrame, regions: pd.DataFrame, beta: p
     t["baseMean"] = t["coverage"]
     t = t[["gene_name", "chrom", "start", "end", "n_cpg", "meth_ref", "meth_test", "delta", "log2FoldChange",
            "baseMean", "coverage", "n_ref", "n_test", "dispersion", "pvalue", "padj"]]
+    if meta.get("mark"):
+        meta = {**meta, "genome_change": genome_change(md, meta["mark"], s.reference, s.target, s.factor)}
+        t.insert(list(t.columns).index("delta") + 1, "delta_vs_genome", t["delta"] - meta["genome_change"])
     b = beta.copy()
     b.index = regions.index
     sm = md.samples.loc[samples].copy()
@@ -564,8 +581,17 @@ def metaplot(md: ME.MethData, regions: pd.DataFrame, mark: str, scaled: bool = T
 # --------------------------------------------------------------------------- with expression
 
 
+def promoter_test(md: ME.MethData, meth: DEResult) -> DEResult:
+    """The same comparison as ``meth``, tested on the average of each gene's whole promoter."""
+    s, meta = meth.settings, meth.diagnostics.get("methylation", {})
+    return region_test(md, ME.build_regions(md, "promoters"), meta.get("mark") or md.marks()[0], s.factor, s.reference,
+                       s.target, int(meta.get("min_cov", 5)), int(meta.get("min_cpg", 3)), s.alpha, s.lfc_threshold,
+                       level="promoters")
+
+
 def promoter_vs_expression(meth: DEResult, rna: DEResult) -> pd.DataFrame:
-    """Join a promoter / gene-body methylation result to an RNA-seq result by gene symbol."""
+    """Join a methylation result to an RNA-seq result by gene symbol. A gene with several regions is represented by
+    the one with the lowest p-value (with :func:`promoter_test` each gene has one region)."""
     m = meth.table.dropna(subset=["delta"]).copy()
     m["sym"] = m["gene_name"].astype(str).str.upper()
     m = m.sort_values("pvalue").drop_duplicates("sym").set_index("sym")

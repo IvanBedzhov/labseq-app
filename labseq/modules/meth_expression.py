@@ -28,6 +28,7 @@ class MethExpression(Module):
         md = MI.needs(ws)
         if md is None:
             return
+        MI.shift_note(ws, md)
         names = ["With expression (RNA-seq)", "By expression level", "At peaks (ChIP / CUT&RUN / ATAC)",
                  "Peaks × DMRs", "At TF motifs"]
         tabs = ui.tabs(names, key="mx_tabs")
@@ -48,7 +49,7 @@ class MethExpression(Module):
             ui.problem("Run a differential methylation test first, ideally of promoters or gene bodies (DMRs work "
                        "too: each is linked to its nearest gene).", what="No methylation comparison yet")
             return
-        c = st.columns(2)
+        c = st.columns(3)
         mname = c[0].selectbox("Methylation comparison", list(res), index=len(res) - 1, key="mx_meth")
         rname = c[1].selectbox("RNA-seq comparison", list(de), index=len(de) - 1, key="mx_rna")
         mres, rres = res[mname], de[rname]
@@ -56,13 +57,25 @@ class MethExpression(Module):
         if (str(ms.target).lower(), str(ms.reference).lower()) != (str(rs.target).lower(), str(rs.reference).lower()):
             st.caption(f":orange[●] The comparisons use different names ({ms.target} vs {ms.reference} and "
                        f"{rs.target} vs {rs.reference}): make sure they compare the same conditions.")
+        whole = md.genes is not None and set(md.samples["group"].astype(str)) >= {str(ms.target), str(ms.reference)}
+        use = c[2].selectbox("Methylation of a gene", ["promoter", "region"] if whole else ["region"], key="mx_unit",
+                             format_func={"promoter": "Average of its whole promoter",
+                                          "region": "Its most significant region"}.get,
+                             help="The average of the promoter (1 kb before to 0.5 kb after the gene start) is the same "
+                                  "measure for every gene. The most significant region of the chosen comparison can be "
+                                  "anywhere near the gene, and picking the lowest p-value favours extreme values.")
+        if use == "promoter":
+            ck = f"chrom_{ws.dataset_id()}_mxprom_{mname}_{id(mres)}"
+            if ck not in ws.cache:
+                ws.cache[ck] = MA.promoter_test(md, mres)
+            mres = ws.cache[ck]
         j = MA.promoter_vs_expression(mres, rres)
         if j.empty:
             ui.problem("No gene is in both results (the methylation regions carry no gene names, or the gene "
                        "symbols don't match).", what="Nothing in common")
             return
         j["class"] = MA.expression_classes(j, ms.alpha, ms.lfc_threshold, rs.alpha, rs.lfc_threshold)
-        level = mres.diagnostics.get("methylation", {}).get("level", "")
+        level = mres.diagnostics.get("methylation", {}).get("level", "") or "most significant region"
         n = j["class"].value_counts()
         c = st.columns(4)
         c[0].metric("Genes in both", f"{len(j):,}")

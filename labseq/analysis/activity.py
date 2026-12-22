@@ -172,8 +172,67 @@ def ulm(mat: pd.DataFrame, net: pd.DataFrame, min_n: int = 5) -> tuple[pd.DataFr
     return (pd.DataFrame(t, index=srcs, columns=mat.columns), pd.DataFrame(p, index=srcs, columns=mat.columns))
 
 
-def contrast_activity(de_table: pd.DataFrame, net: pd.DataFrame, min_n: int = 5) -> pd.DataFrame:
-    """Activity of each source in a comparison, from the DE statistic (Wald stat) of all genes."""
+def model_residuals(res) -> pd.DataFrame | None:
+    """What the model of a comparison leaves unexplained: log2 expression of every gene minus the fitted groups and
+    covariates, scaled to variance 1. ``attrs["df"]``: residual degrees of freedom. None without replicates."""
+    from labseq.analysis.limma import design_matrix
+
+    lg = np.log2(res.normalized + 1)
+    s = res.settings
+    terms = [t for t in s.terms if t in res.samples.columns]
+    meta = res.samples.loc[lg.columns, terms]
+    d = design_matrix(meta.apply(lambda v: v if pd.api.types.is_float_dtype(v) else v.astype(str)), terms)
+    if s.test == "interaction" and s.factor2 in meta:
+        for lvl in sorted(set(meta[s.factor].astype(str) + "\t" + meta[s.factor2].astype(str))):
+            d[lvl] = ((meta[s.factor].astype(str) + "\t" + meta[s.factor2].astype(str)) == lvl).astype(float)
+    u, sv, _ = np.linalg.svd(d.to_numpy(float), full_matrices=False)
+    q = u[:, sv > 1e-8 * sv.max()]
+    df = lg.shape[1] - q.shape[1]
+    if df < 1:
+        return None
+    y = lg.to_numpy(float)
+    e = y - (y @ q) @ q.T
+    sd = np.sqrt((e**2).sum(axis=1) / df)
+    out = pd.DataFrame(np.divide(e, sd[:, None], out=np.zeros_like(e), where=sd[:, None] > 1e-8), index=lg.index,
+                       columns=lg.columns)
+    out.attrs["df"] = df
+    return out
+
+
+def variance_inflation(resid: pd.DataFrame, net: pd.DataFrame, sources: pd.Index) -> pd.Series:
+    """How much more the slope of :func:`ulm` varies because the targets of a source move together between
+    replicates (1 = independent genes), as CAMERA does for gene sets (Wu & Smyth 2012), here with the target
+    weights. A few replicates give a rough estimate, so the sources share information (empirical Bayes around the
+    trend with the number of targets)."""
+    from labseq.analysis.limma import squeeze_var
+
+    df = float(resid.attrs["df"])
+    net = net[net["gene_id"].isin(resid.index) & net["source"].isin(sources)]
+    net = net.groupby(["source", "gene_id"], as_index=False)["weight"].mean()
+    genes = {g: i for i, g in enumerate(resid.index)}
+    sidx = {s_: j for j, s_ in enumerate(sources)}
+    x = sparse.csr_matrix((net["weight"].astype(float), (net["gene_id"].map(genes), net["source"].map(sidx))),
+                          shape=(len(genes), len(sources)))
+    e = resid.to_numpy(float)
+    n = len(e)
+    xs = np.asarray(x.sum(axis=0)).ravel()
+    xx = np.maximum(np.asarray(x.multiply(x).sum(axis=0)).ravel() - xs**2 / n, 1e-12)
+    proj = np.asarray(x.T @ e) - np.outer(xs / n, e.sum(axis=0))
+    vif = (proj**2).sum(axis=1) / df / xx
+    if len(vif) >= 10:
+        size = np.log(np.maximum(np.asarray((x != 0).sum(axis=0)).ravel(), 1))
+        lv = np.log(np.maximum(vif, 1e-6))
+        trend = np.polyval(np.polyfit(size, lv, 1), size) if np.ptp(size) > 0 else np.full(len(lv), lv.mean())
+        trend = np.exp(trend)
+        vif = squeeze_var(vif / trend, df)[0] * trend
+    return pd.Series(np.maximum(vif, 1.0), index=sources)
+
+
+def contrast_activity(de_table: pd.DataFrame, net: pd.DataFrame, min_n: int = 5,
+                      resid: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Activity of each source in a comparison, from the DE statistic (Wald stat) of all genes. With ``resid``
+    (:func:`model_residuals`) the p-values account for targets that move together: without it a TF whose targets
+    are co-regulated comes out significant by chance. The score stays the t-value of the slope."""
     col = "stat" if "stat" in de_table.columns else "log2FoldChange"
     mat = de_table[[col]].dropna()
     t, p = ulm(mat, net, min_n)
@@ -182,6 +241,9 @@ def contrast_activity(de_table: pd.DataFrame, net: pd.DataFrame, min_n: int = 5)
     from labseq.analysis.limma import bh
 
     out = pd.DataFrame({"source": t.index, "score": t.iloc[:, 0].values, "pvalue": p.iloc[:, 0].values})
+    if resid is not None:
+        out["inflation"] = variance_inflation(resid, net, pd.Index(out["source"])).values
+        out["pvalue"] = 2 * stats.t.sf(np.abs(out["score"]) / np.sqrt(out["inflation"]), len(mat) - 2)
     out["padj"] = bh(out["pvalue"]).values
     sizes = net[net["gene_id"].isin(mat.index)].groupby("source").size()
     out["n_targets"] = out["source"].map(sizes).astype(int)

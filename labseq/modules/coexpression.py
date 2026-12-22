@@ -82,6 +82,10 @@ class Coexpression(Module):
         if n < 6:
             st.info(f"You have {n} samples; co-expression modules need at least 6.")
             return
+        if n < 15:
+            st.warning(f"You have {n} samples; WGCNA recommends 15 or more. With fewer, chance correlations are "
+                       "strong and modules can change when you add or leave out a sample. Use the modules for ideas, "
+                       "not as evidence.", icon=":material/warning:")
         key, args = _settings(ws)
         if st.button("Find modules", type="primary", icon=":material/play_arrow:", key="cx_run"):
             values = transformed(ws, 10, "vst")
@@ -154,6 +158,7 @@ class Coexpression(Module):
             traits = CX.trait_table(samples, cols) if cols else pd.DataFrame(index=samples.index)
             if cols and not traits.empty:
                 r, p = CX.module_trait(me, traits)
+                p = CX.adjust_all(p)
                 clus = st.toggle("Cluster modules", False, key="cx_trait_cluster")
                 if clus and len(r) > 2:
                     from scipy.cluster.hierarchy import leaves_list, linkage
@@ -166,7 +171,8 @@ class Coexpression(Module):
                                lambda: S.module_trait_map(rlab, plab), section=SECTION,
                                title="Module-trait relationships", select=True,
                                caption="Pearson r between each module's eigengene (its first principal component) "
-                                       "and each trait, p-value in brackets; groups are coded 0/1. Click a cell to "
+                                       "and each trait, adjusted p-value in brackets (Benjamini-Hochberg "
+                                       "over all modules and traits); groups are coded 0/1. Click a cell to "
                                        "open that module below (and in the Module explorer).")
                 clicked = None
                 try:

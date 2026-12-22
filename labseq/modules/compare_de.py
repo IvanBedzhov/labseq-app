@@ -51,6 +51,33 @@ def gene_list_buttons(ws: Workspace, genes: list[str], default_name: str, key: s
         _save_and_go(ws, nm, genes, source, "enrich_ora")
 
 
+def shared_note(store, names: list[str]) -> None:
+    """Warn when comparisons use the same samples: they then agree (or disagree) without any biology."""
+    from itertools import combinations
+
+    hits, seen = [], set()
+    for a, b in combinations(names, 2):
+        sh = C.shared_samples(store[a], store[b])
+        if sh["all"]:  # the same samples in another method or model: agreement is expected
+            seen.add("all")
+        elif sh["same"] or sh["opposite"]:
+            seen.update(k for k in ("same", "opposite") if sh[k])
+            hits.append((a, b, sh["same"] or sh["opposite"]))
+    if hits:
+        a, b, ids = hits[0]
+        more = f" and {len(hits) - 1} more pair{'s' if len(hits) > 2 else ''}" if len(hits) > 1 else ""
+        look = "look alike" if "same" in seen else "look opposite"
+        r = " or ".join([*(["+0.5"] if "same" in seen else []), *(["−0.5"] if "opposite" in seen else [])])
+        st.warning(f"**{a}** and **{b}**{more} share samples ({', '.join(ids[:6])}{' …' if len(ids) > 6 else ''}). "
+                   f"Chance differences in the shared group then appear in both, so the comparisons {look} even "
+                   f"without a real effect: their fold changes correlate at about {r}. Read the correlation and "
+                   "the overlap with care. For a fair test give each comparison its own control samples, or compare "
+                   "the two test groups directly.", icon=":material/warning:")
+    elif "all" in seen:
+        st.caption(":material/info: These comparisons test the same samples (with another method or model), so "
+                   "they agree by design.")
+
+
 class CompareDE(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Compare comparisons")
@@ -85,6 +112,7 @@ class CompareDE(Module):
         if len(picked) < 2:
             st.info("Pick at least two comparisons.")
             return
+        shared_note(store, picked)
         sets = {**de_sets(ws, picked, "Up"), **de_sets(ws, picked, "Down")} if (
             split and direction == "Up and down") else de_sets(ws, picked, direction)
         inter = C.intersections(sets, 1, 500)
@@ -142,6 +170,7 @@ class CompareDE(Module):
         m = C.fc_table(ra.table, rb.table, min(ra.settings.alpha, rb.settings.alpha),
                        min(ra.settings.lfc_threshold, rb.settings.lfc_threshold), col)
         conc = C.concordance(m)
+        shared_note(store, [a, b])
         cc = st.columns(4)
         cc[0].metric("Pearson r, all genes", f"{conc['pearson_all']:.2f}")
         cc[1].metric("Pearson r, significant in either", f"{conc['pearson_sig']:.2f}")

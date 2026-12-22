@@ -144,7 +144,7 @@ class PromoterMotifResult:
 
 
 def promoter_motifs(target: list[str], background: list[str], build: str, motifs, up: int = 500, down: int = 100,
-                    fasta: str | None = None, min_rel: float = 0.85, max_background: int = 3000, seed: int = 0,
+                    fasta: str | None = None, cut: float = 1e-4, max_background: int = 3000, seed: int = 0,
                     name: str = "", progress=None) -> PromoterMotifResult:
     """Fisher test per motif: more target-gene promoters with a match than background-gene promoters."""
     from labseq.analysis import motifs as MO
@@ -165,10 +165,10 @@ def promoter_motifs(target: list[str], background: list[str], build: str, motifs
         if progress is not None:
             progress(0.5 + 0.5 * f, t)
 
-    hits = MO.best_hits(fg_s + bg_s, motifs, min_rel, progress=prog)
+    hits = MO.best_hits(fg_s + bg_s, motifs, cut, progress=prog)
     t = MO.enrichment(hits[:len(fg_s)], hits[len(fg_s):], motifs)
     return PromoterMotifResult(name, t, len(fg_s), len(bg_s),
-                               {"up": up, "down": down, "build": build, "min_rel": min_rel, "motifs": len(motifs)},
+                               {"up": up, "down": down, "build": build, "cut": cut, "motifs": len(motifs)},
                                log)
 
 

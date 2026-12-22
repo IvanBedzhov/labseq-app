@@ -730,6 +730,15 @@ def module_trait(me: pd.DataFrame, traits: pd.DataFrame) -> tuple[pd.DataFrame, 
     return r, p
 
 
+def adjust_all(p: pd.DataFrame) -> pd.DataFrame:
+    """Benjamini-Hochberg over every module x trait test of the table."""
+    from labseq.analysis.limma import bh
+
+    s = p.stack()
+    return bh(pd.Series(s.to_numpy(float), index=range(len(s)))).set_axis(s.index).unstack().reindex(
+        index=p.index, columns=p.columns)
+
+
 # --------------------------------------------------------------------------- networks
 
 def hubs(edges: pd.DataFrame) -> pd.DataFrame:

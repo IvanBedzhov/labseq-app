@@ -330,16 +330,21 @@ class ChromImport(Module):
         if cd.peaks:
             with st.expander("Consensus peaks", icon=":material/join:"):
                 st.caption(CU.HELP["consensus"])
-                c = st.columns([2, 1])
-                n = c[0].number_input("Keep peaks found in at least this many samples", 1, max(1, len(cd.peaks)),
-                                      1, key=f"cimp_minsamp_{CU.dsid(ws)}",
-                                      help="nf-core keeps every merged peak (1). 2 removes peaks seen in a single "
-                                           "sample only.")
-                if c[1].button("Rebuild from peak files", key=f"cimp_rebuild_{CU.dsid(ws)}",
+                c = st.columns([2, 1, 1], vertical_alignment="bottom")
+                rule = c[0].selectbox("Keep a peak found in", ["group", "samples"], key=f"cimp_consrule_{CU.dsid(ws)}",
+                                      format_func={"group": "two replicates of one group (recommended)",
+                                                   "samples": "a number of samples, any group"}.get,
+                                      help="A peak seen in a single sample is often noise. A group with one sample "
+                                           "keeps all its peaks. nf-core keeps every peak: choose 'a number of "
+                                           "samples' and 1 for that.")
+                n = c[1].number_input("Samples", 1, max(1, len(cd.peaks)), 1, key=f"cimp_minsamp_{CU.dsid(ws)}",
+                                      disabled=rule == "group")
+                if c[2].button("Rebuild from peak files", key=f"cimp_rebuild_{CU.dsid(ws)}",
                                icon=":material/refresh:",
                                help="Replaces the consensus peaks; counts then come from the bigWigs unless the "
                                     "count table matches."):
-                    C.prepare(cd, min_samples=int(n), rebuild=True)
+                    C.prepare(cd, min_samples=1 if rule == "group" else int(n), rebuild=True,
+                              min_in_group=2 if rule == "group" else 1)
                     for k in [k for k in ws.results if k.endswith(f"@{CU.dsid(ws)}") and not k.startswith("peaksets")]:
                         del ws.results[k]
                     st.rerun()

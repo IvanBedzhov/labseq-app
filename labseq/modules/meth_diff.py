@@ -146,6 +146,8 @@ class MethDiff(Module):
         t = res.table
         s = res.settings
         summ = res.summary()
+        base = res.diagnostics.get("methylation", {}).get("genome_change")
+        MI.shift_note(ws, md, res.diagnostics.get("methylation", {}).get("mark"), s.reference, s.target)
         c = st.columns(4)
         c[0].metric("Tested", f"{summ['tested']:,}")
         c[1].metric(f"Hypermethylated in {s.target}", f"{summ['up']:,}")
@@ -153,6 +155,11 @@ class MethDiff(Module):
         c[3].metric("Median Δ of the changed", f"{res.significant()['delta'].median():+.1f} %"
                     if len(res.significant()) else "–")
         trust.badge(res, "regions", md, key=f"mdiff_{ui.slug(res.name)}")
+        if base is not None and abs(base) >= MI.SHIFT and len(res.significant()):
+            g = res.significant()
+            own = int((g["delta_vs_genome"].abs() >= s.lfc_threshold).sum())
+            st.caption(f"Relative to the genome-wide change ({base:+.1f} points), {own:,} of the {len(g):,} changed regions "
+                       f"still differ by at least {s.lfc_threshold:g} points (column delta_vs_genome in the table).")
         for line in res.log:
             st.caption(line)
         if summ["tested"] == 0:
@@ -204,7 +211,8 @@ class MethDiff(Module):
                      column_config={"pvalue": st.column_config.NumberColumn(format="%.2e"),
                                     "padj": st.column_config.NumberColumn(format="%.2e"),
                                     **{c_: st.column_config.NumberColumn(format="%.1f")
-                                       for c_ in ("meth_ref", "meth_test", "delta", "coverage", "dispersion")}})
+                                       for c_ in ("meth_ref", "meth_test", "delta", "delta_vs_genome", "coverage",
+                                                  "dispersion")}})
         ui.table_download(show, res.name, f"{key}_tbl")
         if md.bigwigs and "chrom_browser" in ui.PAGES and len(sig):
             best = sig.sort_values("pvalue").iloc[0]
@@ -238,8 +246,16 @@ class MethDiff(Module):
             hl = {k_: [str(x) for x in v] for k_, v in got.items()}
             dim = st.toggle("Grey out the other regions", key=f"{key}_dim", disabled=not hl)
         labels = ui.parse_list(st.session_state.get(f"{key}_lab", ""))
-        ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim),
-                       lambda: MP.s_dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim),
+        base = res.diagnostics.get("methylation", {}).get("genome_change")
+        big = base is not None and abs(base) >= MI.SHIFT
+        rel = big and st.radio("Δ methylation", ["measured", "relative"], horizontal=True, key=f"{key}_vrel",
+                               format_func={"measured": "As measured",
+                                            "relative": "Relative to the genome-wide change"}.get,
+                               help="Relative: the change of all CpGs together is subtracted from every region. The "
+                                    "p-values stay those of the measured change.") == "relative"
+        kw = dict(shift=base if big else None, relative=rel)
+        ev = ui.figure(ws, f"{key}_volc", MP.dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim, **kw),
+                       lambda: MP.s_dm_volcano(t, alpha, delta, res.name, n_lab, hl, labels, dim, **kw),
                        section=SECTION, title=f"Volcano: {res.name}", select=True,
                        caption=f"Right: more methylated in {s.target}; left: less. Lasso or box points to save "
                                "them or to show them in the heatmap.")

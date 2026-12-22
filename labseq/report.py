@@ -168,7 +168,9 @@ def methods_text(ws: Workspace) -> str:
                 f"Activities were inferred from {', '.join(nets) or 'prior-knowledge networks'} with a univariate "
                 "linear model (as decoupler's ulm): for each regulator, gene-level statistics (DE Wald statistic, or "
                 "per-sample z-scores of normalised expression) were regressed on the signed target weights, and the "
-                "t-value of the slope is the activity score; p-values were adjusted with Benjamini-Hochberg."
+                "t-value of the slope is the activity score; for comparisons, its variance was inflated by the "
+                "correlation of the targets between replicates (as CAMERA does for gene sets); p-values were adjusted "
+                "with Benjamini-Hochberg."
                 + (" Mouse and rat genes were mapped to human orthologs with HCOP." if orgs - {"Human", None} else ""),
                 ""]
         if orgs - {"Human", None}:
@@ -265,12 +267,14 @@ def _promoter_methods(ws: Workspace, refs: list[str]) -> list[str]:
     if not pm:
         return []
     refs += ["cistarget", "jaspar", "bh"]
+    from labseq.analysis import motifs as MO
+
     r = list(pm.values())[-1]
     st_ = r.settings or {}
     return ["### Motifs in promoters of differentially expressed genes", "",
             f"Promoter sequences ({st_.get('up', 500)} bp upstream to {st_.get('down', 100)} bp downstream of the "
             f"TSS, {st_.get('build', '')}) of the up- or down-regulated genes were scanned with JASPAR CORE "
-            f"vertebrate matrices (log-odds scores at least {st_.get('min_rel', 0.85):g} of the maximum, both "
+            f"vertebrate matrices (log-odds scores, {MO.cut_text(MO.cut_of(st_))}, both "
             "strands), as in cisTarget-style promoter enrichment. Each motif was tested for being in more target "
             "promoters than promoters of unchanged genes (one-sided Fisher's exact test, Benjamini-Hochberg). "
             + " ".join(f"{n}: {x.n_target} target and {x.n_background} background promoters." for n, x in

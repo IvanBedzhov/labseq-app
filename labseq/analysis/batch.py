@@ -9,6 +9,7 @@ factors are best used as covariates in the differential test.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -52,6 +53,24 @@ def check_design(samples: pd.DataFrame, batch: str, group: str | None) -> list[s
         if (tab.gt(0).sum(axis=1) == 1).all() and (tab.gt(0).sum(axis=0) == 1).all():
             out.append(f"{batch} and {group} are completely confounded (each batch holds one group only): "
                        "removing the batch would remove the biology too. No method can separate them.")
+    return out
+
+
+BATCH_WORDS = re.compile(r"batch|\brun|lane|flow ?cell|donor|patient|litter|prep|library|\bday|date|plate|operator|"
+                         r"experiment|pair", re.I)
+
+
+def forgotten_batch(samples: pd.DataFrame, columns: list[str], group: str) -> list[tuple[str, bool]]:
+    """Columns of the sample sheet that look like a batch (or donor, litter ...), with whether a model with the
+    groups can hold them: at least two levels, not one per sample, and not the same split as the groups."""
+    out = []
+    for c in columns:
+        v = samples[c].astype(str)
+        if not BATCH_WORDS.search(c.replace("_", " ")) or v.nunique() < 2 or v.nunique() == len(v):
+            continue
+        x = np.column_stack([np.ones(len(v)), pd.get_dummies(samples[group].astype(str)).iloc[:, 1:].to_numpy(float),
+                             pd.get_dummies(v).iloc[:, 1:].to_numpy(float)])
+        out.append((c, bool(np.linalg.matrix_rank(x) == x.shape[1] < len(v))))
     return out
 
 

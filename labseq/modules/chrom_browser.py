@@ -744,7 +744,7 @@ class ChromBrowser(Module):
             if src is None or getattr(src, "path", None) != cd.genome_fasta:
                 src = MO.Sequences(cd.genome_fasta)
                 ws.cache[f"chrom_{CU.dsid(ws)}_seqsrc"] = src
-            cache[motif.id] = MO.motif_sites(src, cd.consensus, motif, 0.85, width=None)
+            cache[motif.id] = MO.motif_sites(src, cd.consensus, motif, width=None)
         return cache[motif.id]
 
     # ------------------------------------------------------------------ tools below the browser

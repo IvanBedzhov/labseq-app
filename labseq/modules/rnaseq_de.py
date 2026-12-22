@@ -142,6 +142,8 @@ class RnaseqDE(Module):
                                   key="de_covs" + (f"_{fixed}" if fixed else ""),
                                   help="Added to the model before the tested factor, like ~ batch + condition. "
                                        "Use it for batches, sequencing runs, donors or litters.")
+            self._batch_hint(samples, factor, [c_ for c_ in cov_opts if c_ not in covs and c_ != fixed],
+                             "de_covs" + (f"_{fixed}" if fixed else ""), covs)
             if ws.raw_counts is not None:
                 st.caption(":material/info: The batch-corrected counts are for PCA, heatmaps and co-expression. The "
                            "test uses the original counts" + (f" with **{fixed}** in the model" if fixed in covs else "")
@@ -191,6 +193,27 @@ class RnaseqDE(Module):
                     st.rerun()
                 except ValueError as e:
                     st.error(str(e))
+
+    @staticmethod
+    def _batch_hint(samples: pd.DataFrame, factor: str, left: list[str], key: str, covs: list[str]) -> None:
+        """A batch-like column that the model leaves out: say so, with a button that adds it."""
+        from labseq.analysis.batch import forgotten_batch
+
+        def add(col: str) -> None:
+            st.session_state[key] = [*covs, col]
+
+        for col, ok in forgotten_batch(samples, left, factor):
+            if ok:
+                c = st.columns([4, 1], vertical_alignment="center")
+                c[0].info(f"The sample sheet has a column **{col}**, but the model leaves it out. If it is a batch, "
+                          "donor or litter, adding it removes its effect from the comparison.",
+                          icon=":material/lightbulb:")
+                c[1].button(f"Add {col} to the model", key=f"de_addcov_{col}", on_click=add, args=(col,),
+                            icon=":material/add:", width="stretch")
+            else:
+                st.warning(f"**{col}** cannot be separated from **{factor}** in your samples (or leaves no "
+                           "replicates), so a difference between the groups may come from it.",
+                           icon=":material/warning:")
 
     @staticmethod
     def _describe(s: DESettings) -> str:

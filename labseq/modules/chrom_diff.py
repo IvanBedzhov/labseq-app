@@ -12,7 +12,7 @@ from labseq import codegen, history, trust, ui
 from labseq import plots as P
 from labseq import resources as RS
 from labseq import static_plots as S
-from labseq.analysis.deseq import DEResult, DESettings, all_pairs, run_de
+from labseq.analysis.deseq import DEResult, DESettings, all_pairs, fold_changes, run_de
 from labseq.core import chromatin as C
 from labseq.core.registry import CHROM_ASSAYS, Module
 from labseq.core.workspace import Workspace
@@ -50,12 +50,14 @@ class ChromDiff(Module):
         if not factors:
             ui.note("Differential peaks need at least two groups. Fill in the *group* column on the Import page.")
             return
-        reps = samples["group"].value_counts()
-        if reps.max() < 2:
-            st.info("Each group has a single sample, so variability between replicates cannot be estimated and "
-                    "p-values would not be meaningful. Fold changes are still shown, but treat them as a ranking "
-                    "only.", icon=":material/info:")
+        reps = samples["group"].astype(str).value_counts()
+        if reps.min() < 2:
+            one = ", ".join(reps.index[reps < 2])
+            st.info(f"Only one sample in: {one}. Without replicates nobody can say which differences are real, so a "
+                    "comparison with such a group shows fold changes only, without p-values. Use them to pick "
+                    "candidates.", icon=":material/info:")
         self._setup(ws, cd, samples, factors)
+        self._untested(ws, cd)
         store = CU.store(ws, "cde")
         if not store:
             return
@@ -111,8 +113,15 @@ class ChromDiff(Module):
                 for a, b in pairs:
                     s = DESettings(factor, a, b, list(covs), int(minc), None, float(alpha), float(lfc), bool(shrink),
                                    norm=norm)
+                    n = samples[factor].astype(str).reindex(cd.counts.columns).value_counts()
                     try:
                         sf = C.size_factors(cd, norm)
+                        if min(n.get(a, 0), n.get(b, 0)) < 2:
+                            res = fold_changes(cd.counts, samples, s, cd.peak_labels(), sf)
+                            res.label = f"{s.name} (not tested)"
+                            ws.put(ws.chrom_kind("cfc"), res.label, res)
+                            st.session_state[CU.key(ws, "fc_pick")] = res.label
+                            continue
                         res = ui.long_task(f"DESeq2 on peaks: {b} vs {a}", run_de, cd.counts, samples, s,
                                            cd.peak_labels(), estimate=20, size_factors=sf,
                                            memory_gb=RS.estimate_deseq2(*cd.counts.shape))
@@ -127,6 +136,39 @@ class ChromDiff(Module):
                     self._auto_sets(ws, cd, res)
                     st.session_state[CU.key(ws, "de_pick")] = res.label
                 st.rerun()
+
+    def _untested(self, ws, cd) -> None:
+        """Comparisons with a single sample in a group: fold changes, clearly marked as not tested. They are kept
+        apart from the tested ones, so that no other page takes them for a result."""
+        store = CU.store(ws, "cfc")
+        if not store:
+            return
+        st.subheader("Fold changes, not tested")
+        names = list(store)
+        name = st.selectbox("Comparison without replicates", names, index=len(names) - 1, key=CU.key(ws, "fc_pick"))
+        res = store[name]
+        s = res.settings
+        st.warning(" ".join(res.log) + " A large fold change here can be chance or a difference in quality between two "
+                   "samples: repeat it with replicates before you rely on it.", icon=":material/warning:")
+        k = CU.key(ws, "fc", name)
+        t = peak_de_table(cd, res)
+        t = t.drop(columns=[c for c in ("pvalue", "padj", "lfcSE", "stat", "log2FoldChange_shrunk") if c in t])
+        n = st.number_input("Label the largest changes", 0, 100, 10, key=f"{k}_n")
+        title = f"{s.target} vs {s.reference}"
+        d = res.table.assign(gene_name=t["gene_name"])
+        if "nearest_gene" in t:
+            ng = t["nearest_gene"].fillna("").astype(str)
+            d["gene_name"] = ng.where(ng != "", t["gene_name"])
+        ui.figure(ws, f"{k}_ma", P.untested_ma(d, title, int(n)), lambda: S.untested_ma(d, title, int(n)),
+                  section=SECTION, title=f"Fold changes (not tested): {title}")
+        picked = ui.gene_table(t, f"{k}_tbl", title=f"{len(t):,} peaks, largest change first", column_config=NUM,
+                               search_cols=("nearest_gene", "gene_name"), what="peaks",
+                               download_name=f"fold changes not tested {title}")
+        CU.browser_buttons(cd, picked, f"{k}_gb")
+        if st.button("Delete", key=f"{k}_del", icon=":material/delete:"):
+            del store[name]
+            st.rerun()
+        st.divider()
 
     @staticmethod
     def _shift_note(cd, res: DEResult) -> None:

@@ -251,6 +251,37 @@ def run_de(counts: pd.DataFrame, samples: pd.DataFrame, settings: DESettings,
     return _run_deseq(sub, meta, s, rename, gene_names, samples, log, step, n_cpus, size_factors)
 
 
+def fold_changes(counts: pd.DataFrame, samples: pd.DataFrame, settings: DESettings,
+                 gene_names: pd.Series | None = None, size_factors: pd.Series | None = None, prior: float = 5.0
+                 ) -> DEResult:
+    """Fold changes between two groups without a test, for a group with a single sample. ``prior`` normalised reads
+    are added to both groups, so that weakly covered peaks don't lead the list. p-values stay empty."""
+    from labseq.analysis.qc import normalized_counts
+
+    s = settings
+    g = samples[s.factor].astype(str)
+    ref, tgt = ([c for c in counts.columns if g.get(c) == lvl] for lvl in (s.reference, s.target))
+    if not ref or not tgt:
+        raise ValueError(f"'{s.target if ref else s.reference}' has no sample with counts.")
+    sub = counts[[*ref, *tgt]]
+    sub = sub[(sub >= s.min_count).any(axis=1)]
+    if size_factors is not None:
+        f = size_factors.reindex(sub.columns).astype(float)
+        norm = sub / (f / np.exp(np.log(f).mean()))
+    else:
+        norm = normalized_counts(sub)
+    a, b = norm[ref].mean(axis=1), norm[tgt].mean(axis=1)
+    res = pd.DataFrame({"baseMean": (a + b) / 2, "log2FoldChange": np.log2((b + prior) / (a + prior))})
+    for c in ("lfcSE", "stat", "pvalue", "padj"):
+        res[c] = np.nan
+    log = [f"{s.reference}: {len(ref)} sample(s), {s.target}: {len(tgt)}. No test: without replicates in both groups "
+           "the variation between samples is unknown.",
+           f"log2 fold change of the mean normalised reads, after adding {prior:g} reads to both groups."]
+    out = _finish(res, norm, samples.loc[sub.columns], s, gene_names, log, {"untested": True})
+    out.table = out.table.reindex(out.table["log2FoldChange"].abs().sort_values(ascending=False).index)
+    return out
+
+
 def _run_deseq(sub, meta, s: DESettings, rename, gene_names, samples, log, step, n_cpus,
                size_factors: pd.Series | None = None) -> DEResult:
     from pydeseq2.dds import DeseqDataSet

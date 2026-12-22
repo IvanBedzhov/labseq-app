@@ -280,15 +280,59 @@ def _scores(codes: np.ndarray, pwm: np.ndarray) -> np.ndarray:
     return out
 
 
-def best_hits(seqs: list[str], motifs: list[Motif], min_rel: float = 0.85, bg: np.ndarray | None = None,
+MATCH_P = 1e-4  # a match this good at one position of random DNA: the usual cut-off (FIMO)
+STRICTNESS = {1e-3: "Loose (1 in 1,000)", 1e-4: "Standard (1 in 10,000)", 1e-5: "Strict (1 in 100,000)"}
+
+
+def cut_text(cut: float) -> str:
+    """The match cut-off in words."""
+    return f"match p < {cut:g}" if cut < 0.5 else f"match ≥ {cut:.0%} of the best score"
+
+
+@lru_cache(maxsize=20_000)
+def _p_threshold(raw: bytes, w: int, p: float) -> float:
+    """Lowest score that random DNA (equal bases) reaches at one position and strand with probability <= ``p``:
+    the exact score distribution, in steps of 1/50 bit. Motifs too short to reach ``p`` need a perfect match."""
+    pwm = np.frombuffer(raw).reshape(w, 4)
+    step = 0.02
+    q = np.round(pwm / step).astype(int)
+    q0 = q.min(axis=1)
+    dist = np.ones(1)
+    for row, lo in zip(q, q0, strict=True):
+        new = np.zeros(len(dist) + int(row.max() - lo))
+        for v in row:
+            new[v - lo:v - lo + len(dist)] += 0.25 * dist
+        dist = new
+    tail = np.cumsum(dist[::-1])[::-1]  # P(score >= s)
+    k = int(np.argmax(tail <= p)) if (tail <= p).any() else len(tail) - 1
+    # rounding: at most half a step per position, never above the best possible score
+    return float(min((k + q0.sum()) * step, pwm.max(axis=1).sum() - 1e-4))
+
+
+def score_cut(motif: Motif, cut: float = MATCH_P, bg: np.ndarray | None = None) -> float:
+    """Lowest log-odds score that counts as a match. ``cut`` below 0.5: probability by chance per position (the same
+    strictness for every motif); otherwise a share of the motif's score range (long, vague motifs then match
+    almost everywhere)."""
+    pwm = motif.pwm(bg)
+    if cut < 0.5:
+        return _p_threshold(np.ascontiguousarray(pwm, dtype=float).tobytes(), len(pwm), float(cut))
+    lo, hi = pwm.min(axis=1).sum(), pwm.max(axis=1).sum()
+    return float(lo + cut * (hi - lo))
+
+
+def cut_of(settings: dict) -> float:
+    """The match cut-off of a stored result (results from before 0.10.1 used a share of the best score)."""
+    return float(settings.get("cut", settings.get("min_rel", 0.85)))
+
+
+def best_hits(seqs: list[str], motifs: list[Motif], cut: float = MATCH_P, bg: np.ndarray | None = None,
               progress=None) -> np.ndarray:
-    """sequences x motifs: does the sequence contain a match scoring >= ``min_rel`` of the motif's range?"""
+    """sequences x motifs: does the sequence contain a match (see :func:`score_cut`)?"""
     codes, starts = _encode(seqs)
     hits = np.zeros((len(seqs), len(motifs)), bool)
     for k, m in enumerate(motifs):
         pwm = m.pwm(bg)
-        lo, hi = pwm.min(axis=1).sum(), pwm.max(axis=1).sum()
-        thr = lo + min_rel * (hi - lo)
+        thr = score_cut(m, cut, bg)
         sc = _scores(codes, pwm)
         best = np.maximum.reduceat(sc, starts)
         hits[:, k] = best >= thr
@@ -297,7 +341,7 @@ def best_hits(seqs: list[str], motifs: list[Motif], min_rel: float = 0.85, bg: n
     return hits
 
 
-def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: float = 0.85,
+def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, cut: float = MATCH_P,
                 width: int | None = None, max_regions: int = 20000) -> pd.DataFrame:
     """Every match of ``motif`` in the regions: chrom, start, end, score (0-1 of the motif's range), the region
     and the offset of the site's centre from the region's centre/summit (for positional plots)."""
@@ -313,7 +357,7 @@ def motif_sites(src: Sequences, regions: pd.DataFrame, motif: Motif, min_rel: fl
     lo, hi = pwm.min(axis=1).sum(), pwm.max(axis=1).sum()
     sc = _scores(codes, pwm)
     rel = (sc - lo) / (hi - lo)
-    pos = np.flatnonzero(rel >= min_rel)
+    pos = np.flatnonzero(sc >= score_cut(motif, cut))
     which = np.searchsorted(starts, pos, side="right") - 1
     rows = []
     for p_, k in zip(pos, which, strict=True):
@@ -381,7 +425,7 @@ class MotifResult:
 
 
 def motif_enrichment(src: Sequences, regions: pd.DataFrame, motifs: list[Motif], width: int = 200,
-                     background: pd.DataFrame | None = None, n_bg: int = 2, min_rel: float = 0.85,
+                     background: pd.DataFrame | None = None, n_bg: int = 2, cut: float = MATCH_P,
                      max_regions: int = 2000, seed: int = 0, name: str = "", progress=None) -> MotifResult:
     """Known-motif enrichment in ``regions`` vs ``background`` regions (e.g. all consensus peaks) or,
     without one, GC-matched random genomic sequences."""
@@ -407,9 +451,9 @@ def motif_enrichment(src: Sequences, regions: pd.DataFrame, motifs: list[Motif],
             progress(0.05 + 0.9 * f, t)
 
     gc = [float(np.nanmean(gc_content(x))) for x in (fg, bgs)]
-    allh = best_hits(fg + bgs, motifs, min_rel, progress=prog)
+    allh = best_hits(fg + bgs, motifs, cut, progress=prog)
     t = enrichment(allh[:len(fg)], allh[len(fg):], motifs)
-    return MotifResult(name, t, len(fg), len(bgs), {"width": width, "background": how, "min_rel": min_rel,
+    return MotifResult(name, t, len(fg), len(bgs), {"width": width, "background": how, "cut": cut,
                                                      "motifs": len(motifs), "gc": gc})
 
 

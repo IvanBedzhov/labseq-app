@@ -243,7 +243,29 @@ def main() -> None:
         at.button(key="cx_go_run").click().run()
         return at.run()
 
-    for n, f in [("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    def untested():
+        """Differential peaks with one sample in a group: fold changes without a test."""
+        import dataclasses
+
+        ws.active["atac"] = next(d for d in ws.chrom if ws.chrom[d].assay == "atac")
+        d = ws.active["atac"]
+        cd = ws.chrom[d]
+        ws.chrom[d] = dataclasses.replace(cd, counts=cd.counts.iloc[:, :3], samples=cd.samples.iloc[:3])
+        try:
+            at = page(ws, "chrom_diff", "atac").run()
+            next(b for b in at.button if b.label.startswith("Run")).click().run()
+        finally:
+            ws.chrom[d] = cd
+        return at
+
+    def relative():
+        """Methylation changes minus the genome-wide change."""
+        at = page(ws, "meth_diff", "meth").run()
+        at.radio(key=next(r.key for r in at.radio if (r.key or "").endswith("_vrel"))).set_value("relative").run()
+        at = page(ws, "transposons", "meth").run()
+        return at.radio(key="te_me_rel").set_value("relative").run()
+
+    for n, f in [("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:
         step(n, f)
