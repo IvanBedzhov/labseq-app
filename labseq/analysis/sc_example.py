@@ -39,7 +39,7 @@ def simulate(n_cells: int = 9000, reps: int = 3, effect: bool = True, seed: int 
     sets = {s["id"]: s for s in ready_sets()}
     marks = {t: v[2].split() for t, v in TYPES.items()}
     genes = sorted({g for s in sets.values() for k in ("up", "down") for g in s[k]["mouse"]} | {g for m in marks.values() for g in m}
-                   | {"Actb", "Gapdh", "mt-Co1", "mt-Nd1", "Xist"})
+                   | {"Actb", "Gapdh", "mt-Co1", "mt-Nd1", "S100a8", "S100a9", "Hbb-bs", "Hba-a1"})
     genes += [f"Gene{i}" for i in range(extra_genes)]
     ix = {g: i for i, g in enumerate(genes)}
     m = len(genes)
@@ -50,9 +50,12 @@ def simulate(n_cells: int = 9000, reps: int = 3, effect: bool = True, seed: int 
     base[s_genes + g_genes] = r.normal(-0.6, 0.5, len(s_genes) + len(g_genes))
     for g in ("Actb", "Gapdh", "mt-Co1"):
         base[ix[g]] = 4.0
+    for g in ("S100a8", "S100a9", "Hbb-bs", "Hba-a1"):
+        base[ix[g]] = -6.0
     for g in {x for v in marks.values() for x in v}:
         base[ix[g]] = -4.5
-    free = np.array([i for i in range(m) if i not in set(s_genes + g_genes + liver) and genes[i] not in
+    quiet = [ix[g] for g in ("S100a8", "S100a9", "Hbb-bs", "Hba-a1")]
+    free = np.array([i for i in range(m) if i not in set(s_genes + g_genes + liver + quiet) and genes[i] not in
                      {x for v in marks.values() for x in v}])
     types = list(TYPES)
     lt = np.tile(base, (len(types), 1))

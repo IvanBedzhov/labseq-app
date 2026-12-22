@@ -100,6 +100,9 @@ class SCData:
     genome_build: str = ""
     lib: np.ndarray | None = None  # raw counts per cell
     barcodes: pd.Series | None = None
+    variance: np.ndarray | None = None  # share of variance of each PC, when the file has it
+    ko_gene: str = ""  # the gene that is knocked out, if the user named it
+    version: int = 0  # counts up when samples, roles or conditions change (saved calculations are then done again)
 
     # ----------------------------------------------------------------- cells
     @property
@@ -110,6 +113,13 @@ class SCData:
         d = self.__dict__.copy()
         d.pop("_open", None)  # files on disk are opened again when needed
         return d
+
+    def holds(self, c: str) -> str:
+        """What a column of the file holds (see :func:`looks_like`), looked at once."""
+        known = self.__dict__.setdefault("_holds", {})
+        if c not in known:
+            known[c] = looks_like(self.obs, c)
+        return known[c]
 
     def groups(self) -> pd.Series:
         return self.samples["group"].astype(str) if "group" in self.samples else pd.Series(dtype=str)
@@ -318,6 +328,7 @@ class Scan:
     counts_key: str | None
     organism: str
     barcodes: pd.Series
+    variance: np.ndarray | None = None
 
 
 def scan(path: str | Path) -> Scan:
@@ -383,6 +394,9 @@ def scan(path: str | Path) -> Scan:
                 cats = [_num(c) for c in obs[k[:-7]].cat.categories]
                 if len(v) >= len(cats) and all(re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", c) for c in v):
                     colors[k[:-7]] = {a: b[:7] for a, b in zip(cats, v, strict=False)}
+        var_ratio = None
+        if "pca" in uns and isinstance(uns["pca"], h5py.Group) and "variance_ratio" in uns["pca"]:
+            var_ratio = np.asarray(uns["pca"]["variance_ratio"], dtype=float).ravel()
         notes = processing_notes(list(uns), list(emb), list(f.get("layers", {})))
     if not slots:
         raise SingleCellError("The file has no expression matrix that fits its table of cells and genes.")
@@ -393,7 +407,7 @@ def scan(path: str | Path) -> Scan:
     ens = names.index[:200].astype(str)
     org = ("mouse" if ens.str.startswith("ENSMUSG").mean() > 0.5 else "human" if ens.str.startswith("ENSG").mean() > 0.5
            else guess_organism(list(names)))
-    return Scan(p, obs, slots, emb, colors, notes, values, counts, org, barcodes)
+    return Scan(p, obs, slots, emb, colors, notes, values, counts, org, barcodes, var_ratio)
 
 
 def choose(slots: dict[str, Slot]) -> tuple[str, str | None]:
@@ -588,8 +602,18 @@ def restore(sd: SCData) -> None:
     if not p.exists():
         raise SingleCellError(f"The .h5ad file is no longer at {p}. Projects keep the results, but the cells are read from your "
                               "file: put it back there, or open it again on the Open .h5ad page.")
-    keys = list(dict.fromkeys(k for k in (sd.values, sd.counts_key) if k))
-    _build(p, sd.slots, keys)
+    import h5py
+
+    with h5py.File(p, "r") as f:
+        if any(k not in f or _shape(f[k]) != tuple(s.shape) for k, s in sd.slots.items()):
+            raise SingleCellError(f"The file at {p} is not the one this project was made with (another number of cells or genes). Open it "
+                                  "as a new dataset.")
+    sd.__dict__.pop("_open", None)
+    _build(p, sd.slots, list(dict.fromkeys(k for k in (sd.values, sd.counts_key) if k)))
+
+
+def ready(slot: Slot) -> bool:
+    return bool(slot.dir) and (Path(slot.dir) / "done").exists()
 
 
 def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | None = None, project: str = "embryo",
@@ -600,7 +624,10 @@ def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | Non
     _build(sc.path, sc.slots, keys, progress)
     sd = SCData(str(sc.path), sc.obs, sc.slots, vals, sc.counts_key, sc.embeddings, dict(roles or guess_roles(sc.obs)),
                 project=project, organism=sc.organism, colors=sc.colors, notes=sc.notes, source=sc.path.name,
-                label=sc.path.stem, barcodes=sc.barcodes)
+                label=sc.path.stem, barcodes=sc.barcodes, variance=sc.variance)
+    if not sd.roles.get("celltype"):
+        sd.obs = sd.obs.assign(all_cells="All cells")
+        sd.roles["celltype"] = "all_cells"
     lib = np.zeros(sd.n_cells)
     lk = sc.counts_key or vals
     if lk:
@@ -639,7 +666,7 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     ccol = sd.roles.get("condition")
     cols = {}
     for c in sd.obs:
-        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or looks_like(sd.obs, c) not in ("groups", "yes / no"):
+        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or sd.holds(c) not in ("groups", "yes / no"):
             continue
         t = pd.DataFrame({"s": s, "v": text(sd.obs[c]).reindex(s.index)}).drop_duplicates()
         if not t["s"].duplicated().any():
@@ -656,6 +683,7 @@ def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
     """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     from labseq.modules.rnaseq_de import guess_reference
 
+    sd.version += 1
     sd.samples = sample_table(sd) if table is None else table
     if "group" in sd.samples:
         lv = [x for x in dict.fromkeys(sd.samples["group"].astype(str)) if x]

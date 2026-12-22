@@ -18,6 +18,26 @@ class Ref:
 
 
 REFS: dict[str, Ref] = {
+    "tirosh": Ref("Cell cycle genes, gene scores", "Tirosh I et al. Dissecting the multicellular ecosystem of metastatic melanoma by single-cell "
+                  "RNA-seq. Science 352, 189-196 (2016).", "10.1126/science.aad0501"),
+    "scanpy": Ref("Scanpy (score method)", "Wolf FA, Angerer P, Theis FJ. SCANPY: large-scale single-cell gene expression data analysis. Genome Biol 19, "
+                  "15 (2018).", "10.1186/s13059-017-1382-0"),
+    "squair": Ref("Why replicates, not cells", "Squair JW et al. Confronting false discoveries in single-cell differential expression. Nat Commun 12, "
+                  "5692 (2021).", "10.1038/s41467-021-25960-2"),
+    "propeller": Ref("propeller (cell type shares)", "Phipson B et al. propeller: testing for differences in cell type proportions in single cell data. "
+                     "Bioinformatics 38, 4720-4726 (2022).", "10.1093/bioinformatics/btac582"),
+    "senmayo": Ref("SenMayo", "Saul D et al. A new gene set identifies senescent cells and predicts senescence-associated pathways across tissues. Nat "
+                   "Commun 13, 4827 (2022).", "10.1038/s41467-022-32552-1"),
+    "fridman": Ref("Fridman senescence genes", "Fridman AL, Tainsky MA. Critical pathways in cellular senescence and immortalization revealed by gene "
+                   "expression profiling. Oncogene 27, 5975-5987 (2008).", "10.1038/onc.2008.213"),
+    "hsiao": Ref("Liver genes (control)", "Hsiao LL et al. A compendium of gene expression in normal human tissues. Physiol Genomics 7, 97-104 (2001).",
+                 "10.1152/physiolgenomics.00040.2001"),
+    "progeny_mouse": Ref("PROGENy for mouse", "Holland CH, Szalai B, Saez-Rodriguez J. Transfer of regulatory knowledge from human to mouse for functional "
+                         "genomics analysis. Biochim Biophys Acta Gene Regul Mech 1863, 194431 (2020).", "10.1016/j.bbagrm.2019.194431"),
+    "anndata": Ref("AnnData (.h5ad)", "Virshup I et al. anndata: Access and store annotated data matrices. J Open Source Softw 9, 4371 (2024).",
+                   "10.21105/joss.04371"),
+    "umap": Ref("UMAP", "Becht E et al. Dimensionality reduction for visualizing single-cell data using UMAP. Nat Biotechnol 37, 38-44 (2019).",
+                "10.1038/nbt.4314"),
     "deseq2": Ref("DESeq2", "Love MI, Huber W, Anders S. Moderated estimation of fold change and dispersion for "
                   "RNA-seq data with DESeq2. Genome Biol 15, 550 (2014).", "10.1186/s13059-014-0550-8"),
     "pydeseq2": Ref("PyDESeq2", "Muzellec B, Teleńczuk M, Cabeli V, Andreux M. PyDESeq2: a python package for bulk "
@@ -173,6 +193,14 @@ REFS.update({
 })
 
 PAGE_REFS: dict[str, list[str]] = {
+    "sc_import": ["anndata"],
+    "sc_umap": ["umap"],
+    "sc_celltypes": ["anndata", "scanpy"],
+    "sc_genes": ["anndata", "umap"],
+    "sc_composition": ["propeller", "limma", "bh"],
+    "sc_de": ["squair", "deseq2", "pydeseq2", "bh"],
+    "sc_scores": ["tirosh", "scanpy", "msigdb", "progeny", "progeny_mouse", "senmayo", "fridman", "hsiao", "hcop"],
+    "sc_results": ["squair", "propeller", "tirosh"],
     "chrom_import": ["nfcore_chip", "macs"],
     "chrom_qc": ["encode_atac", "pybigtools"],
     "chrom_peaks": ["nfcore_chip"],

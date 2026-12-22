@@ -46,6 +46,7 @@ def open_page(module_id: str, **state: Any) -> None:
 # Pages a message can point to: words in the message -> page. "Import page" means the current assay's.
 _POINTERS = (
     (r"chromatin Import page|Import peaks|Load a ChIP-seq", "chrom_import"),
+    (r"Open \.h5ad", "sc_import"),
     (r"Import data|Load RNA-seq|RNA-seq counts", "import"),
     (r"Import methylation|Load DNA methylation|methylation calls first", "meth_import"),
     (r"Import page", ""),
@@ -55,10 +56,10 @@ _POINTERS = (
     (r"Motifs page", "chrom_motifs"),
     (r"Gene lists page|\(Gene lists", "gene_lists"),
 )
-_GO_LABEL = {"import": "Import RNA-seq data", "chrom_import": "Import peaks & signal", "meth_import": "Import methylation",
+_GO_LABEL = {"sc_import": "Open a .h5ad file", "import": "Import RNA-seq data", "chrom_import": "Import peaks & signal", "meth_import": "Import methylation",
              "rnaseq_de": "Differential expression", "chrom_diff": "Differential peaks",
              "meth_diff": "Differential methylation", "chrom_motifs": "Motifs", "gene_lists": "Gene lists"}
-_GO_ASSAY = {"import": "rna", "rnaseq_de": "rna", "meth_import": "meth", "meth_diff": "meth"}
+_GO_ASSAY = {"sc_import": "scrna", "import": "rna", "rnaseq_de": "rna", "meth_import": "meth", "meth_diff": "meth"}
 
 
 def pointers(message: str, ws: Workspace | None) -> list[str]:
@@ -67,7 +68,7 @@ def pointers(message: str, ws: Workspace | None) -> list[str]:
     out: list[str] = []
     for pat, page in _POINTERS:
         if re.search(pat, message):
-            page = page or {"rna": "import", "meth": "meth_import"}.get(getattr(ws, "assay", "rna"), "chrom_import")
+            page = page or {"rna": "import", "meth": "meth_import", "scrna": "sc_import"}.get(getattr(ws, "assay", "rna"), "chrom_import")
             if page not in out:
                 out.append(page)
     now = st.session_state.get("_page_now")
@@ -161,7 +162,10 @@ TAB_ICONS = {
     "Fold change vs fold change": "compare_arrows", "Across comparisons": "view_column",
     "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
     "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
-    "Folder on this computer": "folder_open", "Example data": "science",
+    "Your .h5ad": "upload_file", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
+    "Is the gene lost?": "rule", "Which genes change?": "scatter_plot", "One cell type": "category", "Across cell types": "grid_on",
+    "All tables": "table_rows", "Cell cycle": "cached", "Ready-made scores": "menu_book", "My genes": "edit_note",
+    "My bulk result": "science", "Folder on this computer": "folder_open", "Example data": "science",
 }
 
 
@@ -1404,7 +1408,16 @@ METH_WORKFLOW = (("meth_import", "Import", ":material/upload_file:"), ("meth_qc"
                  ("integrate", "Integration", ":material/merge_type:"))
 
 
+SC_WORKFLOW = (("sc_import", "Open", ":material/upload_file:"), ("sc_umap", "UMAP", ":material/scatter_plot:"),
+               ("sc_genes", "Genes", ":material/genetics:"), ("sc_composition", "Shares", ":material/stacked_bar_chart:"),
+               ("sc_de", "WT vs KO", ":material/compare_arrows:"), ("sc_scores", "Scores", ":material/speed:"),
+               ("sc_results", "Findings", ":material/summarize:"))
+
+
 def workflow_done(ws: Workspace) -> dict[str, bool]:
+    if ws.assay == "scrna":
+        return {p: bool(ws.ui.get(f"visited_{p}_scrna")) for p, _, _ in SC_WORKFLOW} | {
+            "sc_import": ws.chrom_data() is not None, "sc_de": bool(ws.results.get(ws.chrom_kind("scde")))}
     if ws.assay == "meth":
         return {"meth_import": ws.chrom_data() is not None, "meth_qc": bool(ws.ui.get("visited_meth_qc_meth")),
                 "meth_diff": bool(ws.results.get(ws.chrom_kind("cde"))),
@@ -1428,7 +1441,8 @@ def workflow_bar(ws: Workspace, current: str) -> None:
     """Import → QC → DE → Enrichment (chromatin: Import → QC → Differential → Annotation → Signal → Motifs →
     Integration), with what is done ticked; each step opens its page."""
     done = workflow_done(ws)
-    steps = [s for s in (WORKFLOW if ws.assay == "rna" else METH_WORKFLOW if ws.assay == "meth" else CHROM_WORKFLOW)
+    steps = [s for s in (WORKFLOW if ws.assay == "rna" else METH_WORKFLOW if ws.assay == "meth" else SC_WORKFLOW if ws.assay == "scrna"
+                         else CHROM_WORKFLOW)
              if s[0] in PAGES]
     if not steps:
         return

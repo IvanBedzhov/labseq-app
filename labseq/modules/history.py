@@ -84,6 +84,6 @@ MODULE = History(
     category="Output",
     description="Every analysis run in this project with its settings; re-run it or reopen it.",
     icon=":material/history:",
-    assays=("rna", "chip", "cutrun", "atac"),
+    assays=("rna", "chip", "cutrun", "atac", "scrna"),
     order=5,
 )

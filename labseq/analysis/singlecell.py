@@ -23,6 +23,7 @@ from scipy import stats
 from labseq.core.singlecell import PHASE, SCData
 
 MIN_CELLS = 20  # cells of a type per replicate for a test
+CONTROL = "Liver genes (should show nothing)"
 SMALL_SET = 10  # genes found: fewer make a score unreliable
 
 
@@ -143,6 +144,8 @@ def check_design(sd: SCData) -> list[Check]:
     else:
         out.append(Check("good", f"{each} replicates."))
     two = s[g.isin([sd.reference, sd.target])]
+    same = [c for c in sd.obs if sd.holds(c) == "one value"]  # the same for every cell: named in the file, never confounded
+    known = [*s.columns, *same]
     for c in s.columns:
         if c in ("group", "cells") or two[c].astype(str).nunique() < 2:
             continue
@@ -159,23 +162,23 @@ def check_design(sd: SCData) -> list[Check]:
                                      "within it."))
         elif not per.all(axis=1).all():
             out.append(Check("care", f"'{c}' is not balanced: some values occur in one condition only."))
-    lit = next((c for c in s.columns if _LITTER.search(c)), None)
+    lit = next((c for c in known if _LITTER.search(c)), None)
     if sd.project in ("embryo", "diapause"):
         if lit is None:
             out.append(Check("care", "The litter of each embryo is not in the file. Embryos of one litter resemble each other: if "
                                      "all WT come from one litter and all KO from another, that alone can look like an effect. "
                                      "Add a 'litter' column under 'Samples & conditions'."))
-        elif two[lit].astype(str).nunique() < max(2, low) and low >= 2:
-            out.append(Check("care", f"The embryos come from {two[lit].astype(str).nunique()} litter(s). Embryos of one litter are "
+        elif (k := 1 if lit in same else two[lit].astype(str).nunique()) < max(2, low) and low >= 2:
+            out.append(Check("care", f"The embryos come from {k} litter(s). Embryos of one litter are "
                                      "not fully independent."))
-        if not any(_STAGE.search(c) for c in s.columns):
+        if not any(_STAGE.search(c) for c in known):
             out.append(Check("care", "The stage is not in the file. A KO that develops more slowly looks different in many "
                                      "genes: check that WT and KO have the same stage."))
-    if sd.project == "ageing" and not any(_AGE.search(c) for c in s.columns) and sd.roles.get("condition") and not _AGE.search(
+    if sd.project == "ageing" and not any(_AGE.search(c) for c in known) and sd.roles.get("condition") and not _AGE.search(
             sd.roles["condition"]):
         out.append(Check("care", "The age of the animals is not in the file. Add an 'age' column under 'Samples & conditions'."))
     if sd.project == "uterus":
-        if not any(_PREG.search(c) for c in s.columns):
+        if not any(_PREG.search(c) for c in known):
             out.append(Check("care", "The estrous stage or pregnancy day is not in the file. The cycle changes immune cells and "
                                      "hormone genes a lot, so unequal stages can look like an effect."))
     cells = two["cells"].astype(float)
@@ -292,7 +295,9 @@ def run_pseudobulk(sd: SCData, pb: Pseudobulk, settings, types: list[str], min_c
             skipped[t] = (f"needs 2 replicates per condition with at least {min_cells} cells; there are "
                           + " and ".join(f"{v} {a}" for a, v in k.items()))
             continue
-        meta = sd.samples.loc[use].rename(columns={"group": s.factor}) if s.factor != "group" else sd.samples.loc[use]
+        meta = sd.samples.loc[use]
+        if s.factor != "group":
+            meta = meta.drop(columns=s.factor, errors="ignore").rename(columns={"group": s.factor})
         try:
             r = run_de(pb.counts[t][use], meta, s, names)
         except Exception as e:  # noqa: BLE001 - one cell type must not stop the others
@@ -544,18 +549,40 @@ def score_test(sd: SCData, means: TypeMeans, sset: ScoreSet, avg: pd.Series, min
         x = x[x["cells"] >= min_cells]
         a, b = x[x["condition"] == sd.reference], x[x["condition"] == sd.target]
         if min(len(a), len(b)) < 2:
-            rows.append((t, np.nan, np.nan, np.nan, np.nan, np.nan, False, len(a), len(b)))
+            rows.append((t, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, False, len(a), len(b)))
             continue
         va, vb = a["value"].to_numpy(), b["value"].to_numpy()
         diff = vb.mean() - va.mean()
         r = rnd[[(t, s) for s in b["sample"]]].mean(axis=1) - rnd[[(t, s) for s in a["sample"]]].mean(axis=1)
         chance = (1 + int((r.abs() >= abs(diff)).sum())) / (len(r) + 1)
         p = float(stats.ttest_ind(vb, va).pvalue)
-        rows.append((t, va.mean(), vb.mean(), diff, p, chance, bool(vb.min() > va.max() or vb.max() < va.min()), len(a), len(b)))
-    out = pd.DataFrame(rows, columns=["celltype", sd.reference, sd.target, "difference", "pvalue", "random", "agree", "n_ref",
+        rows.append((t, va.mean(), vb.mean(), diff, p, chance, diff / max(float(r.std()), 1e-9), bool(vb.min() > va.max() or vb.max() < va.min()), len(a), len(b)))
+    out = pd.DataFrame(rows, columns=["celltype", sd.reference, sd.target, "difference", "pvalue", "random", "times_random", "agree", "n_ref",
                                       "n_target"]).set_index("celltype")
     out.insert(4, "padj", bh(out["pvalue"]))
     return d, out
+
+
+def all_scores(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, progress=None) -> dict[str, ScoreResult]:
+    """Every ready-made score, tested in every cell type; the adjusted p-values cover all of these tests together."""
+    out = {}
+    sets = [s for s in ready_sets() if s["id"] not in ("tirosh_s", "tirosh_g2m")]
+    for i, s in enumerate(sets):
+        sset = ready_score(sd, s["id"])
+        if sset.found >= SMALL_SET:
+            reps, t = score_test(sd, means, sset, avg, min_cells)
+            out[s["name"]] = ScoreResult(sset, reps, t, sd.reference, sd.target, {"score": s["name"], "min_cells": min_cells})
+        if progress is not None:
+            progress((i + 1) / len(sets), s["name"])
+    real = [k for k in out if k != CONTROL]
+    if real:
+        q = bh(np.concatenate([out[k].table["pvalue"].to_numpy() for k in real]))
+        at = 0
+        for k in real:
+            n = len(out[k].table)
+            out[k].table["padj"] = q[at:at + n]
+            at += n
+    return out
 
 
 def cell_cycle(sd: SCData, avg: pd.Series) -> pd.DataFrame:
@@ -622,3 +649,152 @@ def rate(n_ref: int, n_target: int, cells: int, agree_: bool, padj: float) -> tu
     if not padj < 0.05:
         why.append("not significant after correction")
     return ("weak", "; ".join(why)) if why else ("strong", "all replicates agree, enough cells")
+
+
+# ------------------------------------------------------------------------- stored results
+
+
+@dataclass
+class PseudobulkResult:
+    """WT vs KO in every cell type (one DESeq2 or limma result each)."""
+
+    settings: Any  # DESettings
+    results: dict[str, Any]
+    skipped: dict[str, str]
+    min_cells: int = MIN_CELLS
+    label: str = ""
+    log: list[str] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        return self.label or self.settings.name
+
+    def summary(self) -> dict[str, int]:
+        s = [r.summary() for r in self.results.values()]
+        return {k: sum(x[k] for x in s) for k in ("tested", "up", "down")}
+
+    def per_type(self) -> pd.DataFrame:
+        return pd.DataFrame({t: r.summary() for t, r in self.results.items()}, index=["tested", "up", "down"]).T
+
+    def long(self) -> pd.DataFrame:
+        """All cell types in one table."""
+        out = [r.table.assign(celltype=t, replicates_agree=agree(r)).reset_index(names="gene_id") for t, r in self.results.items()]
+        return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+
+    def matrix(self, genes: list[str], column: str = "log2FoldChange") -> pd.DataFrame:
+        return pd.DataFrame({t: r.table[column].reindex(genes) for t, r in self.results.items()})
+
+
+@dataclass
+class ScoreResult:
+    """A gene score compared between the conditions."""
+
+    sset: ScoreSet
+    reps: pd.DataFrame  # celltype, sample, value, cells, condition
+    table: pd.DataFrame  # one row per cell type
+    reference: str = ""
+    target: str = ""
+    settings: dict = field(default_factory=dict)
+
+
+LEAKY = {"neutrophil granule genes": ["S100a8", "S100a9"], "haemoglobin": ["Hba-a1", "Hba-a2", "Hbb-bs", "Hbb-bt", "HBA1", "HBA2", "HBB"],
+         "secreted endoderm / liver proteins": ["Ttr", "Afp", "Alb", "Apoa1"]}
+
+
+def leaked(means: TypeMeans, names: pd.Series) -> list[str]:
+    """Genes of one very active cell type that turn up in most cells of nearly every other type (RNA from burst cells)."""
+    f, m = means.per_type("frac"), means.per_type("mean")
+    if f.shape[1] < 4:
+        return []
+    out = []
+    pos = {str(v).upper(): k for k, v in names.items()}
+    for what, genes in LEAKY.items():
+        hit = []
+        for g in genes:
+            k = pos.get(g.upper())
+            if k is None:
+                continue
+            top = m.loc[k].idxmax()
+            rest = f.loc[k].drop(top)
+            if f.loc[k, top] > 0.5 and (rest > 0.3).mean() > 0.7:
+                hit.append(str(names[k]))
+        if hit:
+            out.append(f"{', '.join(hit)} ({what})")
+    return out
+
+
+# ------------------------------------------------------------------------- main findings, collected
+
+
+@dataclass
+class Finding:
+    topic: str  # KO check / Cell types / Genes / Cell cycle / Score
+    celltype: str
+    text: str
+    strength: str  # strong / weak
+    why: str
+    page: str
+    order: float = 0.0
+
+
+def _pc(v: float) -> str:
+    return f"{v:.1f} %" if v < 10 else f"{v:.0f} %"
+
+
+def _min_cells(cells: pd.DataFrame, t: str, samples: list[str]) -> int:
+    return int(cells.loc[[s for s in samples if s in cells.index], t].min()) if t in cells else 0
+
+
+def findings(sd: SCData, cells: pd.DataFrame, share: pd.DataFrame | None, cycle: pd.DataFrame | None,
+             de: PseudobulkResult | None, scores: dict[str, ScoreResult], ko: tuple[str, pd.DataFrame] | None = None) -> list[Finding]:
+    """The main results in plain words, each marked strong or weak with the reason."""
+    g = sd.groups()
+    use = [s for s in g.index if g[s] in (sd.reference, sd.target)]
+    n = {k: int((g == k).sum()) for k in (sd.reference, sd.target)}
+    out: list[Finding] = []
+    if ko is not None:
+        gene, v = ko
+        v = v[~v["Verdict"].isin(["too few cells", f"hardly on in {sd.reference}"])]
+        for verdict, d in v.groupby("Verdict", sort=False):
+            ty = ", ".join(d["Cell type"])
+            ok = verdict == "lost"
+            out.append(Finding("KO check", ty, f"{gene} RNA is {verdict} in {sd.target} ({d['left %'].min():.0f} to {d['left %'].max():.0f} % "
+                               f"of {sd.reference} left).", "strong" if ok and min(n.values()) >= 3 else "weak",
+                               "a knockout can still make RNA, so check the protein" if not ok else "seen in every type listed", "sc_de", 0))
+    if de is not None:
+        for t, r in de.results.items():
+            sig = r.significant()
+            sig = sig[sig["gene_name"].astype(str).str.upper() != (sd.ko_gene or "").upper()]
+            if not len(sig):
+                continue
+            k = r.samples[r.settings.factor].astype(str).value_counts()
+            same = agree(r).reindex(sig.index).mean()
+            low = min(r.diagnostics.get("cells", {}).values(), default=0)
+            st, why = rate(int(k.min()), int(k.max()), low, same >= 0.5, 0.0)
+            if st == "strong" and len(sig) < 5:
+                st, why = "weak", "only a few genes"
+            top = ", ".join(sig.sort_values("pvalue")["gene_name"].astype(str).head(5))
+            up = int((sig["log2FoldChange"] > 0).sum())
+            out.append(Finding("Genes", t, f"{up} gene{'s' * (up != 1)} higher and {len(sig) - up} lower in {sd.target}. Clearest: {top}.", st, why, "sc_de",
+                               1 - len(sig) / 1e5))
+    for topic, page, d, what in (("Cell types", "sc_composition", share, "of all cells"), ("Cell cycle", "sc_scores", cycle, "of its cells cycle")):
+        if d is None or d.empty:
+            continue
+        for t, r in d.iterrows():
+            if not r["padj"] < 0.1:
+                continue
+            st, why = rate(n[sd.reference], n[sd.target], _min_cells(cells, t, use), bool(r["agree"]), r["padj"])
+            verb = "more" if r["difference"] > 0 else "fewer"
+            text = (f"{t}: {verb} cells in {sd.target} ({_pc(r[sd.target])} {what}, {_pc(r[sd.reference])} in {sd.reference})." if topic == "Cell types"
+                    else f"{t}: {verb} cycling cells in {sd.target} ({_pc(r[sd.target])} against {_pc(r[sd.reference])}).")
+            out.append(Finding(topic, t, text, st, why, page, 2 + r["padj"]))
+    for name, s in scores.items():
+        for t, r in s.table.iterrows():
+            if not (r["padj"] < 0.05 and r["random"] < 0.05):
+                continue
+            a, b = int(r["n_ref"]), int(r["n_target"])
+            st, why = rate(a, b, _min_cells(cells, t, use), bool(r["agree"]), r["padj"])
+            if s.sset.found < SMALL_SET:
+                st, why = "weak", f"only {s.sset.found} genes in the score"
+            out.append(Finding("Score", t, f"{name} is {'higher' if r['difference'] > 0 else 'lower'} in {sd.target}.", st, why, "sc_scores", 3 + r["padj"]))
+    return sorted(out, key=lambda f: (f.strength != "strong", f.order))

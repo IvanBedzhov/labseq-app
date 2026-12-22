@@ -240,15 +240,35 @@ def _on_assay() -> None:
 
 
 ASSAY_ICONS = {"rna": "genetics", "chip": "label_important", "cutrun": "content_cut", "atac": "lock_open",
-               "meth": "grain"}
+               "meth": "grain", "scrna": "scatter_plot"}
 BULK_ASSAYS = ["rna", *ASSAYS, "meth"]  # every bulk assay has a tab (test_todo21c checks against ALL_ASSAYS)
-SC_ASSAYS = ["scRNA-seq", "scATAC-seq", "Multiome"]  # the Single cell side, once that module exists
-IMPORT_PAGE = {"rna": "import", "meth": "meth_import"}
+SC_ASSAYS = ["scrna"]  # the Single cell side; scATAC-seq and multiome will join it
+IMPORT_PAGE = {"rna": "import", "meth": "meth_import", "scrna": "sc_import"}
+
+
+def _on_kind() -> None:
+    """Bulk / Single cell clicked: go to the assay used last on that side."""
+    if st.session_state.get("ib_kind") is None:  # the selected side was clicked again
+        st.session_state["ib_kind"] = "sc" if st.session_state.get("_assay") in SC_ASSAYS else "bulk"
+        return
+    sc = st.session_state["ib_kind"] == "sc"
+    cur = st.session_state.get("_assay", "rna")
+    if sc != (cur in SC_ASSAYS):
+        if not sc:
+            st.session_state["_assay"] = st.session_state.get("_last_bulk", "rna")
+        else:
+            st.session_state["_last_bulk"] = cur
+            st.session_state["_assay"] = SC_ASSAYS[0]
 
 
 def assay_switch(ws: Workspace) -> bool:
     """The assay tabs: full width, one per bulk assay. Returns True when the assay changed (page must reload)."""
     cur = st.session_state.get("_assay", ws.assay)
+    if cur in SC_ASSAYS:
+        if cur != ws.assay:
+            ws.assay = cur
+            return True
+        return False
     if st.session_state.get("assay_pick") != cur:
         st.session_state["assay_pick"] = cur
     st.segmented_control("Assay", BULK_ASSAYS, key="assay_pick", width="stretch",
@@ -279,18 +299,16 @@ div.st-key-assay_pick button { flex: 1 1 8.5rem; }
   background: rgba(245,197,24,.25); border: 1px solid rgba(245,197,24,.8); }
 </style>""")
     r0 = st.columns([6, 1.3], vertical_alignment="center")
-    if st.session_state.get("ib_kind") is None:
-        st.session_state["ib_kind"] = "bulk"
+    if "_assay" not in st.session_state:
+        st.session_state["_assay"] = ws.assay
+    st.session_state["ib_kind"] = "sc" if st.session_state["_assay"] in SC_ASSAYS else "bulk"
     r0[0].segmented_control("Kind of data", ["bulk", "sc"], key="ib_kind", label_visibility="collapsed",
                             format_func=lambda k: ":material/science: Bulk" if k == "bulk" else
                             ":material/scatter_plot: Single cell",
-                            help="Bulk: RNA-seq, ChIP-seq, CUT&RUN, ATAC-seq, DNA methylation. Single cell "
-                                 "(scRNA-seq, scATAC-seq, multiome) is coming.")
+                            on_change=_on_kind, help="Bulk: RNA-seq, ChIP-seq, CUT&RUN, ATAC-seq, DNA methylation. Single "
+                            "cell: scRNA-seq from a processed .h5ad (scATAC-seq and multiome are planned).")
     with r0[1]:
         appearance()
-    if st.session_state.get("ib_kind") == "sc":
-        st.info("**Single cell is coming soon:** scRNA-seq, scATAC-seq and multiome (10x, BD Rhapsody), starting "
-                "from your facility's .h5ad. Until then the bulk pages stay open below.", icon=":material/schedule:")
     changed = assay_switch(ws)
     dataset_chip(ws)
     return changed

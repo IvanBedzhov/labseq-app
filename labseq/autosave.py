@@ -56,8 +56,9 @@ def about(ws: Workspace) -> str:
     if ws.counts is not None:
         out.append(f"RNA-seq ({ws.counts.counts.shape[1]} samples)")
     for d, cd in ws.chrom.items():
-        out.append(f"{ws.dataset_label(d)} ({len(cd.samples)} samples)")
-    n = sum(len(v) for k, v in ws.results.items() if k.split("@")[0] in ("de", "cde"))
+        n = f"{cd.n_cells:,} cells" if getattr(cd, "assay", "") == "scrna" else f"{len(cd.samples)} samples"
+        out.append(f"{ws.dataset_label(d)} ({n})")
+    n = sum(len(v) for k, v in ws.results.items() if k.split("@")[0] in ("de", "cde", "scde"))
     if n:
         out.append(f"{n} comparison{'s' if n > 1 else ''}")
     return ", ".join(out)
