@@ -511,6 +511,9 @@ def build_zip(ws: Workspace, figure_formats: tuple[str, ...] = ("svg", "pdf")) -
         for name, r in ws.store("gsea").items():
             if not r.table.empty:
                 z.writestr(f"tables/GSEA_{slug(name)}.csv", r.table.to_csv(index=False))
+        for name, t, idx in tables(ws):  # peaks, chromatin, methylation, TEs, modules, TFs, scores, gene lists
+            if name != "Samples" and not name.startswith(("DE ", "GO-ORA ", "GSEA ")):
+                z.writestr(f"tables/{slug(name)}.csv", t.to_csv(index=idx))
         for item in ws.report.values():
             if item.static is None:
                 continue
@@ -576,6 +579,9 @@ def tables(ws: Workspace) -> list[tuple[str, pd.DataFrame, bool]]:
                 t = getattr(r, "table", None)
                 if isinstance(t, pd.DataFrame):
                     out.append((f"{label} {title} {name}", t, kind != "great"))
+    for name, r in ((getattr(ws, "te", None) or {}).get("results") or {}).items():
+        if isinstance(getattr(r, "table", None), pd.DataFrame):
+            out.append((f"TE {name}", r.table, True))
     return out
 
 

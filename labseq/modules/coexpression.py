@@ -123,7 +123,9 @@ class Coexpression(Module):
             ui.figure(ws, "cx_power", P.soft_threshold(res.fit, res.power),
                       lambda: S.soft_threshold(res.fit, res.power), section=SECTION, title="Soft-threshold power",
                       caption="WGCNA's pickSoftThreshold: the power makes the network close to scale-free (R² near "
-                              "0.8) while keeping enough connections (mean connectivity).")
+                              "0.8) while keeping enough connections (mean connectivity). Below 0: more genes with "
+                              "many links than with few, the opposite of scale-free. When no power reaches 0.8, the "
+                              "default of the WGCNA authors for this number of samples is used.")
             bars = {"Dynamic tree cut": res.dynamic.values, "Merged modules": res.genes["module"].values} \
                 if res.dynamic is not None else {"Modules": res.genes["module"].values}
             z_link = res.linkage

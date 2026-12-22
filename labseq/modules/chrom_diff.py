@@ -3,6 +3,7 @@ RNA-seq, gained / lost peak sets and a click-through to the genome browser."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 

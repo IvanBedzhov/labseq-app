@@ -140,6 +140,29 @@ def _pywgcna():
     return WM.WGCNA
 
 
+def tree_cut(W, z: np.ndarray, diss: np.ndarray, min_size: int, deep_split: int) -> np.ndarray:
+    """Dynamic hybrid tree cut: module per gene, 0 = none. The branches come from PyWGCNA's cutreeHybrid; its second
+    step (genes left over by the tree join the module they are closest to on average) is done here, because PyWGCNA
+    puts branches too small for a module into the module *before* the closest one."""
+    with _quiet():
+        cut = W.cutreeHybrid(dendro=z, distM=pd.DataFrame(diss), minClusterSize=int(min_size),
+                             deepSplit=int(deep_split), pamRespectsDendro=False, pamStage=False)
+    if isinstance(cut, pd.DataFrame):  # labels are in "Name" ("labels" when nothing could be cut)
+        cut = cut["Name"] if "Name" in cut.columns else cut.iloc[:, 0]
+    lab = np.asarray(cut).astype(int).ravel()
+    mods = np.unique(lab[lab > 0])
+    left = np.flatnonzero(lab == 0)
+    if not len(mods) or not len(left):
+        return lab
+    near = np.column_stack([diss[np.ix_(left, np.flatnonzero(lab == m))].mean(axis=1) for m in mods])
+    h = np.sort(z[:, 2])  # genes further away than 99 % of the tree's height range stay grey, as in cutreeHybrid
+    low = h[max(int(round(len(h) * 0.05)) - 1, 0)]
+    ok = near.min(axis=1) < 0.99 * (h[-1] - low) + low
+    out = lab.copy()
+    out[left[ok]] = mods[near.argmin(axis=1)][ok]
+    return out
+
+
 def _kwithin(adj: np.ndarray, mods: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     ktot = adj.sum(axis=1)
     kin = np.zeros(len(mods))
@@ -149,6 +172,31 @@ def _kwithin(adj: np.ndarray, mods: np.ndarray) -> tuple[np.ndarray, np.ndarray]
         idx = np.where(mods == m)[0]
         kin[idx] = adj[np.ix_(idx, idx)].sum(axis=1)
     return kin, ktot
+
+
+def _fit_table(sft: pd.DataFrame) -> pd.DataFrame:
+    """The table of pickSoftThreshold, with R² signed as in the WGCNA tutorials: a scale-free network has many genes
+    with few links and few with many (slope < 0); a good fit with a rising line is the opposite and counts as
+    negative."""
+    fit = pd.DataFrame({"power": sft["Power"].astype(int), "r2": sft["SFT.R.sq"].astype(float),
+                        "slope": sft["slope"].astype(float), "mean_k": sft["mean(k)"].astype(float),
+                        "median_k": sft["median(k)"].astype(float), "max_k": sft["max(k)"].astype(float)})
+    fit["r2"] *= -np.sign(fit["slope"])
+    return fit
+
+
+def _how(r2: float, n_samples: int) -> str:
+    return ", picked automatically" if r2 > 0.8 else f", no power reaches 0.8: the usual one for {n_samples} samples"
+
+
+def pick_power(fit: pd.DataFrame, n_samples: int, signed: bool, r2: float = 0.8, mean_k: float = 100) -> int:
+    """The lowest power with signed R² above 0.8 and mean connectivity up to 100 (as R's pickSoftThreshold); without
+    one (few samples, strong groups or batches) the default of the WGCNA authors for this number of samples."""
+    ok = fit[(fit["r2"] > r2) & (fit["mean_k"] <= mean_k)]
+    if len(ok):
+        return int(ok["power"].min())
+    k = 9 if n_samples < 20 else 8 if n_samples <= 30 else 7 if n_samples <= 40 else 6
+    return 2 * k if signed else k
 
 
 def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 2000, power: int | None = None,
@@ -183,16 +231,12 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     step(0.15, "choosing the soft-threshold power")
     powers = list(range(1, 11)) + list(range(12, 31, 2))
     with _quiet():
-        auto, sft = W.pickSoftThreshold(X, RsquaredCut=0.8, MeanCut=100, powerVector=powers, networkType=net)
-    fit = pd.DataFrame({"power": sft["Power"].astype(int), "r2": sft["SFT.R.sq"].astype(float),
-                        "slope": sft["slope"].astype(float), "mean_k": sft["mean(k)"].astype(float),
-                        "median_k": sft["median(k)"].astype(float), "max_k": sft["max(k)"].astype(float)})
+        _, sft = W.pickSoftThreshold(X, RsquaredCut=0.8, MeanCut=100, powerVector=powers, networkType=net)
+    fit = _fit_table(sft)
     if power:
         pw = int(power)
-    elif auto is not None and not (isinstance(auto, float) and np.isnan(auto)):
-        pw = int(auto)
-    else:  # no power reaches R² 0.8 (few samples or strong batch): WGCNA's recommended default
-        pw = 12 if signed else 6
+    else:
+        pw = pick_power(fit, X.shape[0], signed)
     step(0.35, "adjacency and topological overlap")
     with _quiet():
         adj = np.asarray(W.adjacency(X, power=pw, adjacencyType=net), dtype=float)
@@ -203,12 +247,7 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
     diss = (diss + diss.T) / 2
     step(0.55, "gene tree and dynamic tree cut")
     z = linkage(squareform(np.round(diss, 10), checks=False), method="average")
-    with _quiet():
-        cut = W.cutreeHybrid(dendro=z, distM=pd.DataFrame(diss), minClusterSize=int(min_size),
-                             deepSplit=int(deep_split), pamRespectsDendro=False)
-    if isinstance(cut, pd.DataFrame):  # labels are in "Name" ("labels" when nothing could be cut)
-        cut = cut["Name"] if "Name" in cut.columns else cut.iloc[:, 0]
-    lab = np.asarray(cut).astype(int).ravel()
+    lab = tree_cut(W, z, diss, min_size, deep_split)
     dynamic = pd.Series(lab, index=v.index)
     step(0.75, "merging close modules")
     mods = dynamic.copy()
@@ -262,7 +301,7 @@ def find_modules(values: pd.DataFrame, gene_names: pd.Series, n_genes: int = 200
         mh_tom[int(m)] = pd.DataFrame(tom[np.ix_(ix, ix)].astype(np.float32), index=v.index[ix], columns=v.index[ix])
     r2 = fit.set_index("power")["r2"].get(pw, np.nan)
     log = [f"{len(v)} most variable genes; {net} network, soft-threshold power {pw} "
-           f"(scale-free fit R² {r2:.2f}{'' if power else ', picked automatically'}); dynamic hybrid tree cut "
+           f"(scale-free fit R² {r2:.2f}{'' if power else _how(r2, v.shape[1])}); dynamic hybrid tree cut "
            f"(deepSplit {deep_split}, modules of at least {min_size} genes) found {int(dsz.size)} modules, "
            f"merged to {int(sizes.size)} when eigengenes correlate above {1 - merge:.2f}; "
            f"{int((mods == 0).sum())} genes in no module (grey)."]
@@ -386,17 +425,13 @@ def _blockwise(v: pd.DataFrame, gene_names: pd.Series, power, signed: bool, min_
     step(0.06, "choosing the soft-threshold power (on the most variable genes)")
     powers = list(range(1, 11)) + list(range(12, 31, 2))
     with _quiet():
-        auto, sft = W.pickSoftThreshold(v.iloc[:block_size].T, RsquaredCut=0.8, MeanCut=100, powerVector=powers,
-                                        networkType=net)
-    fit = pd.DataFrame({"power": sft["Power"].astype(int), "r2": sft["SFT.R.sq"].astype(float),
-                        "slope": sft["slope"].astype(float), "mean_k": sft["mean(k)"].astype(float),
-                        "median_k": sft["median(k)"].astype(float), "max_k": sft["max(k)"].astype(float)})
+        _, sft = W.pickSoftThreshold(v.iloc[:block_size].T, RsquaredCut=0.8, MeanCut=100, powerVector=powers,
+                                     networkType=net)
+    fit = _fit_table(sft)
     if power:
         pw = int(power)
-    elif auto is not None and not (isinstance(auto, float) and np.isnan(auto)):
-        pw = int(auto)
     else:
-        pw = 12 if signed else 6
+        pw = pick_power(fit, v.shape[1], signed)
     step(0.1, "splitting the genes into blocks of correlated genes")
     blocks = preblocks(z, block_size)
     labels = np.zeros(len(v), dtype=int)
@@ -415,13 +450,8 @@ def _blockwise(v: pd.DataFrame, gene_names: pd.Series, power, signed: bool, min_
         diss = (diss + diss.T) / 2
         step(f0 + 0.4 / len(blocks), f"block {b + 1} of {len(blocks)}: gene tree and dynamic tree cut")
         zl = linkage(squareform(np.round(diss, 10), checks=False), method="average")
-        with _quiet():
-            cut = W.cutreeHybrid(dendro=zl, distM=pd.DataFrame(diss), minClusterSize=int(min_size),
-                                 deepSplit=int(deep_split), pamRespectsDendro=False)
+        lab = tree_cut(W, zl, diss, min_size, deep_split)
         del diss
-        if isinstance(cut, pd.DataFrame):
-            cut = cut["Name"] if "Name" in cut.columns else cut.iloc[:, 0]
-        lab = np.asarray(cut).astype(int).ravel()
         for m in sorted(set(lab.tolist()) - {0}):
             labels[idx[lab == m]] = nxt
             nxt += 1
@@ -474,7 +504,7 @@ def _blockwise(v: pd.DataFrame, gene_names: pd.Series, power, signed: bool, min_
     log = [f"{'All' if whole else 'The'} {len(v):,} {'expressed' if whole else 'most variable'} genes in "
            f"{len(blocks)} blocks of at most {block_size:,} correlated genes (blockwise WGCNA); {net} network, "
            f"soft-threshold power {pw} (scale-free fit R² {r2:.2f} on the {min(block_size, len(v)):,} most variable "
-           f"genes{'' if power else ', picked automatically'}); dynamic hybrid tree cut in each block (deepSplit "
+           f"genes{'' if power else _how(r2, v.shape[1])}); dynamic hybrid tree cut in each block (deepSplit "
            f"{deep_split}, modules of at least {min_size} genes) found {int(dsz.size)} modules, merged across blocks "
            f"to {int(sizes.size)} when eigengenes correlate above {1 - merge:.2f}; {int((mv == 0).sum()):,} genes in "
            "no module (grey). kME and connectivity use all genes; topological overlap plots use exact values for "

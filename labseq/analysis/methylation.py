@@ -252,6 +252,11 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
     Mm, Nm = Mm[:, use], Nm[:, use]
     names = [n for n, u in zip(names, use, strict=True) if u]
     is_t = is_t[use]
+    if span:
+        # ``min_cov`` counts the CpG's own reads: neighbours add power, they don't replace missing data
+        Mo, No, _n = ME.mark_counts(md, mark, md.meth, md.cov)
+        Mo, No = Mo[:, use], No[:, use]
+        Mm, Nm = np.where(No >= min_cov, Mm, 0), np.where(No >= min_cov, Nm, 0)
     if progress:
         progress(0.2, "Testing every CpG")
     dmc = diff_test(Mm, Nm, is_t, min_cov=min_cov)
@@ -260,8 +265,6 @@ def dmc_dmr(md: ME.MethData, mark: str, group_col: str, ref: str, test: str, min
     tested = dmc["pvalue"].notna()
     sig = np.array(tested & (dmc["padj"] < alpha) & (dmc["delta"].abs() >= delta))
     if span:  # its own reads must point the same way, or the DMR would run on into its unchanged surroundings
-        Mo, No, _n = ME.mark_counts(md, mark, md.meth, md.cov)
-        Mo, No = Mo[:, use], No[:, use]
         with np.errstate(invalid="ignore", divide="ignore"):
             own = 100 * (Mo[:, is_t].sum(axis=1) / No[:, is_t].sum(axis=1) - Mo[:, ~is_t].sum(axis=1)
                          / No[:, ~is_t].sum(axis=1))
