@@ -34,13 +34,13 @@ def test_every_assay_listed_everywhere():
     from labseq import chromui
     from labseq.modules import overview
 
-    assert set(chromui.BULK_ASSAYS) == set(ALL_ASSAYS)
+    assert set(chromui.BULK_ASSAYS) | set(chromui.SC_ASSAYS) == set(ALL_ASSAYS)
     assert set(overview.ASSAY_INTRO) == set(ALL_ASSAYS)
     spec = importlib.util.spec_from_file_location("launcher", ROOT / "packaging" / "launcher" / "iblabseq_launcher.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     ids = {m[0] for m in mod.MODULES}
-    covers = {"rna": {"rna"}, "chromatin": {"chip", "cutrun", "atac"}, "methylation": {"meth"}}
+    covers = {"rna": {"rna"}, "chromatin": {"chip", "cutrun", "atac"}, "methylation": {"meth"}, "singlecell": {"scrna"}}
     assert set().union(*(covers.get(i, set()) for i in ids)) == set(ALL_ASSAYS)
     assert "transposable" in overview.SHARED_INTRO.lower()
 

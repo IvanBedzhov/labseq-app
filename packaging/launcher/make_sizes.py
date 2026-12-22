@@ -80,7 +80,7 @@ def main() -> None:
            "core_mb": round(sizes["core"] / 1e6 + app_mb - genomes_mb, 1),
            "modules": {"rna": round(sizes["rna"] / 1e6, 1),
                        "chromatin": round(sizes["chromatin"] / 1e6 + genomes_mb, 1),
-                       "methylation": 0.5, "integrate": 0.1},
+                       "methylation": 0.5, "singlecell": 0.1, "integrate": 0.1},
            "examples_mb": round(ex_mb, 1)}
     Path("packaging/launcher/sizes.json").write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps(out, indent=1))

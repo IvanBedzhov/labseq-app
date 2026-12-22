@@ -167,7 +167,7 @@ class ScScores(Module):
     # ------------------------------------------------------------------ bulk result
     def _bulk(self, ws, sd, mask) -> None:
         st.write("Which cell types show the change you saw in bulk RNA-seq? The genes that go up or down there are scored in every cell here.")
-        store = ws.results.get("de", {})
+        store, like = ws.results.get("de", {}), "the group in which the 'up' genes are high"
         up = None if store and not st.toggle("Use a table instead", False, key="scs_bulk_file") else st.file_uploader(
             "Bulk result table (CSV, TSV or Excel: gene, log2 fold change, adjusted p-value)", type=["csv", "tsv", "txt", "xlsx"], key="scs_bulk_up")
         if up is not None:
@@ -182,7 +182,7 @@ class ScScores(Module):
             if r.settings.test == "lrt":
                 ui.note("This result compares all groups at once, so its genes have no direction. Pick a comparison of two groups.")
                 return
-            t = r.table[["gene_name", "log2FoldChange", "padj"]]
+            t, like = r.table[["gene_name", "log2FoldChange", "padj"]], f"**{r.settings.target}** than **{r.settings.reference}**"
         else:
             ui.note("No bulk result yet. Run a comparison on the Differential expression page (RNA-seq tab), open a project that has one, or drop a "
                     "result table here.")
@@ -207,8 +207,8 @@ class ScScores(Module):
         if not a and not b:
             ui.note("No genes left: loosen the cut-offs.")
             return
-        st.caption("A higher 'Up minus down' score means: this cell looks more like the second group of the bulk comparison (the one its fold changes "
-                   "refer to). Whole-tissue bulk changes can also come from more or fewer cells of a type; compare with the Cell type shares page.")
+        st.caption("A higher 'Up minus down' score means: this cell looks more like " + like + " in the bulk "
+                   "comparison. Whole-tissue bulk changes can also come from more or fewer cells of a type; compare with the Cell type shares page.")
         self._score(ws, sd, mask, A.ScoreSet(f"{what} in bulk ({name})", a, b, m1 + m2, len(upg) + len(dng), source=f"bulk result '{name}'",
                                              about="Genes from your own bulk comparison."), "bulk")
 

@@ -6,12 +6,16 @@ the pages print have an entry here."""
 from __future__ import annotations
 
 GLOSSARY: dict[str, str] = {
+    '.h5ad': 'File of a processed single-cell experiment (AnnData): the values of every gene in every cell, plus '
+             'cell types, samples and UMAP.',
     '5hmC': '5-hydroxymethylcytosine: an oxidised form of 5mC made by TET enzymes, often an intermediate of '
             'demethylation; enriched in gene bodies of active genes and at enhancers, high in brain.',
     '5mC': '5-methylcytosine: the classic DNA methylation mark, on CpGs in mammals. High at most of the '
            'genome, low at CpG island promoters.',
     'ABC': 'Activity-by-contact: links an enhancer to a gene by its activity (signal) times its contact with '
            'the promoter (here estimated from distance).',
+    'ambient RNA': 'RNA from burst cells that floats in the suspension and ends up in every droplet. Genes of '
+                   'abundant or fragile cells (haemoglobin, neutrophil granules) then seem to be on everywhere.',
     'ANOVA': 'Analysis of variance: tests whether a value differs between more than two groups at once.',
     'ASM': 'Allele-specific methylation: one allele methylated, the other not (e.g. imprinted regions); seen '
            'as two kinds of reads at one locus.',
@@ -23,6 +27,8 @@ GLOSSARY: dict[str, str] = {
     'bigWig': 'Indexed file of signal along the genome (coverage); what the genome browser and profiles read.',
     'C57BL/6 × CAST': 'Two mouse strains; crosses give reads that can be told apart by SNPs (for allele-'
                       'specific methylation).',
+    'cell-cycle phase': 'G1, S or G2/M, guessed for every cell from its S and G2/M genes. Rough; resting (G0) cells '
+                        'are counted as G1.',
     'CHH / CHG': 'Cytosines outside CpGs (H = A, C or T). Their methylation is near 0 % in most mouse '
                  'tissues, so it is used to check conversion.',
     'ChIP-seq': 'Chromatin immunoprecipitation + sequencing: where a protein or histone mark sits on the '
@@ -44,6 +50,7 @@ GLOSSARY: dict[str, str] = {
                   'copies have low divergence and may still be active.',
     'DMC': 'Differentially methylated CpG: one CpG whose methylation differs between groups.',
     'DMR': 'Differentially methylated region: neighbouring CpGs that change together between groups.',
+    'doublet': 'Two cells read as one. They show the marker genes of two cell types at once.',
     'E5hmC-seq': 'Enzymatic 5hmC sequencing: reads only 5hmC (5mC is converted away), so it measures 5hmC '
                  'alone.',
     'eigengene': "First principal component of a module's genes: one value per sample summarising the module.",
@@ -77,10 +84,14 @@ GLOSSARY: dict[str, str] = {
     'independent filtering': 'DESeq2 drops genes with too few reads to ever reach significance before '
                              'adjusting p-values, which gains power for the others.',
     'kME': 'Module membership: correlation of a gene with its module eigengene. Genes near 1 are hub genes.',
+    'KO check': 'Whether the RNA of the knocked-out gene is really lower, per cell type. A KO that only removes a '
+                'small exon can keep its RNA.',
     'L1': 'LINE-1: the main active autonomous retrotransposon family in mouse (L1Md_T, _A, _Gf are young).',
     'LCP': 'Low-CpG promoter (CpG o/e < 0.48): methylated unless the gene is active.',
     'lfcSE': 'Standard error of the log2 fold change: its uncertainty.',
     'LINE': 'Long interspersed nuclear element (e.g. L1): autonomous retrotransposon.',
+    'litter effect': 'Embryos of one litter resemble each other. If all WT come from one litter and all KO from '
+                     'another, litter and genotype cannot be told apart.',
     'LMR': 'Low-methylated region (MethylSeekR): few CpGs, intermediate methylation (10-50 %); typically '
            'enhancers.',
     'log2FC': 'log2 fold change: 1 = twice as much, -1 = half, 0 = no change. Positive means higher in the '
@@ -110,6 +121,8 @@ GLOSSARY: dict[str, str] = {
            '(heterogeneity).',
     'PMD': 'Partially methylated domain: long (100 kb +) stretches of intermediate, variable methylation, '
            'typical of cultured or late-replicating cells.',
+    'pseudobulk': 'The reads of all cells of one type from one animal, added up to one sample. Then WT and KO are '
+                  'compared as in bulk RNA-seq, with animals as replicates, not cells.',
     'pvalue': 'Raw p-value of the test, before correcting for testing thousands of genes. Use padj to call '
               'genes.',
     'PVCA': 'Principal variance component analysis: how much of the variation each factor (group, batch) '
@@ -118,6 +131,13 @@ GLOSSARY: dict[str, str] = {
                     'divergence); built in for mouse mm10.',
     'RRBS': 'Reduced-representation bisulfite sequencing: bisulfite reads of CpG-rich regions only.',
     'RRHO': 'Rank-rank hypergeometric overlap: compares two ranked gene lists across all cut-offs at once.',
+    'score (single cell)': 'Mean of the genes of a set in a cell, minus the mean of random genes with similar '
+                           'expression (as in Scanpy and Seurat). Good for comparing cells within one score, not '
+                           'between scores.',
+    'scRNA-seq': 'Single-cell RNA sequencing: gene expression of each cell on its own. Many genes are missed in a '
+                 'cell although they are on.',
+    'SenMayo': 'Set of 125 genes that go up in senescent cells with age, mostly secreted factors (SASP). Built from '
+               'the literature, tested in human and mouse bone.',
     'Show code': 'The Code button: Python and R code that reproduces an analysis (or redraws a plot) with the'
                  " exact settings used; 'Explain each step' adds comments, versions and references.",
     'shrinkage': 'LFC shrinkage pulls noisy fold changes of low-count genes towards 0 (apeglm or a normal '
@@ -139,6 +159,8 @@ GLOSSARY: dict[str, str] = {
                      'differential expression.',
     'TOM': 'Topological overlap: how many neighbours two genes share in the co-expression network (0 to 1).',
     'TSS': "Transcription start site: where a gene's transcript begins. TES: where it ends.",
+    'UMAP': 'Map that puts similar cells close together. Neighbours are meaningful; the distance between far-apart '
+            'groups, and the size of a group, are not.',
     'UMR': 'Unmethylated region (MethylSeekR): many CpGs, near 0 % methylation; typically CpG island '
            'promoters.',
     'UpSet': 'Plot of overlaps between many sets: each bar counts items in exactly the combination shown by '

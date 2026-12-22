@@ -5,6 +5,7 @@
   "rna": 39.8,
   "chromatin": 8.9,
   "methylation": 0.5,
+  "singlecell": 0.1,
   "integrate": 0.1
  },
  "examples_mb": 30.7

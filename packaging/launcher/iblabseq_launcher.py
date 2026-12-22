@@ -31,19 +31,20 @@ DIR = HOME / "launcher"
 CONFIG = DIR / "launcher.json"
 HERE = Path(__file__).resolve().parent
 
-# Modules built so far (single-cell and its add-ons come later). Sizes: packaging/launcher/sizes.json.
+# Modules built so far (scATAC, multiome and the single-cell add-ons come later). Sizes: packaging/launcher/sizes.json.
 MODULES = [
     ("rna", "Bulk RNA-seq", "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules"),
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
     ("methylation", "DNA methylation", "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view"),
+    ("singlecell", "Single-cell RNA-seq", "Processed .h5ad: UMAPs, genes, WT vs KO per cell type, cell cycle, scores"),
     ("integrate", "Integrate datasets", "RNA + chromatin + methylation: overlaps, TF networks, states, transposable elements"),
 ]
-COMING = [("Single-cell", "scRNA-seq, scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out
+COMING = [("More single-cell", "scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out
 ADDONS = [
     ("scvi", "scVI batch integration", "for single-cell data (large data sets need a GPU)", False),
 ]
 SIZES = {"python_mb": 20.0, "core_mb": 149.5,
-         "modules": {"rna": 39.8, "chromatin": 8.9, "methylation": 0.5, "integrate": 0.1}, "examples_mb": 30.7}
+         "modules": {"rna": 39.8, "chromatin": 8.9, "methylation": 0.5, "singlecell": 0.1, "integrate": 0.1}, "examples_mb": 30.7}
 PLATFORMS = {"macos-arm64": "macOS M1", "macos-intel": "Mac Intel", "windows-x64": "Windows", "linux-x64": "Linux"}
 
 

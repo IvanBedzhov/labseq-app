@@ -139,6 +139,8 @@ class ScImport(Module):
             if not sc.counts_key:
                 st.warning("There are no raw counts in this file. Plots, cell type shares and scores work; the test of single genes (WT vs KO) "
                            "does not. Ask for a file with raw counts, in a layer called 'counts' or in 'raw'.", icon=":material/warning:")
+            if C.decimals(sc.slots, sc.counts_key):
+                st.warning(C.decimals(sc.slots, sc.counts_key), icon=":material/warning:")
             with st.expander(f"All {sc.obs.shape[1]} columns of the cell table"):
                 st.dataframe(pd.DataFrame([{"Column": c_, "Holds": C.looks_like(sc.obs, c_), "Values": sc.obs[c_].nunique(),
                                             "For example": ", ".join(C.text(sc.obs[c_]).drop_duplicates().head(4))} for c_ in sc.obs]),

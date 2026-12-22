@@ -38,6 +38,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from labseq.app import modules, workspace  # noqa: E402
 from labseq.modules import integrate as INT  # noqa: E402
+from labseq.modules import sc_import as SCI  # noqa: E402
 from labseq.modules import transposons as TP  # noqa: E402
 
 HEAD = '''
@@ -95,6 +96,7 @@ def setup():
     ws.te.clear()
     INT.load_example(ws)
     TP.load_example(ws)
+    SCI.load_example(ws)
     res = next(iter(ws.store("de").values()))
     t = res.table.dropna(subset=["padj"])
     sym = t["gene_name"].astype(str).str.upper()
@@ -146,7 +148,7 @@ def main() -> None:
     LOG.write_text("")
     ws, res = setup()
     mods = modules()
-    for assay in ("rna", "chip", "atac", "meth"):
+    for assay in ("rna", "chip", "atac", "meth", "scrna"):
         if assay != "rna" and not ws.datasets(assay):
             continue
         for m in mods:
@@ -270,7 +272,31 @@ def main() -> None:
         at = page(ws, "transposons", "meth").run()
         return at.radio(key="te_me_rel").set_value("relative").run()
 
-    for n, f in [("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    def sc_de():
+        """WT vs KO per cell type, one plot kind after the other; then the page that collects the findings."""
+        at = page(ws, "sc_de", "scrna").run()
+        at.selectbox(key="scd_shrink").set_value("apeglm").run()
+        at.button(key="scd_run").click().run()
+        at.segmented_control(key="scd_plot").set_value("MA plot").run()
+        return page(ws, "sc_results", "scrna").run() if not at.exception else at
+
+    def sc_scores():
+        """All ready-made scores, pasted genes and the bulk result."""
+        at = page(ws, "sc_scores", "scrna").run()
+        at.toggle(key="scs_all").set_value(True).run()
+        return at
+
+    def sc_panels():
+        """One map per condition and per replicate, and a filter that hides most cells."""
+        for mod, k in (("sc_umap", "scu_main"), ("sc_genes", "scg_map"), ("sc_scores", "scs_cc_map")):
+            for v in ("sample", "condition"):
+                at = page(ws, mod, "scrna").run()
+                at.segmented_control(key=f"{k}_split").set_value(v).run()
+                if at.exception:
+                    return at
+        return at
+
+    for n, f in [("run/sc_de", sc_de), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

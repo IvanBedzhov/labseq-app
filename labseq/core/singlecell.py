@@ -35,6 +35,7 @@ KIND_TEXT = {
     "fraction": "not whole numbers and not on a log scale (for example counts corrected for ambient RNA)",
     "scaled": "scaled values (some below zero)",
 }
+_COUNTS = re.compile(r"count|soup|bender|decont|ambient|umi", re.I)
 # files keep the phase and scores under these names (Scanpy, Seurat)
 PHASE = re.compile(r"^(phase|cell_?cycle_?phase|cc_?phase)$", re.I)
 _NAME = {
@@ -416,8 +417,10 @@ def choose(slots: dict[str, Slot]) -> tuple[str, str | None]:
     counts.sort(key=lambda s: (-s.shape[1], "count" not in s.key.lower(), s.key != "raw/X"))
     logs = [s for s in slots.values() if s.kind == "log"]
     logs.sort(key=lambda s: (-s.shape[1], s.key != "X", s.key))
-    other = [s for s in slots.values() if s.kind in ("norm", "fraction")]
-    ckey = counts[0].key if counts else None
+    # counts corrected for ambient RNA have decimals: only trusted when the file calls them counts
+    near = [s for s in slots.values() if s.kind == "fraction" and _COUNTS.search(s.key)]
+    ckey = counts[0].key if counts else near[0].key if near else None
+    other = [s for s in slots.values() if s.kind in ("norm", "fraction") and s.key != ckey]
     if logs:
         return logs[0].key, ckey
     if other:
@@ -427,6 +430,15 @@ def choose(slots: dict[str, Slot]) -> tuple[str, str | None]:
     raise SingleCellError("Every matrix in this file is scaled (values below zero) or holds only zeros and ones. Plots and "
                           "tests need normalised values or raw counts: ask for a file that also keeps them (usually in "
                           "'raw' or a layer called 'counts').")
+
+
+def decimals(slots: dict[str, Slot], counts_key: str | None) -> str:
+    """A note when the counts are not whole numbers, else ''."""
+    if not counts_key or slots[counts_key].kind != "fraction":
+        return ""
+    return (f"The counts ({slots[counts_key].label.split(':')[0]}) have decimals, as after a correction for ambient RNA. They are added up per "
+            "replicate and rounded for the test of single genes. This is right only if they are corrected counts, not normalised values: ask the "
+            "facility if you are not sure.")
 
 
 def processing_notes(uns: list[str], obsm: list[str], layers: list[str]) -> list[str]:

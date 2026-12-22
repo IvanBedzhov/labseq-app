@@ -13,6 +13,7 @@ from labseq import scui as SU
 from labseq import static_plots as S
 from labseq.analysis import singlecell as A
 from labseq.analysis.deseq import DESettings
+from labseq.core import singlecell as C
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
@@ -88,6 +89,8 @@ class ScDE(Module):
             (st.error if c.level == "poor" else st.warning)(c.text, icon=":material/warning:")
         if any("cannot be tested" in c.text or "nothing can be tested" in c.text for c in poor):
             return
+        if C.decimals(sd.slots, sd.counts_key):
+            st.warning(C.decimals(sd.slots, sd.counts_key), icon=":material/warning:")
         pb = SU.pseudobulk(ws, sd)
         kind = ws.chrom_kind("scde", SU.dsid(ws))
         with st.expander("Test settings", expanded=not ws.store(kind), icon=":material/tune:"):
