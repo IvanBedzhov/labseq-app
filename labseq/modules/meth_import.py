@@ -301,6 +301,9 @@ def overview(ws: Workspace) -> None:
     st.title(ws.project_name if ws.chrom else "DNA methylation")
     md = data(ws)
     if md is None:
+        from labseq import autosave
+
+        autosave.start_panel(ws)
         st.write("Analyse EM-seq, E5hmC-seq, whole-genome bisulfite and other methylation data from their CpG "
                  "calls: conversion and coverage QC, differential methylation (DMRs) with replicates, promoters / "
                  "CpG islands / gene bodies, 5mC and 5hmC together, and links to expression and chromatin.")

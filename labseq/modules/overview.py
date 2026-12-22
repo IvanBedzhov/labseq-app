@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from labseq import ui
+from labseq import autosave, ui
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
@@ -40,6 +40,7 @@ def chrom_overview(ws: Workspace) -> None:
         c[0].info(f"**Next step:** {CHROM_NEXT[todo[0]]}.", icon=":material/assistant_navigation:")
         c[1].page_link(ui.PAGES[todo[0]], label="Go", icon=":material/arrow_forward:")
     if cd is None:
+        autosave.start_panel(ws)
         st.write("Analyse ChIP-seq, CUT&RUN or ATAC-seq results: quality control, consensus peaks and overlaps, "
                  "differential peaks, annotation, profile plots and heatmaps, a genome browser, motifs, GO for "
                  "regions and the link to RNA-seq. Start by importing an nf-core results folder or the example data.")
@@ -116,6 +117,7 @@ class Overview(Module):
             if page in ui.PAGES:
                 c[1].page_link(ui.PAGES[page], label="Go", icon=":material/arrow_forward:")
         if ws.counts is None:
+            autosave.start_panel(ws)
             st.write("Analyse bulk RNA-seq: quality control, differential expression, enrichment, co-expression "
                      "modules and publication figures. Start by importing your counts (or try the example data), "
                      "or open a saved project from **Project** in the sidebar.")

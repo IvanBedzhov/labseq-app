@@ -23,26 +23,74 @@ def _pickler():
     return cloudpickle
 
 
+class _Deflate:
+    """A file to pickle into that compresses on the way, so that a large project is not held in memory twice."""
+
+    def __init__(self, out, level: int):
+        self.out, self.z = out, zlib.compressobj(level)
+
+    def write(self, data) -> int:
+        raw = data.raw() if hasattr(data, "raw") else memoryview(data)  # large arrays come as a PickleBuffer
+        self.out.write(self.z.compress(raw))
+        return raw.nbytes
+
+    def close(self) -> None:
+        self.out.write(self.z.flush())
+
+
+class _Inflate(io.RawIOBase):
+    """The reverse: a file to unpickle from."""
+
+    def __init__(self, src):
+        self.src, self.z, self.left = src, zlib.decompressobj(), b""
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b) -> int:
+        while not self.left:
+            raw = self.z.unconsumed_tail or self.src.read(1 << 20)
+            if not raw:
+                if not self.z.eof:
+                    raise ValueError("the file is incomplete")
+                return 0
+            self.left = self.z.decompress(raw, 1 << 22)
+        n = min(len(b), len(self.left))
+        b[:n], self.left = self.left[:n], self.left[n:]
+        return n
+
+
 def dump(ws: Workspace, widgets: dict[str, Any] | None = None) -> bytes:
     """The project as bytes (compressed). ``widgets``: page settings to restore with it."""
+    buf = io.BytesIO()
+    dump_to(buf, ws, widgets)
+    return buf.getvalue()
+
+
+def dump_to(out, ws: Workspace, widgets: dict[str, Any] | None = None, level: int = 6) -> None:
+    """Write the project to an open file."""
     cp = _pickler()
     wsd = {k: v for k, v in ws.__dict__.items() if k != "cache"}
     rep = (ws.te or {}).get("rep")
     if rep is not None and str(rep.source).endswith(", UCSC)"):  # built-in RepeatMasker: kept by name, not copied
         wsd["te"] = {**ws.te, "rep": {"builtin": rep.build}}
     state = {"version": __version__, "workspace": wsd, "widgets": widgets or {}}
-    return MAGIC + zlib.compress(cp.dumps(state), 6)
+    out.write(MAGIC)
+    z = _Deflate(out, level)
+    cp.dump(state, z)
+    z.close()
 
 
-def load(ws: Workspace, data: bytes) -> dict[str, Any]:
+def load(ws: Workspace, data: bytes | Path) -> dict[str, Any]:
     """Replace the current analysis with a saved one. Returns the saved page settings."""
     import pickle
 
-    if not data.startswith(MAGIC):
-        raise ValueError("This is not an IBlabSeq project file.")
     _pickler()  # make sure cloudpickle's reducers are importable
     try:
-        state = pickle.load(io.BytesIO(zlib.decompress(data[len(MAGIC):])))
+        with (open(data, "rb") if isinstance(data, Path) else io.BytesIO(data)) as f:
+            if f.read(len(MAGIC)) != MAGIC:
+                raise ValueError("this is not an IBlabSeq project file")
+            state = pickle.load(io.BufferedReader(_Inflate(f), 1 << 20))
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"The project file could not be read ({e}).") from e
     saved = state["workspace"]
@@ -172,7 +220,13 @@ def save_to(ws: Workspace, folder: str | Path, name: str, widgets: dict[str, Any
     try:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{name}{EXT}"
-        path.write_bytes(dump(ws, widgets))
+        tmp = folder / f".{name}.part"  # an interrupted save must not destroy the earlier file
+        try:
+            with open(tmp, "wb") as f:
+                dump_to(f, ws, widgets)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
     except OSError as e:
         raise ValueError(f"Could not save in {folder} ({e.strerror or e}).") from e
     return path
@@ -187,7 +241,26 @@ def projects_in(folder: str | Path) -> list[Path]:
         return []
 
 
-def _open(ws: Workspace, data: bytes) -> None:  # pragma: no cover - UI
+def plain(text: str) -> str:
+    """Text shown as it is (no Markdown, links or colours): names come from project files."""
+    import re
+
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>:$~])", r"\\\1", str(text))
+
+
+def open_path(ws: Workspace, path: str | Path, remember: bool = True) -> None:  # pragma: no cover - UI
+    """Open a project file from this computer and list it under the recent projects."""
+    import streamlit as st
+
+    from labseq import autosave
+
+    if not Path(path).is_file():
+        st.error(f"{path} is no longer there.")
+        return
+    _open(ws, Path(path), after=(lambda: autosave.remember(path, ws)) if remember else None)
+
+
+def _open(ws: Workspace, data: bytes | Path, after=None) -> None:  # pragma: no cover - UI
     import streamlit as st
 
     from labseq import ui
@@ -197,6 +270,8 @@ def _open(ws: Workspace, data: bytes) -> None:  # pragma: no cover - UI
     except ValueError as e:
         st.error(str(e))
         return
+    if after is not None:
+        after()
     kept = st.session_state.setdefault("_kept_widgets", {})
     kept.clear()
     kept.update({k: v for k, v in widgets.items() if ui._settable(v) and not ui._READ_ONLY.search(k)})
@@ -212,8 +287,14 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
     with st.popover("Project", icon=":material/folder_open:", width="stretch"):
         st.caption("Everything in one file: data, sample sheet, comparisons, enrichment, gene lists, report "
                    "figures, figure style and page settings. Open it later to continue where you left off.")
-        from labseq import settings
+        from labseq import autosave, settings
 
+        on = st.toggle("Save my work automatically", autosave.enabled(), key="proj_autosave",
+                       help="A copy on this computer shortly after every change. The start page offers it when "
+                            "IBlabSeq was closed or stopped before you saved.")
+        if on != autosave.enabled():
+            settings.save(autosave=on)
+        st.caption(autosave.status())
         ss = st.session_state
         if not str(ss.get("proj_folder") or "").strip():
             ss["proj_folder"] = str(default_folder())
@@ -240,6 +321,7 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
                 st.error(str(e))
             else:
                 settings.save(project_folder=str(path.parent))
+                autosave.remember(path, ws)
                 st.success(f"Saved to {path}", icon=":material/check:")
         st.download_button("Download a copy instead", data=lambda: dump(ws, ui.widget_values()),
                            file_name=f"{ui.slug(name) or 'analysis'}{EXT}", mime="application/octet-stream",
@@ -251,12 +333,14 @@ def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI
             pick = st.selectbox("Open a project from this folder", found, key="proj_pick",
                                 format_func=lambda p: p.name)
             if st.button("Open", key="proj_open_folder", icon=":material/folder_open:", width="stretch"):
-                try:
-                    data = Path(pick).read_bytes()
-                except OSError as e:
-                    st.error(f"Could not read {pick} ({e.strerror or e}).")
-                else:
-                    _open(ws, data)
+                open_path(ws, pick)
+        recent = [e for e in autosave.entries() if e.path not in found]
+        if recent:
+            e = st.selectbox("Recent work", recent, key="proj_recent",
+                             format_func=lambda e: f"{e.name}, {autosave.ago(e.when)}"
+                             + (" (automatic copy)" if e.auto else ""))
+            if st.button("Open this one", key="proj_open_recent", icon=":material/history:", width="stretch"):
+                open_path(ws, e.path, remember=not e.auto)
         up = st.file_uploader("Or open a project file", type=[EXT.lstrip(".")], key="proj_file",
                               help="Only open project files that you or your colleagues saved.")
         if up is not None and st.button("Open project", key="proj_open_btn", icon=":material/upload:",

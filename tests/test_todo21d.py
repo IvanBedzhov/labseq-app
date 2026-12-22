@@ -578,3 +578,51 @@ def test_cpg_needs_two_covered_samples_per_group():
     assert np.isfinite(p[0]) and np.isnan(p[1])
     p = MA.diff_test(M[:, 1:], N[:, 1:], np.array([False, True, True]))["pvalue"]
     assert np.isfinite(p[0])  # a group of one sample still gets its (cautioned) result
+
+
+def test_autosave_and_recent_projects(monkeypatch):
+    from labseq import autosave, project, settings
+    from labseq.core.io import CountData
+    from labseq.core.workspace import Workspace
+
+    monkeypatch.setattr(autosave, "_loop", lambda: None)  # saved by flush() here, not by the timer
+    counts, samples = _counts()
+    ws = Workspace()
+    assert not autosave.watch(ws)  # nothing to save yet
+    ws.set_data(CountData(counts, pd.Series(counts.index, index=counts.index), "mine"), samples)
+    ws.project_name = "Heart *KO*"
+    assert autosave.watch(ws, {"de_alpha": 0.01}) and not autosave.watch(ws)
+    ws.store("de")["late"] = 1  # after the snapshot: not in this save
+    assert autosave.flush() and not autosave.flush()
+    e, = autosave.entries()
+    assert e.auto and e.name == "Heart *KO*" and "6 samples" in e.about
+    ws2 = Workspace()
+    assert project.load(ws2, e.path) == {"de_alpha": 0.01}
+    assert ws2.counts.counts.equals(counts) and not ws2.store("de")
+    assert autosave.watch(ws)  # the new result: planned again
+    path = project.save_to(ws, e.path.parents[1] / "mine", "heart")
+    autosave.remember(path, ws)
+    assert not autosave.flush() and not autosave.watch(ws)  # all of it is in the project file
+    assert [(x.auto, x.path.name) for x in autosave.entries()] == [(False, "heart.iblabseq")]
+    ws.note("more work")
+    assert autosave.watch(ws) and autosave.flush()
+    assert {x.auto for x in autosave.entries()} == {True, False}
+    path.unlink()
+    assert all(x.auto for x in autosave.entries())
+    settings.save(autosave=False)
+    ws.note("again")
+    assert not autosave.watch(ws)
+
+
+def test_incomplete_project_file_is_refused(tmp_path):
+    from labseq import project
+    from labseq.core.workspace import Workspace
+
+    ws = Workspace()
+    ws.log = [f"line {i} {i * 7919}" for i in range(5000)]
+    data = project.dump(ws)
+    assert project.load(Workspace(), data) == {}
+    p = tmp_path / "x.iblabseq"
+    p.write_bytes(data[: len(data) // 2])
+    with pytest.raises(ValueError, match="could not be read"):
+        project.load(Workspace(), p)

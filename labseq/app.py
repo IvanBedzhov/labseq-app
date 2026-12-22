@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from labseq import project, settings, ui, version_label, views
+from labseq import autosave, project, settings, ui, version_label, views
 from labseq import style as figure_style
 from labseq.core.registry import CATEGORIES, Module, discover_modules
 from labseq.core.workspace import Workspace
@@ -445,13 +445,13 @@ def main() -> None:
             help_panel(ws)
         c = st.columns(2)
         with c[0].popover("Restart", icon=":material/restart_alt:", width="stretch"):
-            st.caption("Starts IBlabSeq again (a few seconds); this page reconnects by itself. Loaded data and "
-                       "results that are not saved in a project are cleared.")
+            st.caption("Starts IBlabSeq again (a few seconds); this page reconnects by itself. "
+                       + autosave.quit_note())
             if st.button("Restart now", key="app_restart", icon=":material/restart_alt:", type="primary"):
                 _restart()
         with c[1].popover("Quit", icon=":material/power_settings_new:", width="stretch"):
-            st.caption("Ends IBlabSeq completely (closing the window alone keeps it running in the background). "
-                       "Results that are not saved in a project are lost.")
+            st.caption("Ends IBlabSeq completely (closing the window does so too, after a short while). "
+                       + autosave.quit_note())
             if st.button("Quit IBlabSeq", key="app_quit", icon=":material/power_settings_new:", type="primary"):
                 _quit()
         ui.resource_status()
@@ -473,6 +473,7 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001 - one page's problem should explain itself, not crash the app
         ui.problem(e, what=f"{nav.title} could not finish")
     ui.remember_widgets(restore=False)
+    autosave.watch(ws, ui.widget_values())
     ui.references(page=page_id)
 
 
