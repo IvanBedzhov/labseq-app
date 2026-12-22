@@ -63,8 +63,13 @@ def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 
     t = np.asarray(is_test, dtype=bool)
     need_t, need_r = (min(min_per_group, int(g.sum())) for g in (t, ~t))
     step = 1_000_000  # in blocks: a whole genome has 20 million CpGs and more
-    parts = [_row_stats(M[a:a + step], N[a:a + step], t, min_cov) for a in range(0, max(len(M), 1), step)]
-    r = {k: np.concatenate([x[k] for x in parts]) for k in parts[0]}
+    r: dict[str, np.ndarray] = {}
+    for a in range(0, max(len(M), 1), step):
+        for k, x in _row_stats(M[a:a + step], N[a:a + step], t, min_cov).items():
+            if k not in r:  # half precision is plenty for what is only shown or averaged; the test itself keeps it
+                r[k] = np.empty(len(M), dtype=np.int32 if k in ("n_t", "n_r") else
+                                np.float64 if k in ("logit", "v") else np.float32)
+            r[k][a:a + len(x)] = x
     n_t, n_r, s2 = r["n_t"], r["n_r"], r["s2"]
     keep = (n_t >= need_t) & (n_r >= need_r)
     df_ = n_t + n_r - 2
@@ -75,7 +80,7 @@ def diff_test(M: np.ndarray, N: np.ndarray, is_test: np.ndarray, min_cov: int = 
         phi, dof = s2, np.full(len(s2), np.inf)
     phi = np.where(df_ > 0, np.maximum(phi, 1.0), 1.0)
     with np.errstate(invalid="ignore", divide="ignore"):
-        z = r["logit"] / np.sqrt(phi * r["v"])
+        z = r.pop("logit") / np.sqrt(phi * r.pop("v"))
     p = 2 * stats.t.sf(np.abs(z), dof)
     p0, p1, cov = r["p0"], r["p1"], r["cov"]
     p[~keep | ~np.isfinite(z)] = np.nan

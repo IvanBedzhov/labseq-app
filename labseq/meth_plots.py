@@ -141,9 +141,12 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
     cols = {"Hyper": s.up, "Hypo": s.down, "n.s.": P.ns()}
     fig = go.Figure()
     psize = 5 * s.point_size * (1.8 if len(d) < 300 else 1.2 if len(d) < 3000 else 1)  # few points: bigger dots
+    drawn = 0
     for cls in ("n.s.", "Hypo", "Hyper"):
         g = d[d["cls"] == cls]
         n = len(g)
+        g = P.thin(g)
+        drawn += len(g)
         cd = np.c_[g.get("meth_ref", pd.Series(np.nan, index=g.index)), g.get("meth_test", pd.Series(
             np.nan, index=g.index)), g["padj"]]
         fig.add_trace(go.Scattergl(
@@ -153,7 +156,8 @@ def dm_volcano(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title:
                         opacity=s.opacity * (0.4 if dim_others and highlight else 1)),
             hovertemplate="<b>%{text}</b><br>%{customdata[0]:.0f} → %{customdata[1]:.0f} % (Δ %{x:+.1f})"
                           "<br>padj %{customdata[2]:.2e}<extra></extra>"))
-    sym = d["gene_name"].astype(str).str.upper()
+    P.thin_note(fig, drawn, len(d))
+    sym = d["gene_name"].astype(str).str.upper() if highlight or labels else None
     for i, (hn, genes) in enumerate((highlight or {}).items()):
         g = d[sym.isin({str(x).upper() for x in genes})]
         if len(g):
@@ -202,8 +206,9 @@ def s_dm_volcano(t, alpha=0.05, delta=10.0, title="", n_labels=10, highlight=Non
     fig, ax = S._subplots((4.2, 4))
     for cls in ("n.s.", "Hypo", "Hyper"):
         g = d[d["cls"] == cls]
+        n, g = len(g), P.thin(g)
         ax.scatter(g["delta"], g["nlp"], s=max(2, 4 * s.point_size), c=P.ns() if dim_others and highlight else cols[cls],
-                   alpha=s.opacity, lw=0, label=f"{cls} ({len(g):,})", rasterized=len(g) > 5000)
+                   alpha=s.opacity, lw=0, label=f"{cls} ({n:,})", rasterized=len(g) > 5000)
     sym = d["gene_name"].astype(str).str.upper()
     for i, (hn, genes) in enumerate((highlight or {}).items()):
         g = d[sym.isin({str(x).upper() for x in genes})]
@@ -638,13 +643,16 @@ def delta_ma(t: pd.DataFrame, alpha: float = 0.05, delta: float = 10.0, title: s
     d = t.dropna(subset=["delta"])
     cls = _sig_class(d, alpha, delta)
     x = (d["meth_ref"] + d["meth_test"]) / 2
+    drawn = 0
     fig = go.Figure()
     for k, col, nm in (("ns", P.ns(), "not changed"), ("hyper", UP, "hypermethylated"), ("hypo", DOWN, "hypomethylated")):
-        m = cls == k
-        fig.add_trace(go.Scattergl(x=x[m], y=d.loc[m, "delta"], mode="markers", name=f"{nm} ({int(m.sum()):,})",
-                                   text=d.loc[m, "gene_name"].astype(str), ids=list(d.index[m].astype(str)),
+        g = P.thin(d[cls == k])
+        drawn += len(g)
+        fig.add_trace(go.Scattergl(x=x[g.index], y=g["delta"], mode="markers", name=f"{nm} ({int((cls == k).sum()):,})",
+                                   text=g["gene_name"].astype(str), ids=list(g.index.astype(str)),
                                    marker=dict(size=P.dot_size(len(d)), color=col, opacity=ST.get().opacity),
                                    hovertemplate="<b>%{text}</b><br>mean %{x:.0f} %, Δ %{y:+.1f}<extra></extra>"))
+    P.thin_note(fig, drawn, len(d))
     for v in (delta, -delta):
         fig.add_hline(y=v, line=dict(color=ST.faint(), dash="dot", width=1), annotation_text=f"Δ {v:+g}",
                       annotation_position="top left", annotation_font=dict(size=10, color=ST.faint()))
@@ -660,9 +668,9 @@ def s_delta_ma(t, alpha=0.05, delta=10.0, title=""):
     x = (d["meth_ref"] + d["meth_test"]) / 2
     fig, ax = S._subplots((4.2, 3.4))
     for k, col, nm in (("ns", P.ns(), "not changed"), ("hyper", UP, "hyper"), ("hypo", DOWN, "hypo")):
-        m = cls == k
-        ax.scatter(x[m], d.loc[m, "delta"], s=max(2, 4 * ST.get().point_size), c=col, lw=0, alpha=ST.get().opacity,
-                   label=f"{nm} ({int(m.sum()):,})", rasterized=int(m.sum()) > 5000)
+        g = P.thin(d[cls == k])
+        ax.scatter(x[g.index], g["delta"], s=max(2, 4 * ST.get().point_size), c=col, lw=0, alpha=ST.get().opacity,
+                   label=f"{nm} ({int((cls == k).sum()):,})", rasterized=len(g) > 5000)
     for v in (delta, -delta):
         ax.axhline(v, color="#999999", ls=":", lw=0.8)
     ax.set_xlim(0, 100)
@@ -742,7 +750,7 @@ def s_size_hist(t, alpha=0.05, delta=10.0, col="length", title=""):
 def _genome_x(t: pd.DataFrame, sizes: dict[str, int]):
     from labseq.core.genomes import natural_key
 
-    chroms = sorted([c for c in sizes if c in set(t["chrom"].astype(str))], key=natural_key)
+    chroms = sorted(set(sizes) & set(t["chrom"].astype(str).unique()), key=natural_key)
     off, x0 = {}, 0
     for c in chroms:
         off[c] = x0
@@ -762,16 +770,21 @@ def manhattan(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
     y = -np.log10(d["pvalue"].clip(lower=1e-300))
     cls = _sig_class(d, alpha, delta)
     alt = d["chrom"].astype(str).map({c: i % 2 for i, c in enumerate(chroms)})
+    drawn = 0
     fig = go.Figure()
     for k, col in ((0, "#9aa3ad"), (1, "#5d6670")):
-        m = (cls == "ns") & (alt == k)
+        m = P.thin(d[(cls == "ns") & (alt == k)]).index
+        drawn += len(m)
         fig.add_trace(go.Scattergl(x=x[m], y=y[m], mode="markers", showlegend=False, hoverinfo="skip",
                                    marker=dict(size=3, color=col, opacity=0.5)))
     for k, col, nm in (("hyper", UP, "hypermethylated"), ("hypo", DOWN, "hypomethylated")):
-        m = cls == k
-        fig.add_trace(go.Scattergl(x=x[m], y=y[m], mode="markers", name=f"{nm} ({int(m.sum()):,})",
+        n = int((cls == k).sum())
+        m = P.thin(d[cls == k]).index
+        drawn += len(m)
+        fig.add_trace(go.Scattergl(x=x[m], y=y[m], mode="markers", name=f"{nm} ({n:,})",
                                    text=d.loc[m, "gene_name"].astype(str),
                                    marker=dict(size=5, color=col), hovertemplate="<b>%{text}</b><extra></extra>"))
+    P.thin_note(fig, drawn, len(d))
     if one:
         span = float(x.max() - x.min()) if len(x) else 1.0
         fig.update_xaxes(title=f"{chroms[0]} position (Mb)", range=[float(x.min()) - 0.02 * span,
@@ -796,10 +809,10 @@ def s_manhattan(t, sizes, alpha=0.05, delta=10.0, title=""):
     alt = d["chrom"].astype(str).map({c: i % 2 for i, c in enumerate(chroms)})
     fig, ax = S._subplots((7, 2.6))
     for k, col in ((0, "#9aa3ad"), (1, "#5d6670")):
-        m = (cls == "ns") & (alt == k)
+        m = P.thin(d[(cls == "ns") & (alt == k)]).index
         ax.scatter(x[m], y[m], s=2, c=col, lw=0, rasterized=True)
     for k, col in (("hyper", UP), ("hypo", DOWN)):
-        m = cls == k
+        m = P.thin(d[cls == k]).index
         ax.scatter(x[m], y[m], s=4, c=col, lw=0, label=k, rasterized=True)
     ax.set_xticks([off[c] + sizes[c] / 2 for c in chroms], [c.replace("chr", "") for c in chroms],
                   fontsize="x-small")
@@ -819,7 +832,7 @@ def karyogram(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
     d = t.dropna(subset=["delta"])
     cls = _sig_class(d, alpha, delta)
     d = d[cls != "ns"].assign(cls=cls[cls != "ns"])
-    chroms = sorted([c for c in sizes if c in set(t["chrom"].astype(str))], key=natural_key)
+    chroms = sorted(set(sizes) & set(t["chrom"].astype(str).unique()), key=natural_key)
     fig = go.Figure()
     bw = bin_mb * 1e6
     for i, c in enumerate(chroms):
@@ -836,6 +849,7 @@ def karyogram(t: pd.DataFrame, sizes: dict[str, int], alpha: float = 0.05, delta
         for k, col, off in (("hyper", UP, 0.32), ("hypo", DOWN, -0.32)):
             v = dc[dc["cls"] == k]
             if len(v):
+                v = P.thin(v, 4000)  # ticks of 1.5 px: more would only cover each other
                 xm = (v["start"] + v["end"]) / 2e6
                 fig.add_trace(go.Scattergl(x=xm, y=[y + off] * len(v), mode="markers", showlegend=i == 0,
                                            name="hypermethylated" if k == "hyper" else "hypomethylated",
@@ -863,7 +877,7 @@ def s_karyogram(t, sizes, alpha=0.05, delta=10.0, title="", bin_mb=1.0):
     d = t.dropna(subset=["delta"])
     cls = _sig_class(d, alpha, delta)
     d = d[cls != "ns"].assign(cls=cls[cls != "ns"])
-    chroms = sorted([c for c in sizes if c in set(t["chrom"].astype(str))], key=natural_key)
+    chroms = sorted(set(sizes) & set(t["chrom"].astype(str).unique()), key=natural_key)
     fig, ax = S._subplots((6, max(1.6, 0.32 * len(chroms) + 0.6)))
     for i, c in enumerate(chroms):
         y = -i

@@ -386,25 +386,50 @@ def titled(what: str, title: str = "") -> str:
     return f"{what}: {t}"
 
 
+MAX_DOTS = 30_000  # per class: more dots only cover each other and make the page slow
+
+
+def thin(d: pd.DataFrame, n: int = MAX_DOTS) -> pd.DataFrame:
+    """At most ``n`` rows to draw as dots: the most significant quarter and a random part of the rest (so that the
+    shape of the cloud stays)."""
+    if len(d) <= n:
+        return d
+    top = d["pvalue"].nsmallest(n // 4).index if "pvalue" in d else d.index[:0]
+    rest = d.index.difference(top, sort=False)
+    keep = np.r_[np.asarray(top), np.random.default_rng(0).choice(np.asarray(rest), n - len(top), replace=False)]
+    return d[d.index.isin(keep)]
+
+
+def thin_note(fig: go.Figure, drawn: int, total: int) -> None:
+    if drawn < total:
+        fig.add_annotation(xref="paper", yref="paper", x=1, y=1.0, xanchor="right", yanchor="bottom", yshift=2,
+                           text=f"{drawn:,} of {total:,} drawn (all the top ones); counts, tables and lists use all",
+                           showarrow=False, font=dict(size=10, color=ST.faint()))
+
+
 def _de_scatter(d: pd.DataFrame, xcol: str, ycol: str, hover: str, title: str, xlab: str, ylab: str,
                 n_labels: int, labels: list[str] | None, highlight: Mapping[str, list[str]] | None,
                 alpha: float, lfc: float, label_highlight: bool, dim_others: bool, height: int,
                 column: str) -> go.Figure:
     fig = go.Figure()
     hl_ids = set().union(*map(set, highlight.values())) if highlight else set()
+    drawn = 0
     for cls, color in (("Not significant", ns()), ("Down", down()), ("Up", up())):
-        sub = d[d["cls"] == cls]
+        full = d[d["cls"] == cls]
+        sub = thin(full)
+        drawn += len(sub)
         op = 0.6 if cls == "Not significant" else 0.85
         if dim_others and hl_ids:
             op = 0.25
         fig.add_trace(go.Scattergl(
-            x=sub[xcol], y=sub[ycol], mode="markers", name=f"{cls} ({len(sub)})",
+            x=sub[xcol], y=sub[ycol], mode="markers", name=f"{cls} ({len(full)})",
             marker=dict(size=_ps(5 if cls == "Not significant" else 6), color=color, opacity=_op(op),
                         line=_outline()),
             text=sub["gene_name"],
             customdata=np.stack([sub["padj"].fillna(1), sub["baseMean"], sub.index.values], axis=-1),
             hovertemplate=hover,
         ))
+    thin_note(fig, drawn, len(d))
     if highlight:
         cols = highlight_colors(list(highlight))
         for name, ids in highlight.items():

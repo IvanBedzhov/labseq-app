@@ -57,7 +57,7 @@ def sample_from_file(name: str) -> str:
 class Calls:
     """One sample's CpG calls: + strand C position (0-based), methylated and total reads."""
 
-    chrom: np.ndarray  # object (str)
+    chrom: pd.Categorical
     pos: np.ndarray  # int64
     meth: np.ndarray  # int32
     cov: np.ndarray  # int32
@@ -104,18 +104,22 @@ class MethData(ChromData):
 # --------------------------------------------------------------------------- reading
 
 
-def _open_text(src) -> io.TextIOBase:
+def _open_binary(src):
+    """The uncompressed bytes of a path or an uploaded file, as a stream."""
     if isinstance(src, (str, Path)):
-        p = Path(src)
-        with open(p, "rb") as f:
+        with open(src, "rb") as f:
             magic = f.read(2)
-        if magic == b"\x1f\x8b":
-            return io.TextIOWrapper(gzip.open(p, "rb"), encoding="utf-8", errors="replace")
-        return open(p, encoding="utf-8", errors="replace")  # noqa: SIM115
-    data = src.read() if hasattr(src, "read") else bytes(src)
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    return io.StringIO(data.decode("utf-8", errors="replace"))
+        return gzip.open(src, "rb") if magic == b"\x1f\x8b" else open(src, "rb")  # noqa: SIM115
+    if hasattr(src, "seek"):
+        src.seek(0)
+    raw = io.BytesIO(src.getvalue() if hasattr(src, "getvalue") else src.read() if hasattr(src, "read") else bytes(src))
+    magic = raw.read(2)
+    raw.seek(0)
+    return gzip.open(raw, "rb") if magic == b"\x1f\x8b" else raw
+
+
+def _open_text(src) -> io.TextIOBase:
+    return io.TextIOWrapper(_open_binary(src), encoding="utf-8", errors="replace")
 
 
 def _first_data_line(lines: list[str]) -> list[str] | None:
@@ -160,6 +164,61 @@ FORMAT_NAMES = {"bismark_cov": "Bismark coverage", "cpg_report": "Bismark CpG / 
                 "bedmethyl_modkit": "bedMethyl (modkit)", "biscuit": "Biscuit beta values"}
 
 
+# column of each value per format: position, strand, context or modification code, and the numbers
+_COLUMNS = {"bismark_cov": (1, None, None, (4, 5)), "cpg_report": (1, 2, 5, (3, 4)),
+            "methyldackel": (1, None, None, (4, 5)), "bedmethyl_encode": (1, 5, None, (9, 10)),
+            "bedmethyl_modkit": (1, 5, 3, (9, 11)), "biscuit": (1, None, None, (3, 4))}
+
+
+def _blocks(src, fmt: str, skip: int, tabs: bool):
+    """The file in blocks of a few hundred thousand lines: chromosome (codes, names), position, strand is −, context
+    (codes, names) and the two number columns. A whole genome has over 40 million lines (both strands of 20 million
+    CpGs), far too many to hold as text."""
+    pos, strand, ctx, nums = _COLUMNS[fmt]
+    text = [c for c in (0, strand, ctx) if c is not None]
+
+    def out(codes, names, get):
+        minus = None
+        if strand is not None:
+            k, u = get(strand)
+            minus = np.isin(k, [i for i, x in enumerate(u) if x == "-"])
+        return (codes, names, np.asarray(get(pos)), minus, get(ctx) if ctx is not None else None,
+                *(np.asarray(get(c)) for c in nums))
+
+    if tabs:
+        import pyarrow as pa
+        import pyarrow.csv as pc
+
+        words = pa.dictionary(pa.int32(), pa.string())
+        types = {f"f{c}": words for c in text} | {f"f{pos}": pa.int64()} | {f"f{c}": pa.float64() for c in nums}
+        started = False
+        try:
+            with _open_binary(src) as f:
+                r = pc.open_csv(f, pc.ReadOptions(autogenerate_column_names=True, skip_rows=skip, block_size=1 << 24),
+                                pc.ParseOptions(delimiter="\t", quote_char=False),
+                                pc.ConvertOptions(include_columns=list(types), column_types=types))
+                for t in r:
+                    def get(c, t=t):
+                        x = t.column(f"f{c}")
+                        if c in text:
+                            return x.indices.to_numpy(zero_copy_only=False), x.dictionary.to_pylist()
+                        return x.to_numpy(zero_copy_only=False)
+                    codes, names = get(0)
+                    started = True
+                    yield out(codes, names, get)
+            return
+        except pa.ArrowInvalid:
+            if started:  # a line of another shape far into the file
+                raise InputError("A line of this file does not fit its format (is the file complete?).") from None
+    with _open_binary(src) as f:
+        for d in pd.read_csv(f, sep="\t" if tabs else r"\s+", header=None, comment="#", skiprows=skip,
+                             usecols=[*text, pos, *nums], dtype=dict.fromkeys(text, str), chunksize=500_000):
+            def get(c, d=d):
+                return pd.factorize(d[c]) if c in text else d[c].to_numpy(float)
+            codes, names = get(0)
+            yield out(codes, names, get)
+
+
 def read_calls(src, name: str = "", mark: str = "total") -> Calls:
     """Read one sample's methylation calls (format detected from the content)."""
     with _open_text(src) as fh:
@@ -168,90 +227,94 @@ def read_calls(src, name: str = "", mark: str = "total") -> Calls:
         if not fmt:
             raise InputError(f"{name or 'This file'} doesn't look like methylation calls. Expected a Bismark "
                              "coverage or CpG report, a MethylDackel bedGraph, a bedMethyl or a Biscuit file.")
-        skip = sum(1 for h in head if h.startswith(("track", "#", "browser")))
-        fh2 = io.StringIO("".join(head[skip:]) + fh.read())
-    df = pd.read_csv(fh2, sep="\t" if "\t" in head[skip] else r"\s+", header=None, comment="#", dtype={0: str},
-                     low_memory=False)
-    chh = None
-    strand = None
-    if fmt == "bismark_cov":
-        pos = df[1].to_numpy(np.int64) - 1
-        meth, cov = df[4].to_numpy(np.int64), (df[4] + df[5]).to_numpy(np.int64)
-    elif fmt == "cpg_report":
-        ctx = df[5].astype(str)
-        h = ctx == "CHH"
-        if h.any():
-            chh = (int(df.loc[h, 3].sum()), int((df.loc[h, 3] + df.loc[h, 4]).sum()))
-        df = df[ctx == "CG"]
-        pos = df[1].to_numpy(np.int64) - 1
-        meth, cov = df[3].to_numpy(np.int64), (df[3] + df[4]).to_numpy(np.int64)
-        strand = df[2].astype(str).to_numpy()
-    elif fmt == "methyldackel":
-        pos = df[1].to_numpy(np.int64)
-        meth, cov = df[4].to_numpy(np.int64), (df[4] + df[5]).to_numpy(np.int64)
-    elif fmt == "bedmethyl_encode":
-        pos = df[1].to_numpy(np.int64)
-        cov = df[9].to_numpy(np.int64)
-        meth = np.rint(cov * df[10].to_numpy(float) / 100).astype(np.int64)
-        strand = df[5].astype(str).to_numpy()
-    elif fmt == "bedmethyl_modkit":
-        code = df[3].astype(str)
-        want = "h" if mark == "5hmC" else "m"
-        if (code == want).any():
-            df = df[code == want]
-        elif mark == "total" and code.isin(["m", "h"]).any():  # 5mC + 5hmC from both rows
-            df = df[code.isin(["m", "h"])].groupby([0, 1, 5], as_index=False).agg({9: "max", 11: "sum"})
-        pos = df[1].to_numpy(np.int64)
-        cov = df[9].to_numpy(np.int64)
-        meth = df[11].to_numpy(np.int64)
-        strand = df[5].astype(str).to_numpy()
-    else:  # biscuit
-        pos = df[1].to_numpy(np.int64)
-        cov = df[4].to_numpy(np.int64)
-        meth = np.rint(cov * df[3].to_numpy(float)).astype(np.int64)
-    chrom = df[0].astype(str).to_numpy()
-    if strand is not None:  # the G of a CpG on the - strand is one base after the + C
-        pos = np.where(strand == "-", pos - 1, pos)
-    keep = cov > 0
-    chrom, pos, meth, cov = chrom[keep], pos[keep], meth[keep], cov[keep]
-    # spike-in contigs out of the genome, into the QC
-    spikes = {}
-    is_spike = np.zeros(len(chrom), dtype=bool)
-    uniq = pd.unique(chrom)
+    skip = sum(1 for h in head if h.startswith(("track", "#", "browser")))
+    contigs: dict[str, int] = {}
+    parts, chh = [], [0, 0]
+    for codes, names, pos, minus, ctx, x, y in _blocks(src, fmt, skip, "\t" in head[skip]):
+        lut = np.array([contigs.setdefault(str(n), len(contigs)) for n in names] or [0], dtype=np.int64)
+        code = lut[codes]
+        keep = np.ones(len(pos), dtype=bool)
+        kind = np.zeros(len(pos), dtype=np.int8)
+        if fmt in ("bismark_cov", "methyldackel"):
+            meth, cov = x, x + y
+        elif fmt == "cpg_report":
+            meth, cov = x, x + y
+            k, u = ctx
+            h = np.isin(k, [i for i, v in enumerate(u) if v == "CHH"])
+            chh = [chh[0] + int(meth[h].sum()), chh[1] + int(cov[h].sum())]
+            keep = np.isin(k, [i for i, v in enumerate(u) if v == "CG"])
+        elif fmt == "bedmethyl_encode":
+            cov, meth = x, np.rint(x * y / 100)
+        elif fmt == "bedmethyl_modkit":
+            cov, meth = x, y
+            k, u = ctx
+            kind = np.array([{"m": 1, "h": 2}.get(v, 0) for v in u] or [0], dtype=np.int8)[k]
+        else:  # biscuit
+            cov, meth = y, np.rint(y * x)
+        pos = pos.astype(np.int64) - (1 if fmt in ("bismark_cov", "cpg_report") else 0)
+        if minus is not None:  # the G of a CpG on the - strand is one base after the + C
+            pos = np.where(minus, pos - 1, pos)
+        keep &= cov > 0
+        parts.append((code[keep] << 32 | pos[keep], meth[keep].astype(np.int32), cov[keep].astype(np.int32), kind[keep],
+                      minus[keep] if fmt == "bedmethyl_modkit" and minus is not None else None))
+    if not parts:
+        raise InputError(f"{name or 'This file'} is empty.")
+    key, meth, cov, kind = (np.concatenate([p[i] for p in parts]) for i in range(4))
+    minus = np.concatenate([p[4] for p in parts]) if parts[0][4] is not None else None
+    del parts
+    if fmt == "bedmethyl_modkit" and kind.any():
+        want = {"5hmC": (2,), "5mC": (1,)}.get(mark, (1, 2))  # total: 5mC and 5hmC rows of the same reads
+        if np.isin(want, kind).any():
+            k = np.isin(kind, want)
+            key, meth, cov, minus = key[k], meth[k], cov[k], minus[k]
+        if len(want) == 2:
+            order = np.lexsort((minus, key))
+            key, meth, cov, minus = key[order], meth[order], cov[order], minus[order]
+            st = np.flatnonzero(np.r_[True, (key[1:] != key[:-1]) | (minus[1:] != minus[:-1])]) if len(key) else []
+            if len(st):
+                key, meth, cov = key[st], np.add.reduceat(meth, st), np.maximum.reduceat(cov, st)
+    # spike-in contigs out of the genome, into the QC; chromosomes in natural order (chr1, chr2 … chr10)
+    spikes, code = {}, key >> 32
+    drop = np.zeros(len(key), dtype=bool)
     for sp, (pat, _exp) in SPIKES.items():
-        hit = [c for c in uniq if pat.search(c)]
+        hit = [i for c, i in contigs.items() if pat.search(c)]
         if hit:
-            m = np.isin(chrom, hit)
-            spikes[sp] = (int(meth[m].sum()), int(cov[m].sum()))
-            is_spike |= m
-    if is_spike.any():
-        chrom, pos, meth, cov = chrom[~is_spike], pos[~is_spike], meth[~is_spike], cov[~is_spike]
-    chrom, pos, meth, cov = _merge_strands(chrom, pos, meth, cov, stranded=strand is not None)
-    return Calls(chrom, pos, meth.astype(np.int32), cov.astype(np.int32), fmt, spikes, chh)
+            m = np.isin(code, hit)
+            if m.any():
+                spikes[sp] = (int(meth[m].sum()), int(cov[m].sum()))
+                drop |= m
+    if drop.any():
+        key, meth, cov, code = key[~drop], meth[~drop], cov[~drop], code[~drop]
+    present = np.flatnonzero(np.bincount(code, minlength=len(contigs))) if len(code) else []
+    by_code = {i: c for c, i in contigs.items()}
+    cats = sorted((by_code[int(i)] for i in present), key=_chrom_key)
+    lut = np.zeros(len(contigs), dtype=np.int64)
+    for i, c in enumerate(cats):
+        lut[contigs[c]] = i
+    key = lut[code] << 32 | (key & 0xFFFFFFFF)
+    key, meth, cov = _merge_strands(key, meth, cov, stranded=_COLUMNS[fmt][1] is not None)
+    chrom = pd.Categorical.from_codes((key >> 32).astype(np.int16), categories=cats)
+    return Calls(chrom, key & 0xFFFFFFFF, meth, cov, fmt, spikes, tuple(chh) if chh[1] else None)
 
 
-def _merge_strands(chrom, pos, meth, cov, stranded: bool):
-    """One site per CpG. Unstranded files list the two Cs of a CpG at p and p+1: pair them left to right."""
-    order = np.lexsort((pos, chrom))
-    chrom, pos, meth, cov = chrom[order], pos[order], meth[order], cov[order]
-    if not stranded and len(pos) > 1:
-        same = (chrom[1:] == chrom[:-1]) & (pos[1:] == pos[:-1] + 1)
-        # greedy pairing: a site is a "second" C only if the previous one is a first C
-        second = np.zeros(len(pos), dtype=bool)
-        idx = np.flatnonzero(same) + 1
-        last = -2
-        for i in idx:
-            if i - 1 != last:
-                second[i] = True
-                last = i
-        pos = np.where(second, pos - 1, pos)
-    key = pd.MultiIndex.from_arrays([chrom, pos])
-    if key.has_duplicates:
-        g = pd.DataFrame({"m": meth, "n": cov}, index=key).groupby(level=[0, 1], sort=False).sum()
-        chrom = g.index.get_level_values(0).to_numpy()
-        pos = g.index.get_level_values(1).to_numpy(np.int64)
-        meth, cov = g["m"].to_numpy(), g["n"].to_numpy()
-    return chrom, pos, meth, cov
+def _merge_strands(key: np.ndarray, meth: np.ndarray, cov: np.ndarray, stranded: bool):
+    """One site per CpG (``key``: chromosome code and position in one number). Unstranded files list the two Cs of a
+    CpG at p and p+1: pair them left to right."""
+    if len(key) < 2:
+        return key, meth, cov
+    if (key[1:] < key[:-1]).any():
+        order = np.argsort(key, kind="stable")
+        key, meth, cov = key[order], meth[order], cov[order]
+    if not stranded:
+        # in a run of positions one apart, every second one is the other strand of the site before it
+        idx = np.arange(len(key))
+        first = np.r_[True, key[1:] != key[:-1] + 1]
+        second = (idx - np.maximum.accumulate(np.where(first, idx, 0))) % 2 == 1
+        key = np.where(second, key - 1, key)
+    st = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+    if len(st) < len(key):
+        key, meth, cov = key[st], np.add.reduceat(meth, st), np.add.reduceat(cov, st)
+    return key, meth, cov
 
 
 def read_mbias(src) -> pd.DataFrame | None:
@@ -274,25 +337,29 @@ def read_mbias(src) -> pd.DataFrame | None:
 
 def combine(calls: dict[str, Calls]) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     """CpGs covered in any sample, and CpG x sample methylated / total read matrices."""
-    keys = [pd.MultiIndex.from_arrays([c.chrom, c.pos]) for c in calls.values()]
-    allk = keys[0]
-    for k in keys[1:]:
-        allk = allk.union(k)
-    allk = allk.sort_values()
-    n = len(allk)
-    M = np.zeros((n, len(calls)), dtype=np.int32)
-    N = np.zeros((n, len(calls)), dtype=np.int32)
-    for j, (k, c) in enumerate(zip(keys, calls.values(), strict=True)):
-        idx = allk.get_indexer(k)
+    chroms = {s: c.chrom if isinstance(c.chrom, pd.Categorical) else pd.Categorical(c.chrom) for s, c in calls.items()}
+    cats = sorted({str(x) for c in chroms.values() for x in c.categories}, key=_chrom_key)
+    where = {c: i for i, c in enumerate(cats)}
+
+    def keys(s: str) -> np.ndarray:
+        lut = np.array([where[str(x)] for x in chroms[s].categories] or [0], dtype=np.int64)
+        return lut[chroms[s].codes] << 32 | calls[s].pos
+
+    allk = np.array([], dtype=np.int64)
+    for s in calls:
+        k = keys(s)
+        both = np.concatenate([allk, k])
+        both.sort(kind="stable")  # two sorted runs: merged in one pass
+        allk = both[np.r_[True, both[1:] != both[:-1]]]
+    M = np.zeros((len(allk), len(calls)), dtype=np.int32)
+    N = np.zeros((len(allk), len(calls)), dtype=np.int32)
+    for j, (s, c) in enumerate(calls.items()):
+        idx = np.searchsorted(allk, keys(s))
         M[idx, j] = c.meth
         N[idx, j] = c.cov
-    cpg = pd.DataFrame({"chrom": pd.Categorical(allk.get_level_values(0).astype(str)),
-                        "pos": allk.get_level_values(1).to_numpy(np.int64)})
-    # chromosomes in natural order (chr1, chr2 … chr10)
-    cats = sorted(cpg["chrom"].cat.categories, key=_chrom_key)
-    cpg["chrom"] = cpg["chrom"].cat.reorder_categories(cats)
-    order = np.lexsort((cpg["pos"].to_numpy(), cpg["chrom"].cat.codes.to_numpy()))
-    return cpg.iloc[order].reset_index(drop=True), M[order], N[order]
+    cpg = pd.DataFrame({"chrom": pd.Categorical.from_codes((allk >> 32).astype(np.int16), categories=cats),
+                        "pos": allk & 0xFFFFFFFF})
+    return cpg, M, N
 
 
 def _chrom_key(c: str):
@@ -511,12 +578,11 @@ def measured_windows(md: MethData, samples: list[str], min_frac: float = 0.5, mi
 
 def tiles(md: MethData, size: int = 1000, min_cpg: int = 3) -> pd.DataFrame:
     """Windows of ``size`` bp along the covered genome with at least ``min_cpg`` CpGs."""
-    pos = md.cpg["pos"].to_numpy(np.int64)
-    b = pos // size
-    t = pd.DataFrame({"chrom": md.cpg["chrom"].astype(str).to_numpy(), "bin": b})
-    g = t.groupby(["chrom", "bin"], sort=False).size()
-    g = g[g >= min_cpg]
-    out = pd.DataFrame({"chrom": g.index.get_level_values(0), "start": g.index.get_level_values(1) * size})
+    b = md.cpg["pos"].to_numpy(np.int64) // size
+    c = md.cpg["chrom"].cat.codes.to_numpy()
+    st = np.flatnonzero(np.r_[True, (b[1:] != b[:-1]) | (c[1:] != c[:-1])]) if len(b) else np.array([], int)
+    st = st[np.diff(np.r_[st, len(b)]) >= min_cpg]  # the rows are sorted, so a window is one run of them
+    out = pd.DataFrame({"chrom": md.cpg["chrom"].cat.categories.astype(str).to_numpy()[c[st]], "start": b[st] * size})
     out["end"] = out["start"] + size
     out.index = out["chrom"] + ":" + out["start"].astype(str) + "-" + out["end"].astype(str)
     return out

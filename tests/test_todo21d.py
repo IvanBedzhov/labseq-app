@@ -661,3 +661,51 @@ def test_row_notes_name_unreliable_genes():
     n = trust.row_notes(run_de(c, s, DESettings("group", "a", "b", min_count=1, shrink=False)))
     assert n["p0"] == "only detected in b" and n["p1"].startswith("few reads") and n["p2"] == "one b sample stands out"
     assert (n.drop(["p0", "p1", "p2"]) == "").all()
+
+
+def test_methylation_files_read_in_blocks(tmp_path):
+    """Both strands merged in runs, spike-ins and other contexts apart, chromosomes in natural order, uploads."""
+    import gzip
+    import io
+
+    from labseq.core import methylation as ME
+
+    cov = "chr10\t11\t11\t50\t1\t1\nchr10\t12\t12\t100\t2\t0\nchr10\t13\t13\t0\t0\t3\nchr2\t5\t5\t100\t4\t0\nlambda\t7\t7\t0\t0\t9\n"
+    p = tmp_path / "a.cov.gz"
+    p.write_bytes(gzip.compress(cov.encode()))
+    for src in (str(p), io.BytesIO(p.read_bytes()), io.BytesIO(cov.encode())):
+        c = ME.read_calls(src)
+        assert list(c.chrom) == ["chr2", "chr10", "chr10"] and list(c.pos) == [4, 10, 12]
+        assert list(c.meth) == [4, 3, 0] and list(c.cov) == [4, 4, 3] and c.spikes == {"lambda": (0, 9)}
+    spaced = tmp_path / "b.cov"
+    spaced.write_text(cov.replace("\t", " "))
+    assert list(ME.read_calls(spaced).pos) == [4, 10, 12]
+    # the same CpGs in two samples with other chromosome sets
+    d = ME.read_calls(io.BytesIO(b"chr1\t3\t3\t100\t5\t0\nchr10\t13\t13\t100\t7\t0\n"))
+    cpg, M, N = ME.combine({"a": c, "d": d})
+    assert list(cpg["chrom"].astype(str)) == ["chr1", "chr2", "chr10", "chr10"]
+    assert N.tolist() == [[0, 5], [4, 0], [4, 0], [3, 7]] and M[3].tolist() == [0, 7]
+
+
+def test_modkit_total_adds_5mc_and_5hmc(tmp_path):
+    from labseq.core import methylation as ME
+
+    def row(pos, code, strand, n, k):
+        return "\t".join(map(str, ["chr1", pos, pos + 1, code, n, strand, pos, pos + 1, "255,0,0", n, 100 * k / n, k,
+                                   n - k, 0, 0, 0, 0, 0]))
+
+    p = tmp_path / "s.bed"
+    p.write_text("\n".join([row(10, "m", "+", 10, 6), row(10, "h", "+", 10, 2), row(11, "m", "-", 8, 4),
+                            row(11, "h", "-", 8, 0)]) + "\n")
+    for mark, k in (("total", 12), ("5mC", 10), ("5hmC", 2)):
+        c = ME.read_calls(p, mark=mark)
+        assert (list(c.pos), list(c.meth), list(c.cov)) == ([10], [k], [18]), mark
+
+
+def test_crowded_plots_draw_a_part():
+    from labseq import plots as P
+
+    d = pd.DataFrame({"pvalue": np.random.default_rng(0).random(5000)}, index=[f"r{i}" for i in range(5000)])
+    t = P.thin(d, 400)
+    assert len(t) == 400 and set(d["pvalue"].nsmallest(100).index) <= set(t.index)
+    assert P.thin(d) is d
