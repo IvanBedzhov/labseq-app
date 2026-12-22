@@ -123,7 +123,7 @@ class ScDE(Module):
         if not r.results:
             return
         n = r.per_type()
-        SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]]), lambda: S.de_summary(n[["up", "down"]]), section=SECTION,
+        SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], title="Significant genes per cell type"), lambda: S.de_summary(n[["up", "down"]][::-1], title="Significant genes per cell type"), section=SECTION,
                   title="Changed genes per cell type", caption=f"Adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
                   "with more cells has more power, so more changed genes does not mean a stronger effect.")
         names = ["One cell type", "Across cell types", "All tables"]

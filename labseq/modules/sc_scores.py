@@ -148,10 +148,22 @@ class ScScores(Module):
         if t.empty:
             ui.note("No cell type has enough cells in two replicates per condition.")
             return
-        kw = dict(title=f"Scores, {sd.target} against {sd.reference}", cbar="difference", text=star, cluster_rows=True)
+        every = st.toggle("Colour the changes that are not significant too", False, key="scs_all_ns", help="They can look strong and still come from "
+                          "one unusual replicate.")
+        sig = star.eq("*")
+        if not every and not sig.to_numpy().any():
+            ui.note(f"{t.shape[0]} scores were tested in {t.shape[1]} cell types; none differs significantly between {sd.reference} and {sd.target}.")
+            return
+        t, _ = P.heat_order(t, None, True, False)
+        star, n_all = star.loc[t.index], len(t)
+        if not every:
+            keep = sig.loc[t.index].any(axis=1)
+            t, star = t.where(sig.loc[t.index])[keep], star[keep]
+        kw = dict(title=f"Scores, {sd.target} against {sd.reference}", cbar="times chance", text=star, cluster_rows=False)
         SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), section=SECTION, title="All ready-made scores",
                   caption="Colour: difference between the conditions, in units of what random gene sets of the same size and expression show (about -2 to 2 is "
-                          "chance). * adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. The liver genes are a "
+                          "chance). " + ("" if every else f"White: not significant; {n_all - len(t)} of the {n_all} scores tested are significant in no cell type and "
+                          "are left out. ") + "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. The liver genes are a "
                           "control and should show nothing.")
 
     # ------------------------------------------------------------------ own genes

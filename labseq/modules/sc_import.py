@@ -216,7 +216,7 @@ class ScImport(Module):
         new = ed.set_index("sample").drop(columns="counts per cell", errors="ignore").rename(columns={"condition": "group"}).fillna("")
         new = new[[x for x in new if x in ("group", "cells") or (new[x].astype(str) != "").any()]]
         same = new.astype(str).equals(sd.samples.fillna("").astype(str)) and (ref, tgt) == (sd.reference, sd.target)
-        if c[2].button("Save", key=f"{k}_save", type="primary", disabled=same, width="stretch", icon=":material/save:"):
+        if c[2].button("Save", key=f"{k}_save", type="secondary" if same else "primary", disabled=same, width="stretch", icon=":material/save:"):
             sd.reference, sd.target = ref, tgt or ""
             C.set_samples(sd, new)
             st.toast("Saved. Results made before are kept; run them again to use the new table.")

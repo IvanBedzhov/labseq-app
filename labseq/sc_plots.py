@@ -81,7 +81,7 @@ def _umap_frame(panels, xy, title, axes, numbers, right: int):
     nr, nc = _grid(len(panels))
     fig = make_subplots(rows=nr, cols=nc, subplot_titles=[f"{t} ({len(i):,} cells)" if t else "" for t, i in panels]
                         if len(panels) > 1 else None, horizontal_spacing=0.05, vertical_spacing=0.12 if nr > 1 else 0)
-    fig = _layout(fig, title, height=(430 if nc > 1 else 560) * nr + 60)
+    fig = _layout(fig, title, height=(270 if nc > 2 else 330 if nc > 1 else 430) * nr + 60)
     lo, hi = _ranges(xy)
     for k in range(len(panels)):
         r, c = k // nc + 1, k % nc + 1
@@ -135,6 +135,10 @@ def umap_groups(xy: np.ndarray, labels, colors: dict[str, str], *, panel=None, p
             fig.add_trace(go.Scattergl(x=[None], y=[None], mode="markers", name=v, marker=dict(size=10, color=cmap[v])),
                           row=1, col=1)
     fig.update_layout(legend=dict(title=legend, itemsizing="constant", itemclick=False, itemdoubleclick=False))
+    if nc > 1:  # below the maps, so that they get the whole width
+        extra = 34 + 22 * int(np.ceil(sum(v in have for v in colors) / 4))
+        fig.update_layout(height=fig.layout.height + extra, margin_b=extra + 50,
+                          legend=dict(title=None, orientation="h", yref="container", y=0.01, yanchor="bottom", x=0, xanchor="left"))
     return fig
 
 
@@ -193,9 +197,12 @@ def umap_values(xy: np.ndarray, values: np.ndarray, *, panel=None, panel_order=N
 @ST.styled("singlecell", after=_tag)
 def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str = "Mean expression", center: bool = False,
             scale: str = "red") -> go.Figure:
-    """Genes (columns) x groups (rows): colour = mean expression, dot area = percent of cells with the gene."""
+    """Genes (columns; many genes: rows) x groups: colour = mean expression, dot area = percent of cells with the gene."""
     g, t = list(mean.columns), list(mean.index)
     x, y = np.meshgrid(np.arange(len(g)), np.arange(len(t)))
+    tall = _genes_on_rows(mean)
+    if tall:
+        x, y = y, x
     v, p = mean.to_numpy(dtype=float).ravel(), pct.to_numpy(dtype=float).ravel()
     lo, hi = _limits(v, center, 100)
     fig = go.Figure(go.Scatter(
@@ -207,12 +214,19 @@ def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str 
     for q in (20, 50, 100):
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{q} %", marker=dict(size=float(_dot_px(np.array([q]))[0]),
                                                                                               color="#8a8f98")))
-    fig = _layout(fig, title, height=max(330, 34 * len(t) + 170))
-    fig.update_xaxes(tickvals=list(range(len(g))), ticktext=g, tickangle=-60 if len(g) > 8 else 0, range=[-0.6, len(g) - 0.4])
-    fig.update_yaxes(tickvals=list(range(len(t))), ticktext=t, range=[len(t) - 0.4, -0.6])
+    across, down = (t, g) if tall else (g, t)
+    fig = _layout(fig, title, height=max(330, (24 if tall else 34) * len(down) + 170))
+    fig.update_xaxes(tickvals=list(range(len(across))), ticktext=across, tickangle=-45 if tall else -60 if len(g) > 8 else 0,
+                     range=[-0.6, len(across) - 0.4])
+    fig.update_yaxes(tickvals=list(range(len(down))), ticktext=down, range=[len(down) - 0.4, -0.6])
     fig.update_layout(legend=dict(title="Cells with<br>the gene", x=1.02, y=0.3, yanchor="top", itemsizing="trace"), margin=dict(r=120, l=20))
     fig.update_yaxes(automargin=True)
     return fig
+
+
+def _genes_on_rows(mean: pd.DataFrame) -> bool:
+    """More than 16 genes would crowd the x axis."""
+    return mean.shape[1] > max(16, mean.shape[0])
 
 
 def _dot_px(p: np.ndarray, full: float = 22.0) -> np.ndarray:
@@ -386,7 +400,7 @@ def s_umap_groups(xy, labels, colors, *, panel=None, panel_order=None, title="",
                 at = ix[labels[ix] == v]
                 if len(at) and (not pick or v in pick):
                     x, y = _middle(xy[at])
-                    a.text(x, y, v, ha="center", va="center", fontsize=S._label_fs() * 0.9, fontweight="bold",
+                    a.text(x, y, v, ha="center", va="center", fontsize=S._label_fs() * (0.9 if len(panels) == 1 else 0.75), fontweight="bold",
                            path_effects=[patheffects.withStroke(linewidth=2, foreground="white")])
     have = [v for v in colors if v in set(labels)]
     axs[min(_grid(len(panels))[1], len(panels)) - 1].legend(
@@ -434,15 +448,19 @@ def _solid(cb) -> None:
 @ST.styled("singlecell", after=S._finish)
 def s_dotplot(mean, pct, *, title="", bar="Mean expression", center=False, scale="red"):
     g, t = list(mean.columns), list(mean.index)
-    fig, ax = S._subplots((1.9 + 0.27 * len(g) + 1.2, 1.1 + 0.27 * len(t)))
+    tall = _genes_on_rows(mean)
+    across, down = (t, g) if tall else (g, t)
+    fig, ax = S._subplots((1.9 + 0.27 * len(across) + 1.2, 1.1 + (0.21 if tall else 0.27) * len(down)))
     x, y = np.meshgrid(np.arange(len(g)), np.arange(len(t)))
+    if tall:
+        x, y = y, x
     v, p = mean.to_numpy(dtype=float).ravel(), pct.to_numpy(dtype=float).ravel()
     lo, hi = _limits(v, center, 100)
     area = lambda q: (_dot_px(np.asarray(q, dtype=float)) * 0.5) ** 2  # noqa: E731
     im = ax.scatter(x.ravel(), y.ravel(), s=area(p), c=v, vmin=lo, vmax=hi, cmap=_s_cmap(scale, center), edgecolor="#777777", linewidth=0.3)
-    ax.set(xlim=(-0.6, len(g) - 0.4), ylim=(len(t) - 0.4, -0.6))
-    ax.set_xticks(range(len(g)), g, rotation=60, ha="right", rotation_mode="anchor", fontstyle="italic")
-    ax.set_yticks(range(len(t)), t)
+    ax.set(xlim=(-0.6, len(across) - 0.4), ylim=(len(down) - 0.4, -0.6))
+    ax.set_xticks(range(len(across)), across, rotation=45 if tall else 60, ha="right", rotation_mode="anchor", fontstyle="normal" if tall else "italic")
+    ax.set_yticks(range(len(down)), down, fontstyle="italic" if tall else "normal")
     fig.colorbar(im, ax=ax, shrink=0.6, pad=0.02, label=bar, anchor=(0, 1.0))
     h = [ax.scatter([], [], s=float(area([q])[0]), color="#8a8f98", label=f"{q} %") for q in (20, 50, 100)]
     ax.legend(handles=h, title="Cells with the gene", loc="lower left", bbox_to_anchor=(0, 1.0), ncols=3, frameon=False,
@@ -483,7 +501,8 @@ def s_violin(cells, reps, groups, conds, colors, *, title="", ylab="Expression (
                 ax.text(i, 0.01, "too few\ncells", transform=ax.get_xaxis_transform(), ha="center", va="bottom", color="#777777",
                         fontsize=S._label_fs() * 0.8)
     _s_groups(ax, groups)
-    ax.set_ylim(bottom=min(0, float(cells["value"].min()) if len(cells) else 0))
+    low = float(cells["value"].min()) if len(cells) else 0.0
+    ax.set_ylim(bottom=low - 0.04 * (ax.get_ylim()[1] - low) if low < 0 else 0)
     ax.set_ylabel(ylab)
     _s_legend(ax, conds, colors)
     S._title(ax, title)

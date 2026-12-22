@@ -152,6 +152,8 @@ def main() -> None:
         if assay != "rna" and not ws.datasets(assay):
             continue
         for m in mods:
+            if assay == "scrna" and m.id in ("transposons", "integrate"):  # bulk pages
+                continue
             if not (assay in m.assays or m.id in ("gene_lists",)) or m.id in SKIP:
                 continue
             mod = m.__module__.split(".")[-1]
@@ -284,6 +286,7 @@ def main() -> None:
         """All ready-made scores, pasted genes and the bulk result."""
         at = page(ws, "sc_scores", "scrna").run()
         at.toggle(key="scs_all").set_value(True).run()
+        at.toggle(key="scs_all_ns").set_value(True).run()
         return at
 
     def sc_panels():

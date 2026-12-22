@@ -115,8 +115,8 @@ def test_nothing_is_found_where_nothing_was_changed(null):
 
 def test_ko_check_shares_and_cell_cycle(sim, sd, m):
     pb = A.pseudobulk(sd)
-    t, _ = A.ko_check(sd, pb, m, "Eomes")
-    assert "lost" in " ".join(t[t["celltype"] == "Primitive streak"].astype(str).to_numpy().ravel())
+    _, t = A.ko_check(sd, pb, m, "Eomes")
+    assert "lost" in " ".join(t.loc["Primitive streak"].astype(str))
     s = A.share_test(A.composition(pb.cells), sd.groups(), "WT", "KO")
     assert s.loc["Nascent mesoderm", "padj"] < 0.05 and s.loc["Visceral endoderm", "padj"] > 0.05
     cc = A.cell_cycle(sd, avg(sd, m))
@@ -391,3 +391,31 @@ def test_no_counts_and_no_replicates_give_notes_not_errors(ws, tmp_path):
     ws.place(C.load(C.scan(p)), True)
     for m in ("sc_import", "sc_umap", "sc_celltypes", "sc_genes", "sc_composition", "sc_de", "sc_scores", "sc_results"):
         run(m)
+
+
+def test_gene_stays_selected_between_pages(ws):
+    from streamlit.testing.v1 import AppTest
+
+    both = PAGE.format(m="sc_genes").replace("ui.safe_render", '''
+from labseq.modules.sc_de import MODULE as DE
+import streamlit as st
+st.checkbox("de", key="_de")
+ui.remember_widgets(True)
+ui.safe_render''').replace("ui.safe_render(MODULE, ws)", 'ui.safe_render(DE if st.session_state["_de"] else MODULE, ws)\nui.remember_widgets(False)')
+    at = AppTest.from_string(both, default_timeout=300).run()
+    box = lambda: next(t for t in at.text_input if (t.key or "").startswith("scgene_"))  # noqa: E731
+    assert box().value == "Eomes"
+    box().set_value("Mesp1").run()
+    at.checkbox(key="_de").check().run()
+    assert not at.exception and box().value == "Mesp1"
+    box().set_value("Sox17").run()
+    at.checkbox(key="_de").uncheck().run()
+    assert box().value == "Sox17"
+    box().set_value("").run()
+    assert not at.exception and any("Type the name" in i.value for i in at.info)
+
+
+def test_markers_shown_are_specific(sd, m):
+    mk = A.markers(sd, m)
+    top = A.top_markers(mk, "Nascent mesoderm", 4)
+    assert (mk[mk["celltype"] == "Nascent mesoderm"].loc[top, "pct_rest"] < 50).all() and len(top) == 4

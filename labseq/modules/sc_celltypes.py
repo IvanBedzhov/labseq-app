@@ -53,13 +53,14 @@ class ScCelltypes(Module):
             scaled = st.toggle("Compare within each gene", False, key=f"{k}_z", help="Colours show how far a type is above or below the average of "
                                "that gene (z-score). Off: the mean expression itself, on one scale for all genes.")
         use = show or types
-        ids = list(dict.fromkeys(g for t in use for g in mk.index[(mk["celltype"] == t)][:top]))
+        ids = list(dict.fromkeys(g for t in use for g in A.top_markers(mk, t, top)))
         with plot:
             if ids:
                 a = dot_values(m, ids, sd.gene_names, use, scaled)
                 kw = dict(title="Top markers", bar="z-score" if scaled else "Mean expression", center=scaled)
                 SU.figure(ws, "markers", SP.dotplot(*a, **kw), lambda: SP.s_dotplot(*a, **kw), title="Marker genes per cell type",
-                          caption="Dot size: percent of cells in which the gene was seen. Colour: mean of all cells of the type (log, normalised).")
+                          caption="Dot size: percent of cells in which the gene was seen. Colour: mean of all cells of the type (log, normalised). "
+                          "Genes that are on in most other cells too come last.")
         t = st.selectbox("Markers of", types, key="scm_type")
         d = mk[mk["celltype"] == t]
         near = d.head(30)["next_best"].value_counts()

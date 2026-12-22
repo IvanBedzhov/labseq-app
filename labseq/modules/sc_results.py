@@ -88,7 +88,7 @@ class ScResults(Module):
         t = table(f)
         with st.expander("As a table", icon=":material/table_rows:"):
             st.dataframe(t, hide_index=True, width="stretch")
-        c = st.columns([1, 1, 3])
+        c = st.columns([2, 2, 3])
         with c[0]:
             ui.table_download(t, "main findings", "scr_dl", index=False)
         k = SU.key(ws, "findings")

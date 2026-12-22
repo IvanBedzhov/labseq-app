@@ -39,7 +39,7 @@ class ScUmap(Module):
             if by not in numbers:
                 pick = st.multiselect("Highlight", sd.levels(by), key=f"{k}_hl_{ui.slug(by)}", placeholder="All in colour",
                                       help="The others turn grey.")
-                names_on = st.toggle("Names on the map", by == "celltype", key=f"{k}_names_{ui.slug(by)}")
+                names_on = st.toggle("Names on the map", by == "celltype" and not m["by"], key=f"{k}_names_{ui.slug(by)}{'_split' if m['by'] else ''}")
         ix, xy, extra = SU.map_cells(sd, m, mask)
         title = NAMES.get(by, by)
         with plot:

@@ -150,6 +150,7 @@ GLOSSARY: dict[str, str] = {
                  'methylation and go up, etc.',
     'stat': 'Test statistic (Wald z, likelihood-ratio chi-square, or moderated t for limma).',
     'subfamily': 'Finer transposable element group within a family (e.g. L1Md_T within L1); differ in age.',
+    't-SNE': 'Older kind of cell map, like UMAP: neighbours are meaningful, distances between groups are not.',
     'TAB-seq': 'TET-assisted bisulfite sequencing: reads 5hmC only (like E5hmC-seq).',
     'TE': 'Transposable element: DNA that can (or once could) copy itself to new places; about 40 % of the '
           'mouse genome.',
@@ -175,7 +176,7 @@ GLOSSARY: dict[str, str] = {
 }
 
 # abbreviations the pages print that are common enough to need no entry
-KNOWN = {"RNA", "DNA", "GO", "PNG", "SVG", "PDF", "CSV", "TSV", "BED", "BAM", "GTF", "TIFF", "URL", "ID", "IDS",
+KNOWN = {"SNE", "G0", "G2", "G2M", "RNA", "DNA", "GO", "PNG", "SVG", "PDF", "CSV", "TSV", "BED", "BAM", "GTF", "TIFF", "URL", "ID", "IDS",
          "UMAP", "KO", "WT", "GC", "CPM", "TPM", "PC", "SE", "SD", "HTML", "R", "OK", "QC", "DE", "MB", "KB", "BP",
          "ENCODE", "GEO", "JASPAR", "HOMER", "CTCF", "NRF1", "TF", "TFS", "FASTA", "IGV", "API", "AND", "OR", "NOT",
          "UCSC", "NCBI", "MGI", "HGNC", "MSIGDB", "KEGG", "DOI", "PP", "LFC", "UI", "CPU", "GB", "RAM", "NA", "TSS",

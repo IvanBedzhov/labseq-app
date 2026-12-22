@@ -201,6 +201,14 @@ def _is_genotype(c: str) -> bool:
 # ------------------------------------------------------------------------- marker genes
 
 
+def top_markers(mk: pd.DataFrame, celltype: str, n: int) -> list[str]:
+    """The markers to show for a type: by AUC, first the genes that are rarely seen in the other types (a gene that is on in
+    every cell and only somewhat higher here is a poor marker)."""
+    d = mk[mk["celltype"] == celltype]
+    own = d[d["pct_rest"] < 0.5 * d["pct"]]
+    return list(dict.fromkeys([*own.index, *d.index]))[:n]
+
+
 def markers(sd: SCData, means: TypeMeans, per_type: int = 1000, min_frac: float = 0.1, progress=None) -> pd.DataFrame:
     """Genes that tell each cell type from the rest, one row per cell type and gene.
 
@@ -741,6 +749,11 @@ def _pc(v: float) -> str:
     return f"{v:.1f} %" if v < 10 else f"{v:.0f} %"
 
 
+def _span(v: pd.Series) -> str:
+    a, b = f"{v.min():.0f}", f"{v.max():.0f}"
+    return a if a == b else f"{a} to {b}"
+
+
 def _min_cells(cells: pd.DataFrame, t: str, samples: list[str]) -> int:
     return int(cells.loc[[s for s in samples if s in cells.index], t].min()) if t in cells else 0
 
@@ -758,7 +771,7 @@ def findings(sd: SCData, cells: pd.DataFrame, share: pd.DataFrame | None, cycle:
         for verdict, d in v.groupby("Verdict", sort=False):
             ty = ", ".join(d["Cell type"])
             ok = verdict == "lost"
-            out.append(Finding("KO check", ty, f"{gene} RNA is {verdict} in {sd.target} ({d['left %'].min():.0f} to {d['left %'].max():.0f} % "
+            out.append(Finding("KO check", ty, f"{gene} RNA is {verdict} in {sd.target} ({_span(d['left %'])} % "
                                f"of {sd.reference} left).", "strong" if ok and min(n.values()) >= 3 else "weak",
                                "a knockout can still make RNA, so check the protein" if not ok else "seen in every type listed", "sc_de", 0))
     if de is not None:

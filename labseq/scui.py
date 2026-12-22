@@ -243,6 +243,9 @@ def map_cells(sd: C.SCData, m: dict, mask: np.ndarray) -> tuple[np.ndarray, np.n
     if m["by"]:
         p = sd.column(m["by"]).to_numpy()[ix]
         lv = [v for v in sd.levels(m["by"]) if (p == v).any()]
+        if m["by"] == "sample":  # the control's replicates first
+            g = sd.groups()
+            lv.sort(key=lambda v: (g.get(v) != sd.reference, g.get(v) != sd.target))
         if m["equal"] and lv:
             n = min((p == v).sum() for v in lv)
             rng = np.random.default_rng(0)
@@ -271,11 +274,17 @@ def no_map() -> None:
 
 def gene_box(ws: Workspace, sd: C.SCData, label: str = "Gene", default: str = "", box=st) -> str | None:
     """A gene by name; the last gene is kept on every single-cell page."""
-    wk = f"scgene_{dsid(ws)}"  # one widget name on all pages, so the gene goes with the user
-    if wk not in st.session_state:
-        st.session_state[wk] = default or first_gene(sd)
+    ss = st.session_state
+    shared, wk = f"_scgene_{dsid(ws)}", f"scgene_{dsid(ws)}_{ui.slug(label)}"
+    now = ss.get(shared) or ss.get(wk) or default or first_gene(sd)
+    if wk not in ss or ss.get(f"_seen_{wk}") != now:  # first time here, or the gene was changed on another page
+        ss[wk] = now
     g = box.text_input(label, key=wk, help="Symbol or ID. The gene stays selected on the other single-cell pages.").strip()
-    ids, _ = A.find_genes(sd.gene_names, [g]) if g else ([], [])
+    ss[shared] = ss[f"_seen_{wk}"] = g
+    if not g:
+        ui.note("Type the name of a gene.")
+        return None
+    ids, _ = A.find_genes(sd.gene_names, [g])
     if not ids:
         near = close_names(sd, g)
         ui.note(f"'{g}' is not in this file." + (f" Did you mean {', '.join(near)}?" if near else ""))
