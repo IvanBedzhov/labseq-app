@@ -27,6 +27,7 @@ GLOSSARY: dict[str, str] = {
     'bigWig': 'Indexed file of signal along the genome (coverage); what the genome browser and profiles read.',
     'C57BL/6 × CAST': 'Two mouse strains; crosses give reads that can be told apart by SNPs (for allele-'
                       'specific methylation).',
+    'CC BY 4.0': 'A licence of published data: anyone may use and share it when the source is named.',
     'cell-cycle phase': 'G1, S or G2/M, guessed for every cell from its S and G2/M genes. Rough; resting (G0) cells '
                         'are counted as G1.',
     'CHH / CHG': 'Cytosines outside CpGs (H = A, C or T). Their methylation is near 0 % in most mouse '
@@ -178,7 +179,8 @@ GLOSSARY: dict[str, str] = {
 # abbreviations the pages print that are common enough to need no entry
 KNOWN = {"SNE", "G0", "G2", "G2M", "RNA", "DNA", "GO", "PNG", "SVG", "PDF", "CSV", "TSV", "BED", "BAM", "GTF", "TIFF", "URL", "ID", "IDS",
          "UMAP", "KO", "WT", "GC", "CPM", "TPM", "PC", "SE", "SD", "HTML", "R", "OK", "QC", "DE", "MB", "KB", "BP",
-         "ENCODE", "GEO", "JASPAR", "HOMER", "CTCF", "NRF1", "TF", "TFS", "FASTA", "IGV", "API", "AND", "OR", "NOT",
+         "ENCODE", "GEO", "CZ", "BY",  # CZ CELLxGENE, CC BY
+         "JASPAR", "HOMER", "CTCF", "NRF1", "TF", "TFS", "FASTA", "IGV", "API", "AND", "OR", "NOT",
          "UCSC", "NCBI", "MGI", "HGNC", "MSIGDB", "KEGG", "DOI", "PP", "LFC", "UI", "CPU", "GB", "RAM", "NA", "TSS",
          "TES", "ES", "MM", "HG", "GRC", "VS", "MPI", "II", "III", "XLSX", "JSON", "MAD", "FC", "LRT", "CI", "NB", "BH",
          "MAX", "MIN", "SNP", "SNPS", "ATAC", "CHIP", "WGS", "NF", "IQR", "XY", "CDS", "UTR", "BETA", "PMDS", "LMRS",
