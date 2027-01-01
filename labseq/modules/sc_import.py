@@ -11,6 +11,7 @@ import streamlit as st
 from labseq import autosave, suggest, ui
 from labseq import scui as SU
 from labseq.analysis import singlecell as A
+from labseq.core import sc_readers as R
 from labseq.core import singlecell as C
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
@@ -69,16 +70,18 @@ NEXT = {"sc_umap": "Look at the UMAP", "sc_genes": "See where your gene is on", 
 class ScImport(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Open a single-cell file")
-        st.write("Start from the processed **.h5ad** of your facility. Cell types, UMAP, samples and values are used exactly as they are in the "
-                 "file: nothing is filtered, corrected or clustered again, and the file itself is never changed. Nothing leaves this computer.")
+        st.write("Start from the processed **.h5ad** of your facility, or from counts as they come from the sequencer's software (10x Cell "
+                 "Ranger, BD Rhapsody) or from Seurat (.rds), .h5mu and .loom. In an analysed file, cell types, UMAP, samples and values are used "
+                 "exactly as they are; new clusters and maps are saved next to them. Raw counts go to *Prepare raw files* first. Your file "
+                 "itself is never changed, and nothing leaves this computer.")
         st.info(SU.NEW, icon=":material/new_releases:")
         sd = SU.data(ws)
         if sd is None:
             SU.gone_note(ws)
             autosave.start_panel(ws)
-            t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
+            t_file, t_ex = ui.tabs(["Your file", "Example data"], key="sci_tabs")
         else:  # a new key after every opening, so that the file just opened is in front
-            t_open, t_file, t_ex = ui.tabs(["Open now", "Another .h5ad", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
+            t_open, t_file, t_ex = ui.tabs(["Open now", "Another file", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
             with t_open, ui.guarded("The open file"):
                 self._loaded(ws, sd)
         with t_file:
@@ -105,8 +108,11 @@ class ScImport(Module):
     def _file(self, ws: Workspace) -> None:
         most = ui.drop_limit("sci_path")
         st.markdown("**Browse…** opens a file of any size where it is, without copying it. Use it for single-cell files.")
-        path = ui.path_input("Single-cell file (.h5ad)", "sci_path", placeholder="/data/embryos.h5ad", drop_types=["h5ad"], max_drop_mb=most,
-                             help="Browse… or a typed path uses the file where it is.")
+        path = ui.path_input("Single-cell file or folder", "sci_path", kind="any", placeholder="/data/embryos.h5ad  ·  a .h5ad, .h5, .h5mu, .rds, .loom or a folder",
+                             drop_types=["h5ad", "h5", "h5mu", "rds", "loom"], max_drop_mb=most,
+                             help="An analysed .h5ad; 10x Genomics output (.h5 or the matrix folder, also a folder of several samples); BD Rhapsody "
+                                  "(the MolsPerCell MEX folder with its Sample Tag calls); a Seurat object (.rds, read without R); .h5mu; .loom. "
+                                  "Browse… or a typed path uses the file where it is; files other than .h5ad are read once into the app's folder.")
         st.caption(f"Dropping a file copies it first, so it is slower and needs free memory and disk space. Right now there is room for a dropped file of up "
                    f"to about {most / 1000:,.0f} GB." if most >= 1000 else "Dropping a file copies it first, so it is slower and needs free memory and disk "
                    f"space. Right now there is only room for a dropped file of up to about {most} MB.")
@@ -116,7 +122,7 @@ class ScImport(Module):
             p = Path(path).expanduser()
             stamp = (str(p), p.stat().st_mtime_ns if p.exists() else 0)
             if st.session_state.get("_sci_stamp") != stamp:
-                st.session_state["_sci_scan"] = ui.long_task("Reading the file", C.scan, path, estimate=10)
+                st.session_state["_sci_scan"] = ui.long_task("Reading the file", R.scan_any, path, estimate=10 if p.suffix == ".h5ad" else 60)
                 st.session_state["_sci_stamp"] = stamp
             sc: C.Scan = st.session_state["_sci_scan"]
         except C.SingleCellError as e:
@@ -170,6 +176,8 @@ class ScImport(Module):
                 ui.problem(str(e), what="This file could not be opened")
                 return
             sd.organism, sd.ko_gene = org or sd.organism, ko.strip()
+            if sc.__dict__.get("original"):  # converted from another file type: named after the user's file
+                sd.label, sd.source = Path(sc.original).stem or Path(sc.original).name, Path(sc.original).name
             ws.place(sd, True)
             self._opened()
 

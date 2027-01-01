@@ -145,6 +145,18 @@ wheels = [
 ]
 
 [[package]]
+name = "biocutils"
+version = "0.5.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1e/c1/587e9c4e59bde462577f5e3a9e18c0c7bdee9cfc7d9dfc4273da1be4f561/biocutils-0.5.2.tar.gz", hash = "sha256:40734bb2b0ba03c1a3d748221e98f131e4037c8f1fd6cee40e20de5d23eb8b4f", size = 62174, upload-time = "2026-12-09T05:45:02.191Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f3/50/259e5c5ccdcf2c5bae7b13f2d7559ff875a8ce43871f13493abb301884c1/biocutils-0.5.2-py3-none-any.whl", hash = "sha256:c29252af2d2ad84e84807abb97141bb434e1520214be887c53b6cc107981e316", size = 60001, upload-time = "2026-12-09T05:45:00.684Z" },
+]
+
+[[package]]
 name = "biomart"
 version = "0.9.2"
 source = { registry = "https://pypi.org/simple" }
@@ -944,6 +956,8 @@ dependencies = [
     { name = "pydeseq2" },
     { name = "pywebview", marker = "sys_platform == 'darwin'" },
     { name = "pywgcna" },
+    { name = "rdata" },
+    { name = "rds2py" },
     { name = "requests" },
     { name = "scikit-learn" },
     { name = "scipy" },
@@ -967,7 +981,7 @@ requires-dist = [
     { name = "gseapy", specifier = ">=1.1" },
     { name = "h5py", specifier = ">=3.11" },
     { name = "matplotlib", specifier = ">=3.8" },
-    { name = "numpy", specifier = ">=1.26" },
+    { name = "numpy", specifier = ">=1.26,<2.6" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "plotly", specifier = ">=5.24" },
@@ -978,6 +992,8 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pywebview", marker = "sys_platform == 'darwin'", specifier = ">=5.3" },
     { name = "pywgcna", specifier = ">=2.2" },
+    { name = "rdata", specifier = ">=1.0" },
+    { name = "rds2py", specifier = ">=0.11" },
     { name = "requests", specifier = ">=2.31" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scikit-learn", specifier = ">=1.4" },
@@ -2293,6 +2309,57 @@ wheels = [
 ]
 
 [[package]]
+name = "rdata"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "typing-extensions" },
+    { name = "xarray" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c3/6f/4bf8fc3981569b0fb32815db86aef880b233305353a48d2c1770a29fe9cb/rdata-1.1.0.tar.gz", hash = "sha256:37c8b19e8be82d7d7acb36c6623bfeb7ab1d95d9380ec00a6c063f88b1f50e3a", size = 106564, upload-time = "2026-06-11T18:45:40.187Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/29/ef/acc15553b522a3710837520a76556958d533753d27e5ead18a8600159398/rdata-1.1.0-py3-none-any.whl", hash = "sha256:12efb7597725d6db6cc78d84eb522a9634008f8fce1c2733b7fd42b9013bc41f", size = 287685, upload-time = "2026-06-11T18:45:38.837Z" },
+]
+
+[[package]]
+name = "rds2py"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "biocutils" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/51/b1/bcd15e4e6720910c67f240badef8422f4b8e1c4f58e65fee32abb47524d6/rds2py-0.11.0.tar.gz", hash = "sha256:d1f70781ec1499248ed539c2d062480eba5bdb65c741ed8f9e8bdba113df0d6a", size = 487997, upload-time = "2026-12-21T07:24:20.277Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/12/45dc89d953f35f6657c3c0e485e5ada7df7903c59631c09e873826637443/rds2py-0.11.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:a0038e6cf340e599deeb81df9eadfe5384d5b0576acb4a3655e69225349f57de", size = 182030, upload-time = "2026-12-21T07:23:45.624Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/4a/f9b718c6b7ef80e29209ade2dd29fa7c20c7aaf06db452193460b330794a/rds2py-0.11.0-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:575b08409c7620b9c2850d9225f7c9b101845f330e5c238603b2e941abe34da2", size = 198603, upload-time = "2026-12-21T07:23:46.88Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/c7/34a392fa3fd9917b551a8be1800129c34276dc55ec5a2f8b844454fd81bd/rds2py-0.11.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e2f5c903d909d4458642b53da0088d73be872f4894aa4a2b1b68dafd0ef97917", size = 217734, upload-time = "2026-12-21T07:23:48.17Z" },
+    { url = "https://files.pythonhosted.org/packages/88/cd/9adcb93345495ed354e50b9283f6a98bf80645ace8242dd1f53f1dafc7b6/rds2py-0.11.0-cp312-cp312-win_amd64.whl", hash = "sha256:2a5012351c0ed65e4db50bc4b5ac91e762887364ec1b896594a626bfc9370257", size = 419101, upload-time = "2026-12-21T07:23:49.544Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/85/4766f703365f4bad1541b0dea58962bddce7c9a42e410087aef6b4e7974f/rds2py-0.11.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:1938a45f1f9e35513c6ca038af7ae465e1111d162a945a0469823b0a4b8267bb", size = 182041, upload-time = "2026-12-21T07:23:51.144Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/a4/cd740041b6c166200945736dba6adf80798730a96f2aefbf6db177c2acc4/rds2py-0.11.0-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:d348a40d76834407a59d840f81d4ef3c480fac4ca31b88940fb7d37c3e9fd06f", size = 198545, upload-time = "2026-12-21T07:23:52.431Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/1d/59ed9da7fba061d9fa561544f216538762e8d14e74e8283fa617ef8395c2/rds2py-0.11.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:038fb6f855131bc6ad1ec57ddb0e3496648c5a3a590c8808a5dd9c95e8628515", size = 217730, upload-time = "2026-12-21T07:23:53.841Z" },
+    { url = "https://files.pythonhosted.org/packages/db/76/ec6180734c94e7442ed53411fec6c81eb773d2ab98954370322e9ad9675d/rds2py-0.11.0-cp313-cp313-win_amd64.whl", hash = "sha256:7d5d29fce453bf323cd2205bbf8907b360883c1f734154e9c446030efb74f6cc", size = 419114, upload-time = "2026-12-21T07:23:55.283Z" },
+    { url = "https://files.pythonhosted.org/packages/35/b0/a97376da40457733dc68c1ec1926017815a6f27d9d22e22afc89ec8b27ea/rds2py-0.11.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:61dc5e87ed9b62fa4744617563ecfb3722997a8bf6987c633bb70e461466d02f", size = 182527, upload-time = "2026-12-21T07:23:56.801Z" },
+    { url = "https://files.pythonhosted.org/packages/71/be/e123700ff9260bbdf214482c910182124208737b7d62a48377864d5cfe05/rds2py-0.11.0-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7ba6ce1959cda6340374c5f3e86a717e3e15e19c3dc89c5b662b25b2ba8b1a50", size = 199285, upload-time = "2026-12-21T07:23:58.184Z" },
+    { url = "https://files.pythonhosted.org/packages/81/aa/d7164717a61745cb5b216b1700bbdd456315488c7fe26eb60d8ba20b1da1/rds2py-0.11.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8fd407eb329cef8fbc220e321ec3c0ccd79ceb98db057182ee20d8920cc13c15", size = 217845, upload-time = "2026-12-21T07:23:59.457Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/79/ee6ed8cf9e6420e387e9c6a244afa1f80d3e840ab0291f484d89edb5c636/rds2py-0.11.0-cp314-cp314-win_amd64.whl", hash = "sha256:f2b64e44964a7ea78119eedc52b445bcc7a281ba42da58356cb11c392821f70e", size = 431789, upload-time = "2026-12-21T07:24:00.882Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/7d/cba14aec05c1c963be409764b848d9ad9626fbb2152ecb8c9a9ebe237fe6/rds2py-0.11.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:d4beeace74be38aee6aad46a29361c50cbb4497704ad0bb426a8788cf8d585b0", size = 190254, upload-time = "2026-12-21T07:24:02.506Z" },
+    { url = "https://files.pythonhosted.org/packages/01/cd/5bf79b9da27cca54159a0212573a02e1d18329bf6548695ff988cd7886ae/rds2py-0.11.0-cp314-cp314t-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:85259b38cd2ab5fdca1ed395406a940b2823ddec538de9b76eb4003614865e0e", size = 201245, upload-time = "2026-12-21T07:24:04.104Z" },
+    { url = "https://files.pythonhosted.org/packages/08/8e/f5811de9b673b4a03f6df84f9efb58a16fd3773317296f7b1a25f7440d81/rds2py-0.11.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e708b10413af68acf52a6300f35a28499ce47c706b47f464f338dcb5617266a3", size = 219611, upload-time = "2026-12-21T07:24:05.754Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/f8/1f7277605cca80174b4d33a9e0ffc688d3b2469c3c4d96e9bb218fe9cba5/rds2py-0.11.0-cp314-cp314t-win_amd64.whl", hash = "sha256:a9689155a1b63a0752aa453066d44799b2bfb6d7b6071acf28ea3b6fea51c79f", size = 439368, upload-time = "2026-12-21T07:24:07.175Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/e1/f2a5849625b9d7bf117a5ef7715ad734c65e98e7bc999c9edbbe4ef35042/rds2py-0.11.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:3077c34d3991e1ac69d5c560f56dd826ee2a22aa5d0391443b88e1f9c9bfa058", size = 182525, upload-time = "2026-12-21T07:24:08.537Z" },
+    { url = "https://files.pythonhosted.org/packages/64/ad/f4a099465fb8ba8737b3b44c1c98d7be96cdd3f79b0cce97076402635b65/rds2py-0.11.0-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c07f3f8be14759624ec4757b3c4d5b7d5c9709397641204129c1a3db81c4089f", size = 199296, upload-time = "2026-12-21T07:24:10.033Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/d7/eb0b09a967c90c75ee8f77fded2317ee2fef36d0d96f6bff4a7866ecdc40/rds2py-0.11.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6e25579a0408d4a2528e858f6bd56dbd45a7df177965ad69e6db2091be8a70b6", size = 217846, upload-time = "2026-12-21T07:24:11.297Z" },
+    { url = "https://files.pythonhosted.org/packages/58/09/a144a0d77488cb4c27fca508553cb1ecb95fa1b35225d737adbffdaecb4c/rds2py-0.11.0-cp315-cp315-win_amd64.whl", hash = "sha256:3bc3f0a71276dfd85940ef93870cf62624d6afe1bacb010e61a506b039a5f690", size = 431797, upload-time = "2026-12-21T07:24:12.731Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/26/23d6978061c979da7922a2414af571c531864ab650052790519727462a04/rds2py-0.11.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:f32d296fa3c62ccde57743482c540c2dccfc8d563064de98e9a1cbaac14406f0", size = 190194, upload-time = "2026-12-21T07:24:14.927Z" },
+    { url = "https://files.pythonhosted.org/packages/73/32/351aff5351d2c1bfffa0f0d207fbd834b511db14d1cafa71d4ba6f8ca700/rds2py-0.11.0-cp315-cp315t-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:89297c785956a9e801e7c5f6bc85d437011e3a82160e5ee7cb299cfb81153677", size = 201783, upload-time = "2026-12-21T07:24:16.163Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/2c/4949f0c9f5a319ec1d53e7a33cf0b5ad83c2ddf5c76ac833fc380e81ab88/rds2py-0.11.0-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7f226d9296146ed9aaa66e6fb968ef09d17dbbe98194236d6df4eba177e68094", size = 220506, upload-time = "2026-12-21T07:24:17.591Z" },
+    { url = "https://files.pythonhosted.org/packages/76/ef/6a11a0f54fc4eac69d0d571ffbb62e4da47274e39cccc6587e6f5131e3f1/rds2py-0.11.0-cp315-cp315t-win_amd64.whl", hash = "sha256:cc54d9fc27c22bb0ff2c32194dbec3a343726158b70044d11aa7b3bc609333dd", size = 439334, upload-time = "2026-12-21T07:24:18.854Z" },
+]
+
+[[package]]
 name = "reactome2py"
 version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3140,6 +3207,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/d9/aef3035a3e3d918eb51e7db454af9e06919f0c5208fa0a9315548fef7734/wrapt-2.5.2-cp315-cp315t-win_amd64.whl", hash = "sha256:7f89423965b23aa62a90bf21c20353056a829ca9a60c01fde9aec9876c99392e", size = 110099, upload-time = "2026-10-29T23:06:19.293Z" },
     { url = "https://files.pythonhosted.org/packages/5f/ea/56eddba6249fae5361b53eb62e2e25ad86cabec4632d943d356aba8dea1b/wrapt-2.5.2-cp315-cp315t-win_arm64.whl", hash = "sha256:fa642d3781c061579cb138773add4a55b16f99de9ebc41603e89a756cf9e62c6", size = 106397, upload-time = "2026-10-29T23:06:20.826Z" },
     { url = "https://files.pythonhosted.org/packages/77/8b/1ea57b936b70f98e8e7620a352578096d778dbee95b262f73c066d210ffb/wrapt-2.5.2-py3-none-any.whl", hash = "sha256:61eb54e9540ea522c2c4752a57549a83d3c67e6704ed708403d28e067aaf90f0", size = 82025, upload-time = "2026-10-29T23:06:38.56Z" },
+]
+
+[[package]]
+name = "xarray"
+version = "2026.12.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pandas" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a2/b7/ab70e74ea8f2f54e3234b0cd55da6d08c7a9fc631bca6af16dd4650819b1/xarray-2026.12.0.tar.gz", hash = "sha256:1daa1b3e66faf64499048192d11c5e636e76c20ffa396ff25d9cad93232a3e89", size = 3289150, upload-time = "2026-12-03T09:11:46.294Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c9/86/7b319474e87a4bfc5446363b6195b9177404d18c60e8cec036c99339f3d6/xarray-2026.12.0-py3-none-any.whl", hash = "sha256:3fd23e27b7eb5d61d49db8fd6aa533338b97432984969ca39df2c2af9f18e78d", size = 1537359, upload-time = "2026-12-03T09:11:44.439Z" },
 ]
 
 [[package]]

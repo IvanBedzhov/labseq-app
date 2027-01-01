@@ -291,6 +291,31 @@ def sample_violin(values: np.ndarray, group, cond, sample, per: int = 3000) -> t
     return d.drop(columns="sample"), m[m["sample"] != ""]
 
 
+DOTS = {"samples": "Samples", "cells": "Cells", "both": "Samples and cells", "none": "None"}
+CELL_DOTS = 300  # at most this many random cells drawn as dots per violin
+
+
+def violin_marks(dots: str) -> str:
+    """The short key written into a violin plot, for the dots chosen."""
+    return {"samples": "violin = single cells, dot = mean of one replicate", "cells": "violin = single cells, small dot = one cell",
+            "both": "violin = single cells, big dot = mean of one replicate, small dot = one cell",
+            "none": "violin = single cells"}[dots]
+
+
+def violin_how(dots: str) -> str:
+    """What the dots of a violin plot are, for its 'How to read this' line."""
+    cells = f"Small dots: single cells, at most {CELL_DOTS} random ones per violin (the violin uses all of them)."
+    reps = "Big dots: the mean of all cells of one replicate. Compare these, not the cells: cells of one animal are not independent."
+    return {"samples": reps.replace("Big dots", "Dots"), "cells": cells + " Tests compare replicates, not cells.", "both": f"{reps} {cells}",
+            "none": "Tests compare replicates, not cells."}[dots]
+
+
+def _cell_dots(v: pd.Series, at: float, width: float) -> tuple[np.ndarray, np.ndarray]:
+    y = v.to_numpy()[:CELL_DOTS]  # the cells are in random order already
+    x = at + (np.random.default_rng(len(y)).random(len(y)) - 0.5) * width * 0.6
+    return x, y
+
+
 def _offsets(k: int) -> np.ndarray:
     w = 0.8 / k
     return (np.arange(k) - (k - 1) / 2) * w
@@ -298,7 +323,7 @@ def _offsets(k: int) -> np.ndarray:
 
 @ST.styled("singlecell", after=_tag)
 def violin(cells: pd.DataFrame, reps: pd.DataFrame, groups: list[str], conds: list[str], colors: dict[str, str], *, title: str = "",
-           ylab: str = "Expression (log, normalised)", few: int = 20, split: bool = False) -> go.Figure:
+           ylab: str = "Expression (log, normalised)", few: int = 20, split: bool = False, dots: str = "samples") -> go.Figure:
     """Cells as violins, the mean of each replicate as a dot (the dots are what a test compares). ``split``: two conditions as the two
     halves of one violin."""
     fig = go.Figure()
@@ -316,13 +341,24 @@ def violin(cells: pd.DataFrame, reps: pd.DataFrame, groups: list[str], conds: li
                                         fillcolor=col, opacity=0.45, name=c, legendgroup=c, showlegend=first, spanmode="hard",
                                         scalemode="width", hoverinfo="skip", meanline_visible=False))
                 first = False
+                if dots in ("cells", "both"):
+                    w = 0.76 / (1 if split else len(conds))
+                    cx, cy = _cell_dots(v, i + off[j] + (-w / 4 if split and j == 0 else w / 4 if split else 0), w / (2 if split else 1))
+                    fig.add_trace(go.Scattergl(x=cx, y=cy, mode="markers", showlegend=False, legendgroup=c, hoverinfo="skip",
+                                               marker=dict(size=_ps(2.5), color=col, opacity=0.35)))
             r = reps[(reps["group"] == g) & (reps["condition"] == c)]
-            if len(r):
+            if len(r) and dots in ("samples", "both"):
                 x = i + dot[j] + (np.arange(len(r)) - (len(r) - 1) / 2) * min(0.08, 0.3 / len(conds) / max(len(r), 1))
                 fig.add_trace(go.Scatter(x=x, y=r["mean"], mode="markers", showlegend=False, legendgroup=c,
                                          customdata=np.column_stack([r["sample"], r["size"].astype(str)]),
                                          hovertemplate="%{customdata[0]}: mean %{y:.2f} (%{customdata[1]} cells)<extra></extra>",
                                          marker=dict(size=_ps(8), color=col, line=dict(width=1.2, color=ST.ink()))))
+    if dots in ("samples", "both"):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="mean of one replicate",
+                                 marker=dict(size=_ps(8), color="#bbbbbb", line=dict(width=1.2, color=ST.ink()))))
+    if dots in ("cells", "both"):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"one cell (≤ {CELL_DOTS} per violin)",
+                                 marker=dict(size=_ps(4), color="#888888", opacity=0.6)))
     _few_marks(fig, cells, groups, conds, few)
     fig = _layout(fig, title, height=460)
     fig.update_xaxes(tickvals=list(range(len(groups))), ticktext=groups, range=[-0.6, len(groups) - 0.4],
@@ -629,7 +665,7 @@ def _s_legend(ax, conds, colors) -> None:
 
 
 @ST.styled("singlecell", after=S._finish)
-def s_violin(cells, reps, groups, conds, colors, *, title="", ylab="Expression (log, normalised)", few=20, split=False):
+def s_violin(cells, reps, groups, conds, colors, *, title="", ylab="Expression (log, normalised)", few=20, split=False, dots="samples"):
     fig, ax = S._subplots((1.6 + 0.8 * len(groups), 3.0))
     split = split and len(conds) == 2
     off = _offsets(len(conds)) if not split else np.array([-0.02, 0.02])
@@ -644,9 +680,14 @@ def s_violin(cells, reps, groups, conds, colors, *, title="", ylab="Expression (
                     at = b.get_paths()[0].vertices
                     at[:, 0] = np.clip(at[:, 0], *((-np.inf, i + off[j]) if j == 0 else (i + off[j], np.inf)))
                 b.set(facecolor=col, edgecolor=col, alpha=0.45, linewidth=0.8)
+                if dots in ("cells", "both"):
+                    w = 0.76 / (1 if split else len(conds))
+                    cx, cy = _cell_dots(pd.Series(v), i + off[j] + (-w / 4 if split and j == 0 else w / 4 if split else 0), w / (2 if split else 1))
+                    ax.scatter(cx, cy, s=S._ps(1.2), color=col, alpha=0.35, linewidths=0, zorder=2, rasterized=True)
             r = reps[(reps["group"] == g) & (reps["condition"] == c)]
-            x = i + dot[j] + (np.arange(len(r)) - (len(r) - 1) / 2) * min(0.08, 0.3 / len(conds) / max(len(r), 1))
-            ax.scatter(x, r["mean"], s=S._ps(16), color=col, edgecolor="#222222", linewidth=0.7, zorder=3)
+            if dots in ("samples", "both"):
+                x = i + dot[j] + (np.arange(len(r)) - (len(r) - 1) / 2) * min(0.08, 0.3 / len(conds) / max(len(r), 1))
+                ax.scatter(x, r["mean"], s=S._ps(16), color=col, edgecolor="#222222", linewidth=0.7, zorder=3)
             if len(v) < few and j == 0:
                 ax.text(i, 0.01, "too few\ncells", transform=ax.get_xaxis_transform(), ha="center", va="bottom", color="#777777",
                         fontsize=S._label_fs() * 0.8)
@@ -654,7 +695,15 @@ def s_violin(cells, reps, groups, conds, colors, *, title="", ylab="Expression (
     low = float(cells["value"].min()) if len(cells) else 0.0
     ax.set_ylim(bottom=low - 0.04 * (ax.get_ylim()[1] - low) if low < 0 else 0)
     ax.set_ylabel(ylab)
-    _s_legend(ax, conds, colors)
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    hs = [Patch(facecolor=colors.get(c, "#888"), alpha=0.45, label=c) for c in conds]
+    if dots in ("samples", "both"):
+        hs.append(Line2D([], [], marker="o", ls="", color="#bbbbbb", markeredgecolor="#222", ms=5, label="mean of one replicate"))
+    if dots in ("cells", "both"):
+        hs.append(Line2D([], [], marker="o", ls="", color="#888888", alpha=0.6, ms=2.5, label=f"one cell (≤ {CELL_DOTS} per violin)"))
+    ax.legend(handles=hs, frameon=False, loc="center left", bbox_to_anchor=(1.01, 0.5))
     S._title(ax, title)
     return fig
 

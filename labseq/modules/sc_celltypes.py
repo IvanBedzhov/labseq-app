@@ -18,13 +18,14 @@ TWO = "With two groups a z-score only says which one is higher, never by how muc
 
 
 def dot_values(m: A.TypeMeans, ids: list[str], names: pd.Series, types: list[str], scaled: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Cell types x genes: mean (or z-score per gene) and percent of cells."""
+    """Cell types x genes: mean (or z-score per gene, over the types shown) and percent of cells."""
     mean, pct = m.per_type("mean").loc[ids], 100 * m.per_type("frac").loc[ids]
+    mean, pct = mean[[t for t in types if t in mean]], pct[[t for t in types if t in pct]]
     if scaled:
         mean = zscore_rows(mean)
     out = []
     for d in (mean, pct):
-        d = d[[t for t in types if t in d]].T
+        d = d.T
         d.columns = [str(names[i]) for i in ids]
         out.append(d)
     return out[0], out[1]

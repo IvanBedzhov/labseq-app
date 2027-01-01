@@ -22,6 +22,7 @@ GLOSSARY: dict[str, str] = {
     'ATAC-seq': 'Assay for transposase-accessible chromatin: reads mark open chromatin (promoters, '
                 'enhancers).',
     'baseMean': 'Mean of the normalised counts over all samples: how strongly the gene is expressed.',
+    'BD Rhapsody': 'A single-cell platform from BD (Becton Dickinson) that captures cells in micro-wells; its pipeline writes a table of counts per cell and gene, like 10x.',
     'BETA': "Binding and expression target analysis: whether a factor's binding near genes goes with their "
             'up- or down-regulation (activator or repressor), from regulatory potential.',
     'bigWig': 'Indexed file of signal along the genome (coverage); what the genome browser and profiles read.',
@@ -108,6 +109,7 @@ GLOSSARY: dict[str, str] = {
     'MERVL': 'Mouse endogenous retrovirus L: active in the 2-cell embryo, silent later.',
     'Δ methylation': 'Difference in % methylation between two groups, in percentage points (pp): 60 % vs 40 %'
                      ' is Δ 20 pp.',
+    'MEX': 'Market Exchange format: the folder of three files (matrix.mtx, barcodes, features) in which 10x Cell Ranger and others write counts per cell.',
     'multimapping': 'Reads that align equally well to several places (common for young TEs); counted '
                     'fractionally or per family rather than per copy.',
     'NES': "Normalised enrichment score (GSEA): positive when the set's genes sit at the up-regulated end of "
@@ -163,6 +165,7 @@ GLOSSARY: dict[str, str] = {
     'TSS': "Transcription start site: where a gene's transcript begins. TES: where it ends.",
     'UMAP': 'Map that puts similar cells close together. Neighbours are meaningful; the distance between far-apart '
             'groups, and the size of a group, are not.',
+    'UMI': 'Unique molecular identifier: a short random tag on each captured RNA molecule, so copies made by PCR are counted once. Reads (UMIs) per cell = molecules counted.',
     'UMR': 'Unmethylated region (MethylSeekR): many CpGs, near 0 % methylation; typically CpG island '
            'promoters.',
     'UpSet': 'Plot of overlaps between many sets: each bar counts items in exactly the combination shown by '

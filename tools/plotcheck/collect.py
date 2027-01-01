@@ -288,7 +288,9 @@ def main() -> None:
         at = page(ws, "sc_de", "scrna").run()
         at.selectbox(key="scd_shrink").set_value("apeglm").run()
         at.button(key="scd_run").click().run()
-        at.segmented_control(key="scd_plot").set_value("MA plot").run()
+        for view in ("MA plot", "Heatmap", "Genes"):
+            at.segmented_control(key="scd_view").set_value(view).run()
+        at.toggle(key="scd_g_every").set_value(True).run()
 
         def pairs():
             at = page(ws, "sc_de", "scrna").run()

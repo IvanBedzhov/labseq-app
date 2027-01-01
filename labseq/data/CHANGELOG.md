@@ -1,5 +1,20 @@
 # What's new
 
+## 0.14.0 (January 2027)
+**Single cell: raw files, clusters, cell type names, paths and signals**
+- **Open** reads more files: 10x (.h5 and the matrix folder), BD Rhapsody, Seurat .rds (without R), .h5mu and .loom, next to .h5ad. The original file is never changed.
+- **Prepare raw files** (only for files that are not yet analysed): cell filters with suggested limits per sample, doublets per sample (Scrublet), and the cells kept per sample. An analysed file can be filtered further if you want.
+- **Clusters & UMAP**: make a new **view** (all cells or the ones you choose) with its own map and clusters, optionally corrected for sample with Harmony; the page shows how well samples mix and that cell types stay apart. The file's own clusters, labels and map are never changed. A **stability check** re-clusters random subsets and flags clusters that fall apart.
+- **Name cell types**: suggestions from your own marker lists or a labelled reference file, with a heatmap and the lead over the second best. A name is filled in only when it is clear; unstable clusters are flagged. Names are saved as a new column.
+- **Pseudotime**: order cells along a path from the start cells you choose, follow genes along it, and compare groups on animals. A warning appears when the path jumps between groups that don't touch.
+- **Cell–cell signalling**: ligand–receptor pairs between and within cell types (autocrine included), with a network, a dot plot and a table; groups compared across animals.
+- **Ambient RNA** (Quality control, for raw 10x files with their raw_feature_bc_matrix): the share of "soup" RNA from empty droplets is estimated per sample, and can be subtracted (SoupX idea). The corrected counts are an extra layer of the app's own copy; a switch says which counts the plots and tests use.
+- **Genes > Several genes**: choose which groups are shown, as on the heatmap. Two new plots: **stacked violins** (one row per gene, one column per group) and **each gene between groups** (in one cell type, one dot per animal, with a test on the animals corrected for the genes shown).
+- **Compare groups**, closer to the bulk RNA-seq page: mark your own genes on the volcano and MA plot (labelled, the others faded), a **heatmap** of the top or your genes over the replicates, your genes with one dot per replicate and the comparison's p-value, and **one gene in every cell type**.
+- **Violins** can show the animals, single cells, both or no dots. *Cell cycle & scores* can show only the cell types you pick.
+- The clustering tools (Scanpy) are an add-on, set up once on first use (a few minutes, needs internet).
+- The **launcher** lists what each version contains (read from the version you choose, no longer fixed in the launcher).
+
 ## 0.13.0 (January 2027)
 **Single cell, first round of improvements**
 - **Open .h5ad**: the file you opened comes first, in its own tab; another file or the example is one tab away. Before, everything about the file was shown twice.

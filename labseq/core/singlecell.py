@@ -604,7 +604,7 @@ def write_genewise(node, out: Path, progress=None, text: str = "") -> None:
 
 def _prune(keep: str) -> None:
     root = cache_root()
-    dirs = sorted((d for d in root.iterdir() if d.is_dir() and d.name != keep),
+    dirs = sorted((d for d in root.iterdir() if d.is_dir() and d.name not in (keep, "converted")),  # converted: files read from 10x, BD, .rds
                   key=lambda d: -((d / "used").stat().st_mtime if (d / "used").exists() else d.stat().st_mtime))
     for d in dirs[KEEP - 1:]:
         shutil.rmtree(d, ignore_errors=True)

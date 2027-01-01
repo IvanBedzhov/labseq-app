@@ -12,7 +12,7 @@ license = { text = "Proprietary" }
 dependencies = [
     "streamlit>=1.60",
     "pandas>=2.2",
-    "numpy>=1.26",
+    "numpy>=1.26,<2.6",  # numba (Scanpy add-on) 0.68 supports NumPy up to 2.5; lift when numba does
     "scipy>=1.12",
     "statsmodels>=0.14",
     "scikit-learn>=1.4",
@@ -26,6 +26,8 @@ dependencies = [
     "pybigtools>=0.3",
     "anndata>=0.11",
     "h5py>=3.11",
+    "rds2py>=0.11",  # Seurat .rds without R (labseq/core/sc_readers.py)
+    "rdata>=1.0",  # second .rds parser for objects rds2py cannot read
     "psutil>=5.9",
     "certifi>=2024.2",
     "pywebview>=5.3; sys_platform == 'darwin'",  # own app window on macOS (Dock + Cmd-Tab), labseq/window.py

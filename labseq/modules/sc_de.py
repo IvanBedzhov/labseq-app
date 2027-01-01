@@ -86,6 +86,9 @@ def counts_of(ws: Workspace, sd, r: A.PseudobulkResult, t: str) -> pd.DataFrame:
     return c[list(r.results[t].samples.index)]
 
 
+VIEWS = ["Volcano", "MA plot", "Heatmap", "Genes"]
+
+
 class ScDE(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Compare groups")
@@ -293,32 +296,19 @@ class ScDE(Module):
                 if box.button(view, key=f"scd_go_{ui.slug(view)}", icon=icon, width="stretch", help="Opens the Pathways page with these genes."):
                     sc_pathways.open_for(r.name, t, view)
         ui.analysis_code(f"scd_{key}", lambda: codegen.deseq(res, counts_of(ws, sd, r, t)))
-        gn = res.table["gene_name"]
         tk = f"scd_tbl_{key}"
         picks = ui.table_picks(tk)
-        c = st.columns(3)
-        kind = c[0].segmented_control("Plot", ["Volcano", "MA plot"], default="Volcano", key="scd_plot") or "Volcano"
-        nlab = c[1].number_input("Label top genes", 0, 100, 12, key="scd_nlab")
-        shrunk = "log2FoldChange_shrunk" in res.table
-        col = "log2FoldChange_shrunk" if shrunk and c[2].toggle("Shrunken fold changes", False, key="scd_useshrunk") else "log2FoldChange"
+        view = st.segmented_control("Show", VIEWS, default=VIEWS[0], key="scd_view") or VIEWS[0]
         title = (f"{t}: " if t != A.ALL else "") + f"{s.target} vs {s.reference}"
-        kw = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title, n_labels=int(nlab), labels=picks, column=col)
-        fi, fs = (P.volcano, S.volcano) if kind == "Volcano" else (P.ma_plot, S.ma_plot)
-        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), lambda: res.table, section=SECTION, marks=f"dot = one gene; red: higher in {s.target}, blue: lower in {s.target}, grey: not significant; dotted lines = cut-offs", title=f"{kind}: {title}", select=True,
-                       how=("One dot per gene. The further from the middle, the bigger the change; the higher up, the clearer. " if kind == "Volcano" else
-                            "One dot per gene. Above 0: higher, below 0: lower; the further right, the more RNA. ")
-                       + f"Red: higher in {s.target}, blue: lower, both with adjusted p < {s.alpha:g} and |log2 fold change| of at least {s.lfc_threshold:g}. Click a gene to label it.")
-        ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
+        if view in ("Volcano", "MA plot"):
+            self._scatter(ws, res, view, title, picks, tk)
+        elif view == "Heatmap":
+            self._heat(ws, res, t, title, picks)
+        else:
+            self._genes(ws, sd, r, t, picks)
         tb = de_table(res, notes=True)
         tb = tb.join(res.table[[x for x in ("pct_target", "pct_reference") if x in res.table]]).assign(agree=A.agree(res))
-        ui.gene_table(tb, tk, title="Genes", column_config=table_config(r), download_name=title, hide_index=True)
-        show = picks or list(res.significant().sort_values("pvalue").index[:4])
-        if show:
-            a = (res.normalized, show[:8], gn, res.samples, s.factor)
-            kw2 = dict(kind="Mean + points", order=[s.reference, s.target], padj=res.table["padj"].to_dict(), pair=(s.reference, s.target), log=False,
-                       ylab="Normalised count")
-            SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[show[:8]].T.rename(columns=gn.to_dict()), section=SECTION, marks="dot = one replicate, line = mean, whiskers = standard error", title=f"Genes in {t}" if t != A.ALL else "Genes",
-                      how=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.") + ("" if picks else " The four clearest genes; click others in the table."))
+        ui.gene_table(tb, tk, title="Genes (click to label, add to the heatmap or plot them)", column_config=table_config(r), download_name=title, hide_index=True)
         sig = res.significant()
         if len(sig):
             c = st.columns(2)
@@ -327,6 +317,117 @@ class ScDE(Module):
                 w = "higher" if up else "lower"
                 if box.button(f"Save the {len(x)} {w} genes as a list", key=f"scd_save_{up}", disabled=not len(x), icon=":material/bookmark_add:", width="stretch"):
                     st.toast(f"Saved '{ui.save_gene_list(ws, f'{title}: {w}', list(x['gene_name'].astype(str)), r.name)}'")
+
+    @staticmethod
+    def _scatter(ws, res, kind, title, picks, tk) -> None:
+        s = res.settings
+        gn = res.table["gene_name"]
+        c = st.columns([1, 1, 1, 1])
+        nlab = c[0].number_input("Label top genes", 0, 100, 12 if kind == "Volcano" else 0, key=f"scd_nlab_{kind}")
+        shrunk = "log2FoldChange_shrunk" in res.table
+        col = "log2FoldChange_shrunk" if shrunk and c[1].toggle("Shrunken fold changes", False, key="scd_useshrunk") else "log2FoldChange"
+        hl = ui.gene_list_input(ws, "scd_hl", gn, "Highlight", allow_sets=False)
+        hl = {k_: v for k_, v in hl.items() if v}
+        if picks:
+            hl["Picked in the table"] = picks
+        lab_hl = c[2].toggle("Label highlighted genes", True, key="scd_labhl", disabled=not hl)
+        dim = c[3].toggle("Fade other genes", False, key="scd_dim", disabled=not hl)
+        kw = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title, n_labels=int(nlab), labels=picks, column=col, highlight=hl or None,
+                  label_highlight=lab_hl, dim_others=dim and bool(hl))
+        fi, fs = (P.volcano, S.volcano) if kind == "Volcano" else (P.ma_plot, S.ma_plot)
+        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), lambda: res.table, section=SECTION,
+                       marks=f"dot = one gene; red: higher in {s.target}, blue: lower in {s.target}, grey: not significant; dotted lines = cut-offs"
+                       + ("; ringed and in the legend: your genes" if hl else ""), title=f"{kind}: {title}", select=True,
+                       how=("One dot per gene. The further from the middle, the bigger the change; the higher up, the clearer. " if kind == "Volcano" else
+                            "One dot per gene. Above 0: higher, below 0: lower; the further right, the more RNA. ")
+                       + f"Red: higher in {s.target}, blue: lower, both with adjusted p < {s.alpha:g} and |log2 fold change| of at least {s.lfc_threshold:g}. "
+                       + ("Your genes are marked with their own colour (see the legend). " if hl else "")
+                       + "Click a gene to label it.")
+        ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
+
+    @staticmethod
+    def _heat(ws, res, t, title, picks) -> None:
+        from labseq.analysis import heatmap as H
+
+        s = res.settings
+        gn = res.table["gene_name"]
+        c = st.columns([1, 1, 1, 1])
+        mine = ui.paste_genes(ws, "scd_hm_gl", gn, "Genes (empty = the top genes)", target=c[0], save=False)
+        n = c[1].number_input("Top genes", 5, 500, 40, key="scd_hm_n", disabled=bool(mine))
+        direction = c[2].selectbox("Direction", ["Up and down", "Up only", "Down only"], key="scd_hm_dir", disabled=bool(mine))
+        scale = c[3].selectbox("Values", ["zscore", "log2"], format_func=H.SCALES.get, key="scd_hm_scale")
+        if mine:
+            ids = list(mine)
+        else:
+            sig = res.significant()
+            if direction != "Up and down":
+                sig = sig[(sig["log2FoldChange"] > 0) == (direction == "Up only")]
+            ids = list(sig.sort_values("pvalue").index[: int(n)])
+        ids = list(dict.fromkeys([*ids, *picks]))
+        if len(ids) < 2:
+            ui.note("Fewer than 2 genes to show: paste genes, click them in the table below or lower the cut-offs.")
+            return
+        keep = [x for x in res.normalized.columns if str(res.samples[s.factor].get(x)) in (s.reference, s.target)]
+        try:
+            hm = H.prepare(res.normalized[keep], ids, gn, samples=res.samples.loc[keep], scale=scale, cluster_rows=len(ids) > 2,
+                           cluster_cols=False, order_by=[s.factor])
+        except ValueError as e:
+            ui.note(str(e))
+            return
+        head = f"{title}: {len(hm.values)} genes"
+        SU.figure(ws, "de_heat", P.heatmap(hm, res.samples, [s.factor], head, 2.5, None, picks), lambda: S.heatmap(hm, res.samples, [s.factor], head, 2.5, None, True, picks),
+                  lambda: hm.values, section=SECTION, marks=H.SCALES[scale] + "; bar on top = group", title=f"Heatmap: {head}",
+                  how=f"One row per gene, one column per replicate ({'cells of ' + t + ' ' if t != A.ALL else ''}added up per replicate). "
+                      + ("Colour: how far the replicate is above (red) or below (blue) the gene's own average. " if scale == "zscore" else "Colour: log2 of the normalised count. ")
+                      + "Genes with a similar pattern are put together; the bar on top shows the group of each replicate.")
+
+    @staticmethod
+    def _genes(ws, sd, r, t, picks) -> None:
+        s = r.settings
+        res = r.results[t]
+        gn = res.table["gene_name"]
+        every = len(r.results) > 1 and st.toggle("One gene in every cell type", False, key="scd_g_every",
+                                                  help="Off: your genes in the cell type chosen above.")
+        a2 = dict(kind="Mean + points", order=[s.reference, s.target], pair=(s.reference, s.target), log=False, ylab="Normalised count")
+        if every:
+            g = SU.gene_box(ws, sd, "Gene")
+            if g is None:
+                return
+            gid, name = g, str(sd.gene_names.get(g, g))
+            rows, padj, samples = {}, {}, []
+            for k_, x in r.results.items():
+                if gid in x.normalized.index:
+                    rows[k_] = x.normalized.loc[gid]
+                    padj[k_] = float(x.table["padj"].get(gid, np.nan))
+                    samples.append(x.samples[[s.factor]])
+            if not rows:
+                ui.note(f"{name} was not tested in any cell type (too few reads).")
+                return
+            norm = pd.DataFrame(rows).T
+            smp = pd.concat(samples)
+            smp = smp[~smp.index.duplicated()]
+            a = (norm, list(rows), pd.Series({k_: k_ for k_ in rows}), smp, s.factor)
+            kw2 = dict(a2, padj={k_: (None if np.isnan(v) else v) for k_, v in padj.items()}, ncols=4)
+            SU.figure(ws, "de_gene_every", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: norm.T, section=SECTION,
+                      marks=f"{name} in each cell type: dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of the comparison in that cell type",
+                      title=f"{name} in every cell type",
+                      how=f"One panel per cell type: {name}, counts of that type's cells added up per replicate and normalised. The p-value is the one "
+                          "of this comparison in that cell type. Types left out: too few reads of the gene to test it."
+                      + (f" Not tested at all: {', '.join(r.skipped)}." if r.skipped else ""))
+            return
+        lists = ui.gene_list_input(ws, "scd_gl", gn, "Genes", allow_sets=False)
+        ids = list(dict.fromkeys([*(x for v in lists.values() for x in v), *picks])) or list(res.significant().sort_values("pvalue").index[:4])
+        ids = [x for x in ids if x in res.normalized.index][:24]
+        if not ids:
+            ui.note("Paste genes, pick a saved list or click genes in the table below.")
+            return
+        ncols = st.slider("Plots per row", 1, 8, 4, key="scd_g_cols")
+        a = (res.normalized, ids, gn, res.samples, s.factor)
+        kw2 = dict(a2, padj=res.table["padj"].to_dict(), ncols=ncols)
+        SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[ids].T.rename(columns=gn.to_dict()), section=SECTION,
+                  marks="dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of this comparison", title=f"Genes in {t}" if t != A.ALL else "Genes",
+                  how=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.")
+                  + " The p-value is the adjusted one of this comparison." + ("" if picks or any(lists.values()) else " The four clearest genes; choose others above or click them in the table."))
 
     def _strength(self, ws, sd, r) -> None:
         """Which cell types change most, measured so that types with few cells are not at a disadvantage."""
