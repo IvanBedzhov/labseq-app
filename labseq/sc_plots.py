@@ -254,10 +254,10 @@ def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str 
         x=x.ravel(), y=y.ravel(), mode="markers", showlegend=False,
         customdata=np.column_stack([np.tile(g, len(t)), np.repeat(t, len(g)), v.round(2).astype(str), p.round(1).astype(str)]),
         hovertemplate="%{customdata[0]} in %{customdata[1]}<br>mean %{customdata[2]}<br>%{customdata[3]} % of cells<extra></extra>",
-        marker=dict(size=_dot_px(p), color=v, cmin=lo, cmax=hi, colorscale=_colorscale(scale, center),
+        marker=dict(size=_dot_px(p, LEGEND_PX), color=v, cmin=lo, cmax=hi, colorscale=_colorscale(scale, center),
                     line=dict(width=0.5, color=ST.faint()), colorbar=dict(title=bar, thickness=14, len=0.55, y=1, yanchor="top"))))
     for q in (20, 50, 100):
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{q} %", marker=dict(size=float(_dot_px(np.array([q]))[0]),
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{q} %", marker=dict(size=float(_dot_px(np.array([q]), LEGEND_PX)[0]),
                                                                                               color="#8a8f98")))
     across, down = (t, g) if tall else (g, t)
     fig = _layout(fig, title, height=max(330, (24 if tall else 34) * len(down) + 170))
@@ -272,6 +272,9 @@ def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str 
 def _genes_on_rows(mean: pd.DataFrame) -> bool:
     """More than 16 genes would crowd the x axis."""
     return mean.shape[1] > max(16, mean.shape[0])
+
+
+LEGEND_PX = 16.0  # plotly draws no legend dot larger than this, so a larger 100 % dot would make the legend wrong
 
 
 def _dot_px(p: np.ndarray, full: float = 22.0) -> np.ndarray:

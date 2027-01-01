@@ -751,7 +751,6 @@ def test_strength_is_zero_without_a_change(null):
 
 
 def test_table_of_all_cell_types(ws, sd):
-    from labseq import sc_plots as SP
     from labseq import static_plots as S
 
     r = A.compare_groups(sd, KO_WT, SET)
