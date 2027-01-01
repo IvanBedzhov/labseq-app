@@ -1,5 +1,15 @@
 # What's new
 
+## 0.14.0 (January 2027)
+**Single cell: raw files, clusters, cell type names, paths and signals**
+- **Open** reads more files: 10x (.h5 and the matrix folder), BD Rhapsody, Seurat .rds (without R), .h5mu and .loom, next to .h5ad. The original file is never changed.
+- **Prepare raw files** (only for files that are not yet analysed): cell filters with suggested limits per sample, doublets per sample (Scrublet), and the cells kept per sample. An analysed file can be filtered further if you want.
+- **Clusters & UMAP**: make a new **view** (all cells or the ones you choose) with its own map and clusters, optionally corrected for sample with Harmony; the page shows how well samples mix and that cell types stay apart. The file's own clusters, labels and map are never changed. A **stability check** re-clusters random subsets and flags clusters that fall apart.
+- **Name cell types**: suggestions from your own marker lists or a labelled reference file, with a heatmap and the lead over the second best. A name is filled in only when it is clear; unstable clusters are flagged. Names are saved as a new column.
+- **Pseudotime**: order cells along a path from the start cells you choose, follow genes along it, and compare groups on animals. A warning appears when the path jumps between groups that don't touch.
+- **Cell–cell signalling**: ligand–receptor pairs between and within cell types (autocrine included), with a network, a dot plot and a table; groups compared across animals.
+- The clustering tools (Scanpy) are an add-on, set up once on first use (a few minutes, needs internet).
+
 ## 0.13.0 (January 2027)
 **Single cell, first round of improvements**
 - **Open .h5ad**: the file you opened comes first, in its own tab; another file or the example is one tab away. Before, everything about the file was shown twice.
