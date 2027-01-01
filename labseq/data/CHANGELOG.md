@@ -8,7 +8,12 @@
 - **Name cell types**: suggestions from your own marker lists or a labelled reference file, with a heatmap and the lead over the second best. A name is filled in only when it is clear; unstable clusters are flagged. Names are saved as a new column.
 - **Pseudotime**: order cells along a path from the start cells you choose, follow genes along it, and compare groups on animals. A warning appears when the path jumps between groups that don't touch.
 - **Cell–cell signalling**: ligand–receptor pairs between and within cell types (autocrine included), with a network, a dot plot and a table; groups compared across animals.
+- **Ambient RNA** (Quality control, for raw 10x files with their raw_feature_bc_matrix): the share of "soup" RNA from empty droplets is estimated per sample, and can be subtracted (SoupX idea). The corrected counts are an extra layer of the app's own copy; a switch says which counts the plots and tests use.
+- **Genes > Several genes**: choose which groups are shown, as on the heatmap. Two new plots: **stacked violins** (one row per gene, one column per group) and **each gene between groups** (in one cell type, one dot per animal, with a test on the animals corrected for the genes shown).
+- **Compare groups**, closer to the bulk RNA-seq page: mark your own genes on the volcano and MA plot (labelled, the others faded), a **heatmap** of the top or your genes over the replicates, your genes with one dot per replicate and the comparison's p-value, and **one gene in every cell type**.
+- **Violins** can show the animals, single cells, both or no dots. *Cell cycle & scores* can show only the cell types you pick.
 - The clustering tools (Scanpy) are an add-on, set up once on first use (a few minutes, needs internet).
+- The **launcher** lists what each version contains (read from the version you choose, no longer fixed in the launcher).
 
 ## 0.13.0 (January 2027)
 **Single cell, first round of improvements**

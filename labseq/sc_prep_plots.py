@@ -618,3 +618,66 @@ def s_change_bars(d, a, b, *, title=""):
               frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=_fs())
     S._title(ax, title)
     return fig
+
+
+# ------------------------------------------------------------------------- several genes: stacked violins
+
+
+@ST.styled("singlecell", after=_tag)
+def stacked_violins(values: dict[str, dict[str, np.ndarray]], genes: list[str], groups: list[str], colors: dict[str, str], *,
+                    title: str = "") -> go.Figure:
+    """One row per gene, one column per group; each row has its own scale (``values``: gene -> group -> values of the cells)."""
+    from plotly.subplots import make_subplots
+
+    n = len(genes)
+    fig = make_subplots(rows=n, cols=1, shared_xaxes=True, vertical_spacing=0.012)
+    for r, g in enumerate(genes, start=1):
+        for i, grp in enumerate(groups):
+            v = values[g].get(grp, np.zeros(0))
+            if len(v) < 3 or np.ptp(v) == 0:
+                fig.add_trace(go.Scatter(x=[i], y=[float(v.mean()) if len(v) else 0.0], mode="markers", marker=dict(color=colors.get(grp, "#888"), size=4),
+                                         showlegend=False, hovertemplate=f"{g}, {grp}: all cells %{{y:.2f}}<extra></extra>"), row=r, col=1)
+                continue
+            fig.add_trace(go.Violin(x0=i, y=v, width=0.8, points=False, line=dict(color=colors.get(grp, "#888"), width=1), fillcolor=colors.get(grp, "#888"),
+                                    opacity=0.6, spanmode="hard", scalemode="width", showlegend=False, hoverinfo="skip"), row=r, col=1)
+        top = max((float(np.max(values[g][x])) for x in groups if len(values[g].get(x, []))), default=1.0)
+        fig.update_yaxes(row=r, col=1, range=[0, max(top, 0.1) * 1.08], nticks=2)
+    fig = _layout(fig, title, height=max(300, 130 + 62 * n))
+    for r, g in enumerate(genes, start=1):
+        ya = fig.layout["yaxis" if r == 1 else f"yaxis{r}"].domain
+        fig.add_annotation(x=-0.035, y=(ya[0] + ya[1]) / 2, xref="paper", yref="paper", xanchor="right", showarrow=False, text=f"<i>{g}</i>",
+                           font=dict(size=ST.get().font_size * 0.9))
+    fig.update_layout(margin=dict(l=40 + 7 * max(len(g) for g in genes)))
+    fig.update_xaxes(tickvals=list(range(len(groups))), ticktext=groups, range=[-0.6, len(groups) - 0.4], row=n, col=1,
+                     tickangle=-40 if len(groups) > 5 else 0)
+    fig.update_yaxes(tickfont_size=ST.get().font_size * 0.7)
+    fig.add_annotation(x=1.0, y=1.0, xref="paper", yref="paper", xanchor="right", yanchor="bottom", showarrow=False,
+                       text="each row: log expression, own scale", font=dict(size=ST.get().font_size * 0.75, color=ST.faint()))
+    return fig
+
+
+@ST.styled("singlecell", after=S._finish)
+def s_stacked_violins(values, genes, groups, colors, *, title=""):
+    n = len(genes)
+    fig, axs = S._subplots((1.4 + 0.55 * len(groups), 0.35 + 0.42 * n), n, 1, squeeze=False, sharex=True)
+    for r, g in enumerate(genes):
+        ax = axs[r][0]
+        for i, grp in enumerate(groups):
+            v = values[g].get(grp, np.zeros(0))
+            if len(v) >= 3 and np.ptp(v) > 0:
+                b = ax.violinplot([v], [i], widths=0.8, showextrema=False)["bodies"][0]
+                b.set(facecolor=colors.get(grp, "#888"), edgecolor=colors.get(grp, "#888"), alpha=0.6, linewidth=0.6)
+            elif len(v):
+                ax.plot(i, float(v.mean()), "o", ms=2, color=colors.get(grp, "#888"))
+        ax.set_ylabel(g, rotation=0, ha="right", va="center", style="italic", fontsize=_fs() * 0.9)
+        ax.set_ylim(bottom=0)
+        ax.tick_params(axis="y", labelsize=_fs() * 0.6)
+        ax.locator_params(axis="y", nbins=2)
+        ax.spines[["top", "right"]].set_visible(False)
+    long = max((len(x) for x in groups), default=0) > 6
+    axs[-1][0].set_xticks(range(len(groups)), groups, rotation=40 if long else 0, ha="right" if long else "center")
+    axs[0][0].set_title("each row: log expression, own scale", loc="right", fontsize=_fs() * 0.7, color="#777777")
+    fig.subplots_adjust(hspace=0.16)
+    if title:
+        fig.suptitle(title, x=0.02, ha="left", fontsize=_fs() * 1.3)
+    return fig

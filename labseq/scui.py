@@ -408,6 +408,13 @@ def map_cells(sd: C.SCData, m: dict, mask: np.ndarray) -> tuple[np.ndarray, np.n
     return ix, xy[ix], extra
 
 
+def dots_choice(box, key: str, samples: bool = True) -> str:
+    """Which dots a violin plot shows: the replicates' means (default), single cells, both or none."""
+    opts = list(SP.DOTS) if samples else ["cells", "none"]
+    return box.selectbox("Dots", opts, key=key, format_func=SP.DOTS.get, help="Samples: the mean of each replicate (what a test compares). Cells: "
+                         f"single cells, at most {SP.CELL_DOTS} random ones per violin; the violin shape uses all cells.")
+
+
 def map_how(m: dict, sd: C.SCData, color: str, extra: str = "") -> str:
     """How to read a map of cells. ``color``: what the colour stands for."""
     from labseq.analysis import sc_prepare as P  # late: the views module needs this one

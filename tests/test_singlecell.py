@@ -366,6 +366,16 @@ def test_compare_button_results_page_report_and_project(ws, tmp_path):
     assert not at.exception, at.exception
     res = next(iter(ws.results[ws.chrom_kind("scde", ws.dataset_id("scrna"))].values()))
     assert res.per_type().loc["Nascent mesoderm", "up"] > 30
+    # the views as on the bulk page: highlighted genes, heatmap, genes per replicate and one gene in every cell type
+    for view, extra in (("Volcano", {"scd_dim": True}), ("MA plot", {}), ("Heatmap", {}), ("Genes", {}), ("Genes", {"scd_g_every": True})):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(PAGE.format(m="sc_de"), default_timeout=300)
+        at.session_state["scd_view"] = view
+        for k, v in extra.items():
+            at.session_state[k] = v
+        at.run()
+        assert not at.exception, (view, at.exception)
     at = run("sc_results")
     shown = " ".join(str(x.value) for x in [*at.markdown, *at.dataframe])
     assert "Eomes" in shown and "Nascent mesoderm" in shown
@@ -655,6 +665,36 @@ def test_heatmap_of_cells_means_and_percent(ws):
         assert not at.exception, v
     at.toggle(key=next(t.key for t in at.toggle if t.label == "Split violins")).set_value(True).run()
     assert not at.exception and sd.n_cells
+
+
+def test_several_genes_and_scores_show_only_the_groups_picked(ws, monkeypatch):
+    """Ivan 2027-01-01: Several genes had no choice of groups (the Heatmap had)."""
+    from labseq import scui
+
+    shown = []
+    real = scui.figure
+    monkeypatch.setattr(scui, "figure", lambda ws_, k, fig, *a, **kw: (shown.append((k, fig)), real(ws_, k, fig, *a, **kw))[1])
+    sd = ws.chrom["scrna"]
+    two = sd.levels("celltype")[:2]
+    at = run("sc_genes")
+    next(b for b in at.text_area if str(b.key).startswith("scg_many")).set_value("Eomes, Mixl1, Otx2").run()
+    key = next(m.key for m in at.multiselect if str(m.key).startswith("scg_many_g_"))
+    shown.clear()
+    at.multiselect(key=key).set_value(two).run()
+    assert not at.exception
+    dot = next(f for k, f in shown if k == "genes_dot")
+    labels = {str(v) for ax in ("xaxis", "yaxis") for v in (dot.layout[ax].ticktext or [])}
+    assert set(two) <= labels and not (set(sd.levels("celltype")) - set(two)) & labels
+    at.radio(key="scg_many_kind").set_value("violins").run()
+    assert not at.exception and any(k == "genes_stack" for k, _ in shown)
+    at.radio(key="scg_many_kind").set_value("between").run()
+    assert not at.exception, at.exception
+    fig = next(f for k, f in reversed(shown) if k == "genes_between")
+    assert len(fig.data) > 0
+    assert any("q = " in str(a.text) for a in fig.layout.annotations) or any("No test" in str(c.value) for c in at.caption)
+    at = run("sc_scores")
+    at.multiselect(key="scs_show").set_value(two[:1]).run()
+    assert not at.exception
 
 
 def test_the_dropped_file_may_be_as_big_as_memory_and_disk_allow(monkeypatch):

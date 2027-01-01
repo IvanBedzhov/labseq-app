@@ -49,6 +49,12 @@ def every_score(ws: Workspace, sd) -> dict[str, A.ScoreResult]:
     return SU.calc(ws, "allscores", "Testing the ready-made scores", A.all_scores, sd, SU.means(ws, sd), SU.average(ws, sd))
 
 
+def _shown(types: list[str]) -> list[str]:
+    """The cell types picked for the plots of this page (all when none are picked), in the page's order."""
+    pick = st.session_state.get("scs_show") or []
+    return [t for t in types if t in pick] if pick else list(types)
+
+
 class ScScores(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Cell cycle & scores")
@@ -56,6 +62,8 @@ class ScScores(Module):
         if sd is None:
             return
         mask = SU.filter_bar(ws, sd)
+        st.multiselect("Cell types in the plots", sd.levels("celltype"), key="scs_show", placeholder="All",
+                       help="Only the plots change: tests and their q-values still cover every cell type.")
         names = ["Cell cycle", "Ready-made scores", "My genes", "My bulk result"]
         for t, n, fn in zip(ui.tabs(names, key="scs_tabs"), names, (self._cycle, self._ready, self._own, self._bulk), strict=True):
             with t, ui.guarded(n):
@@ -99,7 +107,7 @@ class ScScores(Module):
         if d.empty:
             ui.note(f"No cell type has {A.MIN_CELLS} cells in a replicate.")
             return
-        types = [t for t in sd.levels("celltype") if (d["celltype"] == t).any()]
+        types = _shown([t for t in sd.levels("celltype") if (d["celltype"] == t).any()])
         conds = [sd.reference, sd.target] if sd.target else sd.levels("condition")
         ph = [p for p in lv if p in d]
         mean = d.groupby(["celltype", "condition"])[ph].mean()
@@ -143,7 +151,7 @@ class ScScores(Module):
             return
         t = pd.DataFrame({k: v.table["times_random"] for k, v in res.items()}).T
         q = pd.DataFrame({k: v.table["padj"].where(v.table["random"] < 0.05) for k, v in res.items()}).T
-        t = t[[x for x in sd.levels("celltype") if x in t]].dropna(axis=1, how="all")
+        t = t[[x for x in _shown(sd.levels("celltype")) if x in t]].dropna(axis=1, how="all")
         star = q[t.columns].map(lambda v: "*" if v < 0.05 else "")
         if t.empty:
             ui.note("No cell type has enough cells in two replicates per condition.")
@@ -262,16 +270,17 @@ class ScScores(Module):
             with plot:
                 SU.figure(ws, f"score_{k}_map", SP.umap_values(xy, v[ix], **kw), lambda: SP.s_umap_values(xy, v[ix], **kw), lambda: SU.map_data(sd, ix, xy, m, v[ix], "score", extra), section=SECTION,
                           title=sset.name, how=SU.map_how(m, sd, "its score", f"{METHOD} {src}"))
-        types, conds = sd.levels("celltype"), sd.levels("condition") or ["all cells"]
+        types, conds = _shown(sd.levels("celltype")), sd.levels("condition") or ["all cells"]
         cond = sd.column("condition")
         cond = np.full(sd.n_cells, "all cells", dtype=object) if cond is None or conds == ["all cells"] else cond.to_numpy()
         smp = sd.column("sample")
         cells, reps = SP.sample_violin(v, sd.column("celltype"), cond, smp if smp is not None else np.full(sd.n_cells, "", dtype=object))
         col = SU.colors(ws, sd, "condition") if conds != ["all cells"] else {"all cells": "#4c72b0"}
         a = (cells, reps, types, conds, col)
-        kw = dict(title=sset.name, ylab="Score", few=A.MIN_CELLS)
-        SU.figure(ws, f"score_{k}_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: reps.reset_index(drop=True), section=SECTION, marks="violin = single cells, dot = mean of one replicate", title=f"{sset.name} per cell type",
-                  how=f"The violin is wide where many cells have that score. Dots: mean of each replicate; compare these. 0: no more than random genes. {src}")
+        dots = SU.dots_choice(st, f"scs_{k}_dots", len(reps) > 0)
+        kw = dict(title=sset.name, ylab="Score", few=A.MIN_CELLS, dots=dots)
+        SU.figure(ws, f"score_{k}_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: reps.reset_index(drop=True), section=SECTION, marks=SP.violin_marks(dots), title=f"{sset.name} per cell type",
+                  how=f"The violin is wide where many cells have that score. {SP.violin_how(dots)} 0: no more than random genes. {src}")
         if not (sd.reference and sd.target and SU.has_samples(sd)):
             return
         reps, t = A.score_test(sd, SU.means(ws, sd), sset, avg)

@@ -5,8 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import streamlit as st
+from scipy import stats
 
 from labseq import sc_plots as SP
+from labseq import sc_prep_plots as PP
 from labseq import scui as SU
 from labseq import suggest, ui
 from labseq.analysis import singlecell as A
@@ -16,6 +18,8 @@ from labseq.core.workspace import Workspace
 from labseq.modules.sc_celltypes import TWO, dot_values
 
 FEW = A.MIN_CELLS
+MANY = {"dots": "Dot plot", "violins": "Stacked violins", "between": "Each gene between groups"}
+STACK_CELLS = 1500
 
 
 class ScGenes(Module):
@@ -110,20 +114,20 @@ class ScGenes(Module):
         cells, reps = SP.sample_violin(x[mask], grp, cond, smp)
         cells = cells[cells["condition"].isin(conds)]
         col = SU.colors(ws, sd, split) if split else {alone: "#4c72b0"}
-        c = st.columns([3, 2], vertical_alignment="bottom")
+        c = st.columns([3, 1.4, 1.4], vertical_alignment="bottom")
         types = [t for t in sd.levels(by) if (grp == t).any()]
         show = c[0].multiselect("Groups in this plot", types, key=f"scg_vtypes_{ui.slug(by)}", placeholder="All")
-        half = len(conds) == 2 and c[1].toggle("Split violins", False, key="scg_half", help="The two groups as the two halves of one violin.")
+        dots = SU.dots_choice(c[1], "scg_vdots", len(reps) > 0)
+        half = len(conds) == 2 and c[2].toggle("Split violins", False, key="scg_half", help="The two groups as the two halves of one violin.")
         a = (cells, reps, show or types, conds, col)
         what = SU.name_of(by).lower()
-        kw = dict(title=f"{name} per {what}", few=FEW, split=half)
+        kw = dict(title=f"{name} per {what}", few=FEW, split=half, dots=dots)
         t = reps.rename(columns={"group": what, "condition": SU.name_of(split).lower() if split else "cells of", "size": "cells"})
         seen = pd.DataFrame({"g": grp, "c": cond, "s": smp, "on": x[mask] > 0}).groupby(["g", "c", "s"])["on"].mean()
         t["% cells with it"] = [100 * seen.get(k_, np.nan) for k_ in zip(reps["group"], reps["condition"], reps["sample"], strict=True)]
         t = t.round(4).reset_index(drop=True)
-        SU.figure(ws, "gene_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: t, marks="violin = single cells, dot = mean of one replicate", title=f"{name} per {what}",
-                  how="The violin is wide where many cells have that value. Dots: the mean of all cells of one replicate. Compare the dots, not the violins: cells of one animal "
-                          "are not independent. The test is on the Compare groups page.")
+        SU.figure(ws, "gene_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: t, marks=SP.violin_marks(dots), title=f"{name} per {what}",
+                  how=f"The violin is wide where many cells have that value. {SP.violin_how(dots)} The test is on the Compare groups page.")
 
     # ------------------------------------------------------------------ several genes
     @staticmethod
@@ -140,14 +144,21 @@ class ScGenes(Module):
         ids = self._genes(ws, sd, "scg_many", 60)
         if not ids:
             return
-        c = st.columns(3)
+        kind = st.radio("Plot", list(MANY), horizontal=True, key="scg_many_kind", format_func=MANY.get)
+        c = st.columns([1, 1.4, 1, 1])
         by = c[0].selectbox("Group by", SU.groupings(sd, 60), format_func=SU.name_of, key="scg_many_by")
-        scaled = c[1].toggle("Compare within each gene", False, key="scg_many_z", help="Colours show how far a group is above or below the average of that gene "
+        pick = c[1].multiselect("Groups", sd.levels(by), key=f"scg_many_g_{ui.slug(by)}", placeholder="All",
+                                help="The groups in this plot, in this order. Empty = all. With 'Compare within each gene', the z-score is over the groups shown.")
+        if kind == "violins":
+            return self._stacked(ws, sd, mask, ids, by, list(pick) or sd.levels(by))
+        if kind == "between":
+            return self._between(ws, sd, mask, ids, by, list(pick) or sd.levels(by), c[2])
+        scaled = c[2].toggle("Compare within each gene", False, key="scg_many_z", help="Colours show how far a group is above or below the average of that gene "
                              "(z-score).")
-        split = c[2].toggle("Split by condition", False, key="scg_many_split", disabled=len(sd.levels("condition")) < 2 or by == "condition")
+        split = c[3].toggle("Split by condition", False, key="scg_many_split", disabled=len(sd.levels("condition")) < 2 or by == "condition")
         lim = SU.scale_controls(f"scg_many_{scaled}", False, default=(-2.0, 2.0) if scaled else (0.0, 3.0))["limits"]
         m = SU.filtered_means(ws, sd, mask, by)
-        types = sd.levels(by)
+        types = list(pick) or sd.levels(by)
         if split and by != "condition":
             g = sd.groups()
             conds = sd.levels("condition")
@@ -164,6 +175,82 @@ class ScGenes(Module):
                   lambda: a[0].T.add_prefix(f"{bar}, ").join(a[1].T.add_prefix("% cells, ")), marks="z-score: 0 = the gene's own average, 1 = one standard deviation above it" if scaled else "", title=f"Genes per {SU.name_of(by).lower()}",
                   how="One dot per gene and group. Dot size: percent of cells in which the gene was seen. Colour: " + ("above or below the gene's own average (z-score)." if
                           scaled else "mean of all cells (log, normalised)."))
+
+    @staticmethod
+    def _stacked(ws, sd, mask, ids, by, groups) -> None:
+        most = 30
+        if len(ids) > most:
+            st.caption(f"The first {most} genes are shown as violins.")
+            ids = ids[:most]
+        g = sd.column(by).to_numpy()
+        rng = np.random.default_rng(0)
+        at = {}
+        for v in groups:
+            j = np.flatnonzero(mask & (g == v))
+            at[v] = np.sort(rng.choice(j, STACK_CELLS, replace=False)) if len(j) > STACK_CELLS else j
+        names = [str(sd.gene_names[i]) for i in ids]
+        values = {}
+        for i, n in zip(ids, names, strict=True):
+            x = sd.expr(i)
+            values[n] = {v: x[at[v]] for v in groups}
+        col = SU.colors(ws, sd, by, groups)
+        what = SU.name_of(by).lower()
+        SU.figure(ws, "genes_stack", PP.stacked_violins(values, names, groups, col), lambda: PP.s_stacked_violins(values, names, groups, col),
+                  lambda: pd.DataFrame({n: {v: float(np.mean(values[n][v])) if len(values[n][v]) else np.nan for v in groups} for n in names}),
+                  title=f"Genes per {what}",
+                  how=f"One row per gene, one column per {what}. The violin is wide where many cells have that value; each row has its own scale "
+                      f"(log, normalised), so compare the groups within a row, not the rows. At most {STACK_CELLS:,} random cells per {what}. "
+                      "Colour only tells the groups apart. Single cells of one animal are not independent: tests are under 'Each gene between groups'.")
+
+    @staticmethod
+    def _between(ws, sd, mask, ids, by, groups, box) -> None:
+        if not SU.can_compare(sd, "Comparing groups gene by gene"):
+            return
+        most = 16
+        if len(ids) > most:
+            st.caption(f"The first {most} genes are shown.")
+            ids = ids[:most]
+        size = pd.Series(sd.column(by).to_numpy()[mask]).value_counts()
+        within = box.selectbox(f"Within {SU.name_of(by).lower()}", groups, key=f"scg_btw_in_{ui.slug(by)}",
+                               index=int(np.argmax([size.get(v, 0) for v in groups])), help="The conditions are compared in these cells only.")
+        conds = sd.levels("condition")
+        m = SU.filtered_means(ws, sd, mask, by)
+        cols = [k for k in m.n.index if k[0] == within]
+        if not cols:
+            ui.note(f"No cells of {within} in the cells chosen.")
+            return
+        g = sd.groups()
+        names = [str(sd.gene_names[i]) for i in ids]
+        d = pd.DataFrame([(n, g.get(s_, ""), s_, float(m.mean.loc[i, (within, s_)]), int(m.n[(within, s_)]))
+                          for i, n in zip(ids, names, strict=True) for (_, s_) in cols],
+                         columns=["group", "condition", "sample", "value", "cells"])
+        d = d[d["condition"].isin(conds) & (d["cells"] >= FEW)]
+        notes, test = {}, None
+        ref, tgt = (sd.reference, sd.target) if sd.reference and sd.target else (conds[0], conds[1]) if len(conds) == 2 else ("", "")
+        counts = d.drop_duplicates("sample").groupby("condition").size()
+        if ref and min(counts.get(ref, 0), counts.get(tgt, 0)) >= 2:
+            rows = []
+            for n in names:
+                x = d[d["group"] == n]
+                a_, b_ = x.loc[x["condition"] == ref, "value"].to_numpy(), x.loc[x["condition"] == tgt, "value"].to_numpy()
+                p = float(stats.ttest_ind(b_, a_).pvalue) if np.ptp(np.r_[a_, b_]) > 0 else np.nan
+                rows.append((n, a_.mean(), b_.mean(), b_.mean() - a_.mean(), p, len(a_), len(b_)))
+            test = pd.DataFrame(rows, columns=["gene", ref, tgt, "difference", "pvalue", f"animals {ref}", f"animals {tgt}"]).set_index("gene")
+            test.insert(4, "padj", A.bh(test["pvalue"]))
+            notes = {n: (f"q = {q:.2g}" if np.isfinite(q) else "") for n, q in test["padj"].items()}
+        else:
+            st.caption(f":material/info: No test: each condition needs at least 2 animals with {FEW} or more cells of {within} "
+                       f"(now {', '.join(f'{k} {v}' for k, v in counts.items()) or 'none'}).")
+        col = SU.colors(ws, sd, "condition")
+        kw = dict(title=f"In {within}", ylab="Mean expression of the animal (log, normalised)", notes=notes, zero=True)
+        a = (d, names, [c_ for c_ in conds if c_ in set(d["condition"])], col)
+        SU.figure(ws, "genes_between", SP.replicate_dots(*a, **kw), lambda: SP.s_replicate_dots(*a, **kw), lambda: d.reset_index(drop=True),
+                  marks="dot = one animal (replicate), line = mean" + (", q = adjusted p-value" if notes else ""), title=f"Genes in {within}",
+                  how=f"One column per gene. Each dot is one animal: the mean of its cells of {within} (animals with fewer than {FEW} such cells are left out); the line is the mean of the "
+                      "animals of a condition. " + (f"q: t-test on the animals ({tgt} against {ref}), corrected for the {len(names)} genes shown "
+                                                    "(Benjamini-Hochberg)." if notes else "No test: too few animals."))
+        if test is not None:
+            st.dataframe(test, width="stretch", column_config={"pvalue": SU.p_col("p-value"), "padj": SU.p_col("q")})
 
     # ------------------------------------------------------------------ heatmap
     def _heat(self, ws, sd, mask) -> None:
