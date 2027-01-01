@@ -12,7 +12,7 @@ license = { text = "Proprietary" }
 dependencies = [
     "streamlit>=1.60",
     "pandas>=2.2",
-    "numpy>=1.26",
+    "numpy>=1.26,<2.6",  # numba (Scanpy add-on) 0.68 supports NumPy up to 2.5; lift when numba does
     "scipy>=1.12",
     "statsmodels>=0.14",
     "scikit-learn>=1.4",

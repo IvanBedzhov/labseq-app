@@ -457,7 +457,7 @@ def test_names_of_the_conditions_are_used(ws):
 
 def test_opened_file_comes_first(ws):
     at = run("sc_import")
-    assert [t.label.split(": ")[-1] for t in at.tabs][:3] == ["Open now", "Another .h5ad", "Example data"]
+    assert [t.label.split(": ")[-1] for t in at.tabs][:3] == ["Open now", "Another file", "Example data"]
 
 
 def _cellxgene(**extra) -> pd.DataFrame:

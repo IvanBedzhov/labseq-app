@@ -205,6 +205,28 @@ def _read_10x_h5(p: Path):
     return x, bars, ids, names, ftype
 
 
+SOUP_MAX = 100  # droplets with at most this many counts are taken as empty (SoupX's default range, Young & Behjati 2020)
+
+
+def _soup(x, umi: np.ndarray) -> tuple[np.ndarray, int] | None:
+    """Counts per gene in the empty droplets (1..SOUP_MAX counts): what floats in the liquid."""
+    empty = (umi > 0) & (umi <= SOUP_MAX)
+    if empty.sum() < 1000:
+        return None
+    return np.asarray(x[empty].sum(0), dtype=np.float64).ravel(), int(empty.sum())
+
+
+def _raw_sibling(p: Path) -> Path | None:
+    """The unfiltered matrix next to a filtered one (Cell Ranger writes both)."""
+    if "filtered" not in p.name:
+        return None
+    cands = [p.with_name(p.name.replace("sample_filtered", "raw").replace("filtered", "raw"))]
+    if p.parent.name == "count" and p.parent.parent.parent.name == "per_sample_outs":  # Cell Ranger multi: outs/multi/count
+        m = p.parent.parent.parent.parent / "multi" / "count"
+        cands += [m / "raw_feature_bc_matrix.h5", m / "raw_feature_bc_matrix"]
+    return next((q for q in cands if q != p and q.exists()), None)
+
+
 def _counts_part(sample: Sample, reader, notes: list[str]):
     x, bars, ids, names, ftype = reader(sample.path)
     gex = ftype == "Gene Expression"
@@ -214,7 +236,9 @@ def _counts_part(sample: Sample, reader, notes: list[str]):
                      f"{int(gex.sum()):,} genes.")
     x, ids, names = x[:, gex], ids[gex], names[gex]
     umi = np.asarray(x.sum(1)).ravel()
+    soup = None
     if len(bars) > 100_000 and np.median(umi) < 50:
+        soup = _soup(x, umi)
         # Cell Ranger 2 rule: a cell has at least a tenth of the counts of the 99th-percentile barcode among the top N
         top = np.sort(umi)[::-1][:EXPECTED_CELLS]
         cut = max(MIN_UMI_RAW, 0.1 * np.percentile(top, 99))
@@ -223,7 +247,21 @@ def _counts_part(sample: Sample, reader, notes: list[str]):
                      f"{int(keep.sum()):,} barcodes with at least {cut:,.0f} counts are kept as cells (the rule Cell Ranger 2 used). "
                      "Use the filtered matrix from Cell Ranger if you have it.")
         x, bars = x[keep], bars[keep]
-    return x, bars, ids, names
+    else:
+        raw = _raw_sibling(sample.path)
+        if raw is not None:
+            try:
+                rx, _, rids, _, rft = (_read_10x_h5 if raw.suffix == ".h5" else _read_mtx)(raw)
+                rg = rft == "Gene Expression"
+                rx, rids = rx[:, rg], rids[rg]
+                got = _soup(rx, np.asarray(rx.sum(1)).ravel())
+                if got is not None:
+                    pos = pd.Index(rids).get_indexer(ids)
+                    soup = (np.where(pos >= 0, got[0][np.maximum(pos, 0)], 0.0), got[1])
+                    notes.append(f"{sample.name}: the empty droplets of {raw.name} are used to estimate ambient RNA (Quality control).")
+            except Exception:  # noqa: BLE001 - the soup is optional; the cells are read anyway
+                soup = None
+    return x, bars, ids, names, soup
 
 
 def _bd_tags_table(tags: Path, bars: np.ndarray, notes: list[str]) -> pd.Series:
@@ -265,24 +303,32 @@ def _stack(parts: list[tuple], notes: list[str]):
 def _tables(det: Detected, progress=None):
     """counts (cells x genes, CSR), obs, var, obsm, notes for every kind except h5ad."""
     notes = list(det.notes)
-    obsm: dict[str, np.ndarray] = {}
+    obsm: dict = {}
+    soups: dict[str, tuple[pd.Series, int]] = {}
     tell = progress or (lambda f, t: None)
     if det.kind in ("10x_h5", "10x_mtx", "10x_multi", "bd_mex"):
         parts = []
         for i, s in enumerate(det.samples):
             tell(0.1 + 0.6 * i / len(det.samples), f"reading {s.name}")
             reader = _read_10x_h5 if s.path.suffix == ".h5" else _read_mtx
-            x, bars, ids, names = _counts_part(s, reader, notes)
+            x, bars, ids, names, soup = _counts_part(s, reader, notes)
             if det.kind == "bd_mex" and s.tags is not None:
                 tag = _bd_tags_table(s.tags, bars, notes)
                 keep = tag.notna().to_numpy()
                 for t in sorted(tag[keep].unique()):
                     sel = keep & (tag == t).to_numpy()
                     parts.append((x[sel], bars[sel], ids, names, t))
+                    if soup is not None:
+                        soups[t] = (pd.Series(soup[0], index=ids), soup[1])
                 continue
             parts.append((x, bars, ids, names, s.name))
+            if soup is not None:
+                soups[s.name] = (pd.Series(soup[0], index=ids), soup[1])
         x, obs, ids, names = _stack(parts, notes)
         var = pd.DataFrame({"gene_symbols": names}, index=pd.Index(ids, name="gene_ids"))
+        if soups:
+            first = {k: ~v[0].index.duplicated() for k, v in soups.items()}
+            obsm["__soup__"] = {k: (v[0][first[k]].reindex(ids).fillna(0).to_numpy(), v[1]) for k, v in soups.items()}
         return x, obs, var, obsm, notes
     if det.kind == "seurat":
         tell(0.1, "reading the Seurat object")
@@ -555,7 +601,7 @@ def _logmap(x: dict) -> pd.DataFrame:
 
 
 def _key(det: Detected) -> str:
-    h = hashlib.sha1()
+    h = hashlib.sha1(b"2")  # 2: converted files also keep the empty droplets
     for p in [det.path] + [s.path for s in det.samples] + [s.tags for s in det.samples if s.tags]:
         st = p.stat()
         h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}".encode())
@@ -578,6 +624,7 @@ def convert(det: Detected, progress=None) -> tuple[Path, list[str], bool]:
     import anndata as ad
 
     x, obs, var, obsm, notes = _tables(det, progress)
+    soup = obsm.pop("__soup__", None)
     if x.shape[0] < 10:
         raise SingleCellError(f"Only {x.shape[0]} cells were found.")
     obs = obs.copy()
@@ -600,8 +647,18 @@ def convert(det: Detected, progress=None) -> tuple[Path, list[str], bool]:
     tmp = out.with_suffix(".part")
     g.write_h5ad(tmp)
     tmp.replace(out)
+    if soup:
+        names_ = list(soup)
+        np.savez(soup_path(out), samples=np.array(names_, dtype="U"), counts=np.vstack([soup[k][0] for k in names_]),
+                 empty=np.array([soup[k][1] for k in names_]), genes=var.index.to_numpy().astype("U"))
     meta.write_text(json.dumps({"notes": notes, "raw": raw, "kind": det.kind, "source": str(det.path)}))
     return out, notes, raw
+
+
+def soup_path(h5ad: str | Path) -> Path:
+    """Where the counts of the empty droplets of a converted file are kept (genes in the order of the file)."""
+    p = Path(h5ad)
+    return p.with_name(p.stem + ".soup.npz")
 
 
 def scan_any(path: str | Path, progress=None):

@@ -12,6 +12,7 @@ from labseq import scui as SU
 from labseq import ui
 from labseq.analysis import sc_prepare as P
 from labseq.core.registry import Module
+from labseq.core.sc_readers import SOUP_MAX as R_SOUP_MAX
 from labseq.core.workspace import Workspace
 
 LIMITS = [("min_counts", "Min. reads (UMIs) per cell"), ("max_counts", "Max. reads per cell"), ("min_genes", "Min. genes per cell"),
@@ -58,9 +59,7 @@ class ScQC(Module):
         with tabs[1]:
             dbl = self.doublets(ws, sd, qc, batch, why, extra)
         with tabs[2]:
-            st.info("Ambient RNA (RNA floating free in the liquid and read with every cell) is not corrected in this version. If a gene shows "
-                    "up at a low level in every cell type (often haemoglobin, or genes of the most common cell type), it may be ambient. "
-                    "Tools such as CellBender or SoupX can remove it before the file comes here.", icon=":material/air:")
+            self.ambient(ws, sd, why, batch, samples, colors, ccol)
         with tabs[3]:
             self.per_sample(qc, batch, samples, why, dbl)
         if extra:
@@ -170,6 +169,86 @@ class ScQC(Module):
                       how="Bar height = number of cells with that score. Cells right of the dashed line (red) are called doublets."
                           + (" With a threshold per sample, the line shows the lowest one." if auto else ""))
         return call if (on and extra) else None
+
+    # ------------------------------------------------------------------- ambient RNA
+    def ambient(self, ws, sd, why, batch, samples, colors, ccol) -> None:
+        keep = PU.kept(sd)
+        st.caption("Ambient RNA is RNA of broken cells that floats in the liquid and is read with every cell, so a gene of one cell type "
+                    "seems to be on at a low level in all of them. It is estimated from the empty droplets: what they hold is the soup "
+                    f"(the idea of SoupX, {P.AMBIENT_CITE}; our own code).")
+        soup = P.soup(sd)
+        if soup is None:
+            st.info("**No empty droplets in this file, so ambient RNA can't be estimated here.** The estimate needs the unfiltered counts "
+                    "that Cell Ranger also writes (raw_feature_bc_matrix). Open the Cell Ranger output folder, or the raw matrix itself, on "
+                    "the Open page. .h5ad and Seurat files no longer hold the empty droplets. CellBender (slow without a graphics card) "
+                    "can also remove ambient RNA before the file comes here.", icon=":material/air:")
+            return
+        st.caption("Empty droplets used: " + ", ".join(f"{k} {v:,}" for k, v in soup.empty.items()) + f" (droplets with 1 to {R_SOUP_MAX} counts).")
+        if "ambient" not in keep:
+            if not PU.needs_scanpy("Estimating ambient RNA"):
+                return
+            if st.button("Estimate ambient RNA", type="primary", icon=":material/air:", key="scqc_amb"):
+                out = PU.run("Estimating ambient RNA in each sample", P.estimate_ambient, sd, why["keep"].to_numpy(), soup, estimate=20 + sd.n_cells / 1000)
+                if out is not None:
+                    keep["ambient"] = out
+                    st.rerun()
+            return
+        a: P.Ambient = keep["ambient"]
+        plot, box, _ = ui.plot_with_settings("scqc_a")
+        rows = [s for s in a.rho.index]
+        with box:
+            st.markdown("**Contamination per sample (%)**")
+            st.caption("Estimated; change it if you know better. SoupX's authors find 2 to 10 % in most droplet data.")
+            t = pd.DataFrame({"sample": rows, "estimate": [100 * a.rho[s] for s in rows], "use": [round(100 * (a.rho[s] if np.isfinite(a.rho[s]) else 5.0), 1)
+                              for s in rows]})
+            t = st.data_editor(t, hide_index=True, disabled=["sample", "estimate"], key="scqc_arho",
+                               column_config={"estimate": st.column_config.NumberColumn(format="%.1f"),
+                                              "use": st.column_config.NumberColumn("use (%)", min_value=0.0, max_value=50.0, step=0.1, format="%.1f")})
+            st.caption("Each estimate rests on " + ", ".join(f"{int(a.used.get(s, 0))}" for s in rows) + " measurements: (gene, cluster) pairs "
+                       "where a soup gene is off, so that all its counts come from the soup.")
+            if st.button("Estimate again", key="scqc_aagain", icon=":material/refresh:"):
+                keep.pop("ambient")
+                st.rerun()
+        use = {r["sample"]: float(r["use"]) / 100 for _, r in t.iterrows()}
+        with plot:
+            if a.note:
+                st.warning(a.note, icon=":material/warning:")
+            share = pd.Series({s: 100 * use[s] for s in rows})
+            grp = sd.samples["group"].astype(str).to_dict() if "group" in sd.samples else {}
+            col = PP._sample_colors(rows, grp, ccol)
+            leg = {f"{c} sample": ccol[c] for c in ccol} if ccol else None
+            top = max(10.0, float(share.max()) * 1.3)
+            SU.figure(ws, "qc_amb", PP.kept_bars(share, col, legend=leg, xlab="% of each cell's counts that are ambient RNA", xmax=top, digits=1),
+                      lambda: PP.s_kept_bars(share, col, legend=leg, xlab="% of each cell's counts that are ambient RNA", xmax=top, digits=1),
+                      lambda: t, title="Ambient RNA per sample",
+                      how="Bar length = the share of each cell's counts that is expected to come from the soup, in that sample (the value in "
+                          "'use'). It rests on genes that are clearly off in some clusters: there, every count of them must be soup."
+                          + (" Colour = the sample's condition." if leg else ""))
+            g = a.top.mean(axis=1).sort_values(ascending=False).head(15)
+            SU.figure(ws, "qc_soup", PP.kept_bars(g, ["#8e6c8a"] * len(g), xlab="% of the soup's counts", xmax=float(g.max()) * 1.3, digits=1),
+                      lambda: PP.s_kept_bars(g, ["#8e6c8a"] * len(g), xlab="% of the soup's counts", xmax=float(g.max()) * 1.3, digits=1),
+                      lambda: a.top, title="Genes most found in the soup",
+                      how="Bar length = the share of all counts in the empty droplets that belong to this gene (mean over samples). These genes "
+                          "are the ones that seem to be on everywhere when ambient RNA is high (often haemoglobin or genes of the most common cell type).")
+        on = sd.counts_key == P.AMBIENT_LAYER
+        have = P.AMBIENT_LAYER in sd.slots
+        c = st.columns([2, 3], vertical_alignment="center")
+        if c[0].button("Correct ambient RNA" if not have else "Correct again with these values", icon=":material/cleaning_services:", key="scqc_acorr",
+                       type="secondary" if have else "primary"):
+            if PU.run("Removing ambient RNA from every cell", P.correct_ambient, sd, use, soup, estimate=10 + sd.n_cells / 2000) is not None:
+                st.rerun()
+        if have:
+            now = c[1].toggle("Plots, views and tests use the corrected counts", on, key="scqc_aon")
+            if now != on:
+                P.use_ambient(sd, now)
+                st.rerun()
+            used = sd.__dict__.get("ambient_rho", {})
+            st.caption(":material/check_circle: Corrected counts are saved as a new matrix in the app's copy of the file ("
+                       + ", ".join(f"{k} {100 * v:.1f}%" for k, v in used.items()) + "); the counts as read stay there too. Quality numbers "
+                       "above always use the counts as read. Views made before the correction keep their counts: make them again to use it.")
+        else:
+            c[1].caption("Each cell loses the expected soup counts, gene by gene in the soup's proportions, never below zero. The result is saved "
+                         "as a new matrix; the counts as read stay and you can switch back.")
 
     # ------------------------------------------------------------------- table
     def per_sample(self, qc, batch, samples, why, dbl) -> None:

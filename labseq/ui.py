@@ -163,7 +163,7 @@ TAB_ICONS = {
     "Fold change vs fold change": "compare_arrows", "Across comparisons": "view_column",
     "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
     "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
-    "Your .h5ad": "upload_file", "Another .h5ad": "upload_file", "Open now": "check_circle", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
+    "Your .h5ad": "upload_file", "Another .h5ad": "upload_file", "Your file": "upload_file", "Another file": "upload_file", "Open now": "check_circle", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
     "Is the gene lost?": "rule", "Which genes change?": "scatter_plot", "One cell type": "category", "All cell types at once": "grid_on",
     "All tables": "table_rows", "Cell cycle": "cached", "Ready-made scores": "menu_book", "My genes": "edit_note",
     "My bulk result": "science", "Folder on this computer": "folder_open", "Example data": "science",

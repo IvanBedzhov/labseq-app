@@ -981,7 +981,7 @@ requires-dist = [
     { name = "gseapy", specifier = ">=1.1" },
     { name = "h5py", specifier = ">=3.11" },
     { name = "matplotlib", specifier = ">=3.8" },
-    { name = "numpy", specifier = ">=1.26" },
+    { name = "numpy", specifier = ">=1.26,<2.6" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "plotly", specifier = ">=5.24" },

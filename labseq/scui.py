@@ -325,7 +325,7 @@ def map_controls(ws: Workspace, sd: C.SCData, k: str, side: bool = True, split: 
     ms = maps(sd)
     if not ms:
         return None
-    emb = box.selectbox("Map", ms, format_func=map_name, key=f"{k}_map", help="The maps stored in the file, exactly as they are. Distances "
+    emb = box.selectbox("Map", ms, format_func=map_name, key=f"{k}_map", help="The maps stored in the file, exactly as they are, and the maps of views made on Clusters & UMAP. Distances "
                         "between far-apart groups on a UMAP mean little: use it to look, not to measure.") if len(ms) > 1 else ms[0]
     dims = (0, 1)
     have = min(sd.embeddings[emb].shape[1], 20)
@@ -410,8 +410,11 @@ def map_cells(sd: C.SCData, m: dict, mask: np.ndarray) -> tuple[np.ndarray, np.n
 
 def map_how(m: dict, sd: C.SCData, color: str, extra: str = "") -> str:
     """How to read a map of cells. ``color``: what the colour stands for."""
-    t = f"Each dot is one cell, its colour shows {color}. Neighbours on the map have similar RNA; the distance between far groups means little. " \
-        f"{m['name']} from the file, unchanged."
+    from labseq.analysis import sc_prepare as P  # late: the views module needs this one
+    made = next((v for v in P.views(sd) if m.get("emb") in (v.umap, v.pcs)), None)
+    where = (f"{m['name']} calculated in the app from the {int(made.cells.sum()):,} cells of the view '{made.name}'; the file's own map is unchanged."
+             if made else f"{m['name']} from the file, unchanged.")
+    t = f"Each dot is one cell, its colour shows {color}. Neighbours on the map have similar RNA; the distance between far groups means little. {where}"
     if m["equal"]:
         t += " Each panel shows the same number of randomly chosen cells."
     if sd.n_cells > SP.MAX_SCREEN:

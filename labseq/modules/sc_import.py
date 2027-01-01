@@ -70,16 +70,18 @@ NEXT = {"sc_umap": "Look at the UMAP", "sc_genes": "See where your gene is on", 
 class ScImport(Module):
     def render(self, ws: Workspace) -> None:
         st.title("Open a single-cell file")
-        st.write("Start from the processed **.h5ad** of your facility. Cell types, UMAP, samples and values are used exactly as they are in the "
-                 "file: nothing is filtered, corrected or clustered again, and the file itself is never changed. Nothing leaves this computer.")
+        st.write("Start from the processed **.h5ad** of your facility, or from counts as they come from the sequencer's software (10x Cell "
+                 "Ranger, BD Rhapsody) or from Seurat (.rds), .h5mu and .loom. In an analysed file, cell types, UMAP, samples and values are used "
+                 "exactly as they are; new clusters and maps are saved next to them. Raw counts go to *Prepare raw files* first. Your file "
+                 "itself is never changed, and nothing leaves this computer.")
         st.info(SU.NEW, icon=":material/new_releases:")
         sd = SU.data(ws)
         if sd is None:
             SU.gone_note(ws)
             autosave.start_panel(ws)
-            t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
+            t_file, t_ex = ui.tabs(["Your file", "Example data"], key="sci_tabs")
         else:  # a new key after every opening, so that the file just opened is in front
-            t_open, t_file, t_ex = ui.tabs(["Open now", "Another .h5ad", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
+            t_open, t_file, t_ex = ui.tabs(["Open now", "Another file", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
             with t_open, ui.guarded("The open file"):
                 self._loaded(ws, sd)
         with t_file:

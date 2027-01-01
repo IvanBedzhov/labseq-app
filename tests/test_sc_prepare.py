@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.sparse as sp
 import sc_madeup as EX
 
 from labseq import addons
@@ -265,3 +266,47 @@ def test_pages_with_a_view_and_a_path(ws, sd):
     sd.__dict__["prep"].setdefault("pseudotime", {})[pt.column] = pt
     for m in PAGES:
         run(m)
+
+
+# ------------------------------------------------------------------------- ambient RNA
+
+
+def _soupy(rho: float, seed: int = 1):
+    """Cells of 4 types, each with its own 25 marker genes, plus soup (the mixture of all cells) at share ``rho``."""
+    rng = np.random.default_rng(seed)
+    n_genes, n_types, per = 600, 4, 400
+    base = rng.gamma(0.6, 1.0, n_genes)
+    prof = np.tile(base, (n_types, 1))
+    for t in range(n_types):
+        prof[t, 100 + 25 * t: 125 + 25 * t] *= 60  # markers
+        prof[t, [j for u in range(n_types) if u != t for j in range(100 + 25 * u, 125 + 25 * u)]] *= 0.0  # off elsewhere
+    prof /= prof.sum(1, keepdims=True)
+    soup = prof.mean(0)
+    cl = np.repeat(np.arange(n_types), per)
+    N = rng.integers(2000, 6000, len(cl))
+    lam = (1 - rho) * prof[cl] * N[:, None] + rho * soup[None, :] * N[:, None]
+    X = sp.csr_matrix(rng.poisson(lam).astype(np.float32))
+    return X, cl, soup, prof
+
+
+@pytest.mark.parametrize("rho", [0.02, 0.1, 0.2])
+def test_ambient_estimate_finds_the_planted_contamination(rho):
+    X, cl, soup, _ = _soupy(rho)
+    sp_ = P.Soup(pd.DataFrame({"s1": soup}), {"s1": 5000})
+    a = P.ambient_from(X, cl, np.full(X.shape[0], "s1", dtype=object), sp_, pd.Series([f"g{i}" for i in range(X.shape[1])]))
+    assert a.used["s1"] >= 10
+    assert abs(a.rho["s1"] - rho) < 0.35 * rho + 0.005, a.rho["s1"]
+
+
+def test_ambient_subtraction_removes_the_soup_and_keeps_whole_counts():
+    rho = 0.15
+    X, cl, soup, prof = _soupy(rho)
+    Y = P.subtract_ambient(X, np.full(X.shape[0], rho), soup)
+    assert (Y.data >= 0).all() and np.allclose(Y.data, np.round(Y.data))
+    removed = 1 - Y.sum(1).A1 / X.sum(1).A1
+    assert abs(np.median(removed) - rho) < 0.01
+    # a marker of type 0 is (almost) gone from the other types, and stays in type 0
+    g = list(range(100, 125))
+    other = cl != 0
+    assert Y[other][:, g].sum() < 0.2 * X[other][:, g].sum()
+    assert Y[~other][:, g].sum() > 0.9 * X[~other][:, g].sum()

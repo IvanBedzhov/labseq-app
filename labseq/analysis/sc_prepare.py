@@ -76,7 +76,7 @@ def has_counts(sd: SCData) -> bool:
 
 def qc_table(sd: SCData, progress=None) -> pd.DataFrame:
     """Per cell: reads (UMIs), genes detected, % of reads from mitochondrial genes and from ribosomal protein genes."""
-    k = sd.counts_key or sd.values
+    k = sd.__dict__.get("counts_before_ambient") or sd.counts_key or sd.values  # quality is judged on the counts as read
     names = sd.slots[k].genes.astype(str).to_numpy()
     mito = np.array([n.startswith(MITO) for n in names])
     if not mito.any():
@@ -144,6 +144,259 @@ def keep_cells(qc: pd.DataFrame, limits: pd.DataFrame, batch: pd.Series | None =
         why.loc[m, "high mito"] = (q["pct_mito"] > lim["max_mito"]).to_numpy()
     why["keep"] = ~why.any(axis=1) & pd.Series(groups, index=qc.index).isin(limits.index).to_numpy()
     return why
+
+
+# ------------------------------------------------------------------------- ambient RNA
+
+AMBIENT_LAYER = "layers/ambient_corrected"
+AMBIENT_CITE = "Young & Behjati 2020, GigaScience 9:giaa151"
+
+
+@dataclass
+class Soup:
+    """Counts per gene in the empty droplets of each sample (what floats in the liquid)."""
+
+    profile: pd.DataFrame  # genes (IDs, in the file's order) x samples: share of the soup's counts
+    empty: dict[str, int]  # sample -> number of empty droplets used
+
+
+def soup(sd: SCData) -> Soup | None:
+    """The soup of a file that was read from 10x counts with its empty droplets, else None."""
+    from labseq.core.sc_readers import soup_path
+
+    p = soup_path(sd.path)
+    if not p.exists():
+        return None
+    z = np.load(p)
+    genes = sd.slots[sd.__dict__.get("counts_before_ambient") or sd.counts_key or sd.values].genes.index.astype(str)
+    c = pd.DataFrame(z["counts"].T, index=pd.Index(z["genes"].astype(str)), columns=[str(x) for x in z["samples"]])
+    c = c[~c.index.duplicated()].reindex(genes).fillna(0)
+    return Soup(c / c.sum().replace(0, np.nan), {str(k): int(v) for k, v in zip(z["samples"], z["empty"], strict=True)})
+
+
+def _batch_of(sd: SCData) -> np.ndarray:
+    smp = sd.column("sample")
+    return np.full(sd.n_cells, "All cells", dtype=object) if smp is None else np.where(smp.to_numpy() == "", "(no sample)", smp.to_numpy())
+
+
+def quick_clusters(X: sp.csr_matrix, seed: int = 0) -> np.ndarray:
+    """Rough clusters (normalise, 2,000 variable genes, 30 PCs, Leiden 1.0) only to tell where a gene is off; not saved."""
+    import anndata as ad
+    import scanpy as sc
+
+    a = ad.AnnData(X.astype(np.float32))
+    sc.pp.normalize_total(a, target_sum=SCALE)
+    sc.pp.log1p(a)
+    sc.pp.highly_variable_genes(a, n_top_genes=min(2000, a.n_vars - 1), flavor="seurat")
+    sc.pp.pca(a, n_comps=int(min(30, a.n_obs - 1)), mask_var="highly_variable", random_state=seed)
+    sc.pp.neighbors(a, n_neighbors=15, random_state=seed)
+    sc.tl.leiden(a, resolution=1.0, flavor="igraph", n_iterations=2, random_state=seed)
+    return a.obs["leiden"].astype(int).to_numpy()
+
+
+@dataclass
+class Ambient:
+    rho: pd.Series  # sample -> estimated share of each cell's counts that is ambient
+    used: pd.Series  # sample -> number of (gene, cluster) pairs the estimate rests on
+    top: pd.DataFrame  # most abundant soup genes: symbol, share of the soup (%), per sample
+    pairs: pd.DataFrame  # every estimate: sample, gene, cluster, ratio
+    note: str = ""
+
+
+def _mode(v: np.ndarray) -> float:
+    """Most common value of positive estimates, on a log scale (the peak of a smoothed histogram)."""
+    lv = np.log10(v)
+    if len(lv) < 3 or np.ptp(lv) == 0:
+        return float(np.median(v))
+    kde = stats.gaussian_kde(lv)
+    grid = np.linspace(lv.min(), lv.max(), 400)
+    return float(10 ** grid[np.argmax(kde(grid))])
+
+
+def _soup_for(sp_: Soup, sample: str) -> np.ndarray:
+    """The soup of a sample; a file read as one sample has one soup whatever its cells are called."""
+    if sample in sp_.profile:
+        return sp_.profile[sample].fillna(0).to_numpy()
+    return sp_.profile.mean(axis=1).fillna(0).to_numpy()
+
+
+def estimate_ambient(sd: SCData, mask: np.ndarray, sp_: Soup, progress=None, n_genes: int = 100) -> Ambient:
+    """Share of each sample's counts that comes from the soup, the idea of SoupX (Young & Behjati 2020) in our own code.
+
+    Genes that are abundant in the soup and clearly on in some cell clusters but off in others are used: where such a gene
+    is off, every count of it must come from the soup, so (counts seen) / (counts expected if all of the cell were soup)
+    estimates the contamination. The most common value over all these (gene, cluster) pairs is taken per sample."""
+    k = sd.__dict__.get("counts_before_ambient") or sd.counts_key
+    if not k:
+        raise ValueError("Ambient RNA is estimated from raw counts, and this file has none.")
+    ix = np.flatnonzero(mask)
+    _tell(progress, 0.05, "reading the counts")
+    X = matrix(sd, k)[ix].tocsr()
+    _tell(progress, 0.2, "rough clusters, to see where each gene is off")
+    cl = quick_clusters(X)
+    _tell(progress, 0.7, "estimating the contamination in each sample")
+    return ambient_from(X, cl, _batch_of(sd)[ix], sp_, sd.slots[k].genes.astype(str), n_genes)
+
+
+def ambient_from(X: sp.csr_matrix, cl: np.ndarray, batch: np.ndarray, sp_: Soup, symbols: pd.Series, n_genes: int = 100) -> Ambient:
+    """:func:`estimate_ambient` for counts (cells x genes, in the soup's gene order) whose clusters are known."""
+    ix = np.arange(X.shape[0])
+    n_cl = cl.max() + 1
+    N = np.asarray(X.sum(1)).ravel()
+    # candidates: genes abundant in the soup (pooled over samples)
+    pooled = sp_.profile.mean(axis=1).fillna(0)
+    pv = pooled.to_numpy()
+    cand = np.flatnonzero(pv >= np.quantile(pv[pv > 0], 0.9))  # the top tenth of the soup, as SoupX
+    cand = cand[np.argsort(-pv[cand])]
+    G = sp.csr_matrix((np.ones(len(ix)), (cl, np.arange(len(ix)))), shape=(n_cl, len(ix)))
+    size = np.asarray(G.sum(1)).ravel()
+    big = size >= 20
+    if big.sum() < 2:
+        raise ValueError("The cells fall into fewer than two clusters of 20 or more cells, so no gene can be seen to be off somewhere.")
+    Xn = sp.diags(1.0 / np.maximum(N, 1)) @ X[:, cand]
+    mean = (G @ Xn).toarray()[big] / size[big][:, None]  # clusters x candidates: normalised mean
+    # genes at least 10 times higher in some cluster than in the typical (median) cluster: where they are low, they may be pure soup
+    marker = mean.max(0) >= 10 * np.median(mean, axis=0) + 1e-12
+    cand = cand[marker][:n_genes]
+    off = np.zeros((n_cl, len(cand)), dtype=bool)
+    off[big] = mean[:, marker][:, :n_genes] < 0.1 * mean[:, marker][:, :n_genes].max(0)[None, :]
+    rows = []
+    Xc = X[:, cand].tocsr()
+    names = symbols.iloc[cand].to_numpy()
+    for s in pd.unique(batch):
+        p = _soup_for(sp_, s)[cand]
+        m = batch == s
+        # a cell expresses the gene when it has more of it than even a droplet of pure soup would (SoupX's test, p < 0.05)
+        C_ = Xc[np.flatnonzero(m)].tocoo()
+        exp_all = N[np.flatnonzero(m)][C_.row] * p[C_.col]
+        expressing = stats.poisson.sf(C_.data - 1, np.maximum(exp_all, 1e-12)) < 0.05
+        hit = sp.csr_matrix((expressing.astype(float), (C_.row, C_.col)), shape=(int(m.sum()), len(cand)))
+        clm = cl[m]
+        for c in range(n_cl):
+            cells = clm == c
+            if cells.sum() < 20:
+                continue
+            obs = np.asarray(Xc[np.flatnonzero(m)[cells]].sum(0)).ravel()
+            exp = p * N[np.flatnonzero(m)[cells]].sum()
+            share_expr = np.asarray(hit[np.flatnonzero(cells)].sum(0)).ravel() / cells.sum()
+            for j in np.flatnonzero(off[c] & (exp >= 5) & (share_expr <= 0.01)):
+                rows.append((s, names[j], int(c), float(obs[j] / exp[j])))
+    pairs = pd.DataFrame(rows, columns=["sample", "gene", "cluster", "ratio"])
+    rho, used = {}, {}
+    for s, d in pairs.groupby("sample"):
+        v = d["ratio"].to_numpy()
+        v = v[(v > 0) & (v < 1)]
+        used[s] = len(v)
+        rho[s] = min(_mode(v), 0.5) if len(v) >= 10 else np.nan
+    t = (100 * sp_.profile).assign(gene=symbols.to_numpy())
+    t = t.loc[pooled.sort_values(ascending=False).index[:30]].set_index("gene")
+    note = ""
+    if any(np.isnan(list(rho.values()))):
+        note = ("For some samples too few genes were off in a cluster to estimate the contamination (fewer than 10 measurements). "
+                "Set it by hand; 5 to 10 % is common for droplet data.")
+    return Ambient(pd.Series(rho, dtype=float), pd.Series(used, dtype=int), t, pairs, note)
+
+
+def subtract_ambient(X: sp.csr_matrix, rho: np.ndarray, profile: np.ndarray, seed: int = 0, rounds: int = 10) -> sp.csr_matrix:
+    """Remove rho x (the cell's counts) from each cell, gene by gene in the proportions of the soup, never below zero
+    (the 'subtraction' of SoupX); what a gene cannot give is taken from the cell's other genes. Whole numbers again by
+    random rounding, so that count tests still work and the expected total is kept."""
+    X = X.tocsr().astype(np.float64)
+    X.sort_indices()
+    N = np.asarray(X.sum(1)).ravel()
+    target = rho * N
+    row = np.repeat(np.arange(X.shape[0]), np.diff(X.indptr))
+    p = profile[X.indices]
+    left = X.data.copy()
+    need = target.copy()
+    for _ in range(rounds):
+        live = left > 0
+        w = np.where(live, p, 0.0)
+        wsum = np.bincount(row, weights=w, minlength=X.shape[0])
+        share = np.where(wsum[row] > 0, w / np.where(wsum[row] > 0, wsum[row], 1), 0.0)
+        take = np.minimum(left, need[row] * share)
+        left -= take
+        need = np.maximum(need - np.bincount(row, weights=take, minlength=X.shape[0]), 0)
+        if need.max() < 0.5:
+            break
+    rng = np.random.default_rng(seed)
+    fl = np.floor(left)
+    out = fl + (rng.random(len(left)) < (left - fl))
+    Y = sp.csr_matrix((out.astype(np.float32), X.indices, X.indptr), shape=X.shape)
+    Y.eliminate_zeros()
+    return Y
+
+
+def correct_ambient(sd: SCData, rho: dict[str, float], sp_: Soup, progress=None) -> str:
+    """Write the corrected counts as a new matrix in the app's own copy of the file and use them from now on.
+    The counts as read stay in the file and can be chosen again."""
+    import h5py
+    from anndata.io import write_elem
+
+    from labseq.core import singlecell as C
+    from labseq.core.sc_readers import cache_root
+
+    path = Path(sd.path)
+    if cache_root().resolve() not in path.resolve().parents:
+        raise ValueError("Only files the app converted itself (10x, BD) can get corrected counts: your own .h5ad is never written to.")
+    k = sd.__dict__.get("counts_before_ambient") or sd.counts_key
+    if not k:
+        raise ValueError("This file has no raw counts to correct.")
+    _tell(progress, 0.05, "reading the counts")
+    X = matrix(sd, k).tocsr()
+    batch = _batch_of(sd)
+    r = np.array([rho.get(b, 0.0) for b in batch], dtype=float)
+    Y = sp.csr_matrix(X.shape, dtype=np.float32)
+    parts = []
+    for s in pd.unique(batch):
+        m = np.flatnonzero(batch == s)
+        _tell(progress, 0.1 + 0.6 * len(parts) / max(len(set(batch)), 1), f"removing the soup from {s}")
+        prof = _soup_for(sp_, s)
+        parts.append((m, subtract_ambient(X[m], r[m], prof)))
+    order = np.concatenate([m for m, _ in parts])
+    Y = sp.vstack([y for _, y in parts]).tocsr()[np.argsort(order)]
+    _tell(progress, 0.75, "saving the corrected counts in the app's copy of the file")
+    with h5py.File(path, "a") as f:
+        lay = f.require_group("layers")
+        if "ambient_corrected" in lay:
+            del lay["ambient_corrected"]
+        write_elem(lay, "ambient_corrected", Y)
+    genes = sd.slots[k].genes
+    sd.slots[AMBIENT_LAYER] = C.Slot(AMBIENT_LAYER, Y.shape, "counts", genes, float(Y.max()) if Y.nnz else 0.0)
+    C._build(path, sd.slots, [AMBIENT_LAYER], None)
+    sd.__dict__["counts_before_ambient"] = k
+    sd.__dict__["ambient_rho"] = dict(rho)
+    use_ambient(sd, True)
+    _tell(progress, 1.0, "done")
+    return AMBIENT_LAYER
+
+
+def use_ambient(sd: SCData, on: bool) -> None:
+    """Plots, views and tests use the corrected counts (on) or the counts as read (off)."""
+    from labseq.core import singlecell as C
+
+    if AMBIENT_LAYER not in sd.slots:
+        return
+    before = sd.__dict__.get("counts_before_ambient")
+    if not before and sd.counts_key and sd.counts_key != AMBIENT_LAYER:  # corrected in an earlier session: the file keeps the layer
+        before = sd.__dict__["counts_before_ambient"] = sd.counts_key
+    if not before:
+        return
+    if not C.ready(sd.slots[AMBIENT_LAYER]):
+        C._build(Path(sd.path), sd.slots, [AMBIENT_LAYER])
+    new, old = (AMBIENT_LAYER, before) if on else (before, AMBIENT_LAYER)
+    if sd.counts_key == new:
+        return
+    if sd.values == old:
+        sd.values = new
+    sd.counts_key = new
+    lib = np.zeros(sd.n_cells)
+    for a, b in sd.blocks(new):
+        x, cells, _ = sd.block(new, a, b)
+        lib += np.bincount(cells, weights=x, minlength=sd.n_cells)
+    sd.lib = lib
+    sd.__dict__.pop("_open", None)
+    sd.version += 1
 
 
 def doublet_scores(sd: SCData, mask: np.ndarray, batch: pd.Series | None = None, seed: int = 0, progress=None) -> pd.DataFrame:

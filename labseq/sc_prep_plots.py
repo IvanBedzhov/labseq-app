@@ -33,27 +33,28 @@ def _sample_colors(samples: list[str], group: dict[str, str] | None, colors: dic
 
 
 @ST.styled("singlecell", after=_tag)
-def kept_bars(share: pd.Series, colors: list[str], *, title: str = "", legend: dict[str, str] | None = None) -> go.Figure:
-    """% of each sample's cells that pass all limits (``share``: sample -> 0-100)."""
+def kept_bars(share: pd.Series, colors: list[str], *, title: str = "", legend: dict[str, str] | None = None,
+              xlab: str = "% of the sample's cells kept", xmax: float = 112, digits: int = 0) -> go.Figure:
+    """% of each sample's cells that pass all limits (``share``: sample -> 0-100); also used for other shares per row."""
     fig = go.Figure(go.Bar(y=list(share.index), x=share.to_numpy(), orientation="h", marker_color=colors, showlegend=False,
-                           text=[f"{v:.0f}%" for v in share], textposition="outside", hovertemplate="%{y}: %{x:.1f}% kept<extra></extra>"))
+                           text=[f"{v:.{digits}f}%" for v in share], textposition="outside", hovertemplate="%{y}: %{x:.1f}%<extra></extra>"))
     for k, c in (legend or {}).items():
         fig.add_trace(go.Bar(x=[None], y=[None], marker_color=c, name=k, showlegend=True))
     fig = _layout(fig, title, height=max(200, 60 + 26 * len(share)))
-    fig.update_xaxes(title="% of the sample's cells kept", range=[0, 112])
+    fig.update_xaxes(title=xlab, range=[0, xmax])
     fig.update_yaxes(autorange="reversed", type="category")
     return fig
 
 
 @ST.styled("singlecell", after=S._finish)
-def s_kept_bars(share, colors, *, title="", legend=None):
+def s_kept_bars(share, colors, *, title="", legend=None, xlab="% of the sample's cells kept", xmax=112, digits=0):
     fig, ax = S._subplots((4.2, 0.9 + 0.28 * len(share)))
     ax.barh(range(len(share)), share.to_numpy(), color=colors)
     for i, v in enumerate(share):
-        ax.text(v + 1, i, f"{v:.0f}%", va="center", fontsize=_fs() * 0.85)
+        ax.text(v + xmax / 112, i, f"{v:.{digits}f}%", va="center", fontsize=_fs() * 0.85)
     ax.set_yticks(range(len(share)), list(share.index))
     ax.invert_yaxis()
-    ax.set(xlim=(0, 112), xlabel="% of the sample's cells kept")
+    ax.set(xlim=(0, xmax), xlabel=xlab)
     if legend:
         from matplotlib.patches import Patch
         ax.legend([Patch(color=c) for c in legend.values()], list(legend), frameon=False, loc="center left", bbox_to_anchor=(1.01, 0.5))
