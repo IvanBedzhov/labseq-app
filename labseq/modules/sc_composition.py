@@ -39,8 +39,8 @@ class ScComposition(Module):
         col = SU.colors(ws, sd, "celltype")
         a = (share.loc[rows], col)
         kw = dict(groups=g if conds else None, title="Cell types per replicate", legend="Cell type")
-        SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), title="Cell types per replicate",
-                  caption="Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
+        SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), lambda: a[0], title="Cell types per replicate",
+                  how="One bar per replicate, all its cells = 100 %. The height of a colour is the share of that cell type. Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
                           "was dissected and dissociated also changes shares.")
         if test is None or not SU.can_compare(sd, "The test"):
             return
@@ -57,15 +57,15 @@ class ScComposition(Module):
             d = d[d["value"] > 0]
         b = (d, show, two, SU.colors(ws, sd, "condition"))
         kw2 = dict(title="Share of each cell type", ylab="% of all cells", notes=SU.test_notes(test, show, "no test"), log=log)
-        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), title="Share of each cell type",
-                  caption="One dot per animal or embryo, line = mean. q: adjusted p-value of a moderated t-test on the shares of the replicates "
+        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, marks="dot = one replicate, line = mean, q = adjusted p-value", title="Share of each cell type",
+                  how="One dot per animal or embryo, line = mean. Small q: the share differs between the conditions. q: adjusted p-value of a moderated t-test on the shares of the replicates "
                           "(arcsine square root, as propeller).")
         t = test.copy()
         t.insert(0, "cells", cells.loc[[s for s in cells.index if g[s] in two]].sum())
-        st.dataframe(t, width="stretch", column_config={
+        st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {
             sd.reference: st.column_config.NumberColumn(f"{sd.reference} %", format="%.2f"), sd.target: st.column_config.NumberColumn(f"{sd.target} %", format="%.2f"),
             "difference": st.column_config.NumberColumn("difference (points)", format="%.2f"), "ratio": st.column_config.NumberColumn(format="%.2f"),
-            "pvalue": st.column_config.NumberColumn(format="%.2e"), "padj": st.column_config.NumberColumn("q", format="%.2e"),
+            "pvalue": SU.p_col("p-value"), "padj": SU.p_col("q"),
             "agree": st.column_config.CheckboxColumn("replicates apart", help="Every replicate of one condition lies above every replicate of the other")})
         ui.table_download(t, "cell type shares", "scc_dl")
         rare = [x for x in types if cells.loc[[s for s in cells.index if g[s] in two], x].min() < 10]
@@ -73,5 +73,5 @@ class ScComposition(Module):
             st.info(f"Fewer than 10 cells in a replicate: {', '.join(rare)}. Their shares jump by chance.", icon=":material/info:")
 
 
-MODULE = ScComposition(id="sc_composition", name="Cell type shares", category="Compare conditions", description="Share of every cell type per replicate, "
-                       "WT vs KO.", icon=":material/stacked_bar_chart:", requires=("sc",), order=50, assays=("scrna",))
+MODULE = ScComposition(id="sc_composition", name="Cell type shares", category="Compare", description="Share of every cell type per replicate, "
+                       "compared between two conditions.", icon=":material/stacked_bar_chart:", requires=("sc",), order=50, assays=("scrna",))

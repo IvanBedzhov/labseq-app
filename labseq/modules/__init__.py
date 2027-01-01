@@ -38,6 +38,7 @@ BUILTIN = [
     "sc_genes",
     "sc_composition",
     "sc_de",
+    "sc_pathways",
     "sc_scores",
     "sc_results",
     "transposons",

@@ -34,7 +34,7 @@ DATA_KINDS = {
     "cde": "a differential peak result (Differential peaks)",
     "meth": "methylation calls (Import methylation)",
     "sc": "a single-cell file (Open .h5ad)",
-    "scde": "a WT vs KO test per cell type (WT vs KO genes)",
+    "scde": "two groups of cells compared (Compare groups)",
     "mde": "a differential methylation result (Differential methylation)",
 }
 

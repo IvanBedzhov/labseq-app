@@ -36,6 +36,8 @@ LOG = OUT / "pages.jsonl"
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+from labseq import scui as SU  # noqa: E402
+from labseq import ui  # noqa: E402
 from labseq.app import modules, workspace  # noqa: E402
 from labseq.modules import integrate as INT  # noqa: E402
 from labseq.modules import sc_import as SCI  # noqa: E402
@@ -66,14 +68,15 @@ def export(static, name):
     except Exception as e:
         return dict(export_err=["could not be drawn: " + repr(e)[:200]])
     return dict(export=name + ".png", export_err=found)
-def rec(ws, key, fig, static=None, section="", title="", caption="", select=False, kind=None):
-    ev = ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind)  # tidies the axes first
-    name = re.sub(r"[^A-Za-z0-9_]+", "_", "{assay}__{mod}__" + key)[:150]
+def rec(ws, key, fig, static=None, section="", title="", caption="", select=False, kind=None, **kw):
+    ev = ui._plotcheck_orig(ws, key, fig, static, section, title, caption, select, kind, **kw)  # tidies the axes first
+    name = re.sub(r"[^A-Za-z0-9_]+", "_", "{assay}__{mod}__" + getattr(ui, "_plotcheck_tag", "") + key)[:150]
     path = {figs!r} + "/" + name + ".json"
     if hasattr(fig, "to_json"):
         d = json.loads(fig.to_json())
         d["_check"] = dict(page="{mod}", assay="{assay}", key=key, title=title or key, kind=kind or ui.figure_kind(fig),
                            static=static is not None, select=select,
+                           width=640 if "{mod}".startswith("sc_") and "map" in key else 1100,  # maps stand beside their settings
                            code=st.session_state.get(ui._CODE_KEY) is not None, **export(static, name))
         open(path, "w").write(json.dumps(d))
     return ev
@@ -152,8 +155,6 @@ def main() -> None:
         if assay != "rna" and not ws.datasets(assay):
             continue
         for m in mods:
-            if assay == "scrna" and m.id in ("transposons", "integrate"):  # bulk pages
-                continue
             if not (assay in m.assays or m.id in ("gene_lists",)) or m.id in SKIP:
                 continue
             mod = m.__module__.split(".")[-1]
@@ -274,13 +275,40 @@ def main() -> None:
         at = page(ws, "transposons", "meth").run()
         return at.radio(key="te_me_rel").set_value("relative").run()
 
+    def tagged(tag, fn):
+        """The same plots again with other settings, saved under their own names."""
+        ui._plotcheck_tag = f"{tag}_"
+        try:
+            return fn()
+        finally:
+            ui._plotcheck_tag = ""
+
     def sc_de():
-        """WT vs KO per cell type, one plot kind after the other; then the page that collects the findings."""
+        """The two conditions per cell type, then cell types against each other within each animal; then the page with the findings."""
         at = page(ws, "sc_de", "scrna").run()
         at.selectbox(key="scd_shrink").set_value("apeglm").run()
         at.button(key="scd_run").click().run()
         at.segmented_control(key="scd_plot").set_value("MA plot").run()
+
+        def pairs():
+            at = page(ws, "sc_de", "scrna").run()
+            at.selectbox(key="scd_by").set_value("celltype").run()
+            return at.button(key="scd_run").click().run()
+
+        if not at.exception:
+            at = tagged("celltypes", pairs)
         return page(ws, "sc_results", "scrna").run() if not at.exception else at
+
+    def sc_pathways():
+        """GO and GSEA of one cell type, from the comparison made above."""
+        at = page(ws, "sc_pathways", "scrna").run()
+        at.button(key=next(b.key for b in at.button if str(b.key).endswith("_ora_run"))).click().run()
+        if at.exception:
+            return at
+        at = page(ws, "sc_pathways", "scrna").run()
+        at.segmented_control(key="scp_view").set_value("GSEA").run()
+        at.select_slider(key=next(b.key for b in at.select_slider if str(b.key).endswith("_gsea_perm"))).set_value(100).run()
+        return at.button(key=next(b.key for b in at.button if str(b.key).endswith("_gsea_run"))).click().run()
 
     def sc_scores():
         """All ready-made scores, pasted genes and the bulk result."""
@@ -290,16 +318,68 @@ def main() -> None:
         return at
 
     def sc_panels():
-        """One map per condition and per replicate, and a filter that hides most cells."""
-        for mod, k in (("sc_umap", "scu_main"), ("sc_genes", "scg_map"), ("sc_scores", "scs_cc_map")):
+        """Every map with one panel per condition and per replicate, with one colour scale and with a scale for each panel (a gene and a
+        score on the map had overlapping colour bars with that choice)."""
+        def draw(mod, v, own):
+            at = page(ws, mod, "scrna").run()
+            if mod == "sc_umap" and own:
+                at.selectbox(key="scu_main_by").set_value(SU.number_columns(ws.chrom[ws.active["scrna"]])[0]).run()
+            for k in [b.key for b in at.selectbox if str(b.key).endswith("_split") and {"condition", "sample"} <= set(b.options) | set(
+                    {"One per condition": "condition", "One per replicate": "sample"}.get(o, "") for o in b.options)]:
+                at.selectbox(key=k).set_value(v).run()
+            if own:
+                keys = [t.key for t in at.toggle if str(t.key).endswith("_same")]
+                if not keys:
+                    raise RuntimeError(f"{mod}: no switch for a colour scale per panel")
+                for k in keys:
+                    at.toggle(key=k).set_value(False).run()
+            return at
+
+        for mod in ("sc_umap", "sc_genes", "sc_scores"):
             for v in ("sample", "condition"):
-                at = page(ws, mod, "scrna").run()
-                at.segmented_control(key=f"{k}_split").set_value(v).run()
-                if at.exception:
-                    return at
+                for own in (False, True):
+                    at = tagged(f"{v}_{'own' if own else 'same'}", lambda mod=mod, v=v, own=own: draw(mod, v, own))
+                    if at.exception:
+                        return at
         return at
 
-    for n, f in [("run/sc_de", sc_de), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    def sc_ko():
+        """A knockout, for the plots the real example cannot show: the simulated embryos of the tests."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+        import sc_madeup as M
+
+        from labseq.core import singlecell as C
+
+        X, obs, genes, xy, _ = M.simulate()
+        sd = C.load(C.scan(M.write(OUT / "ko.h5ad", X, obs, genes, xy)))
+        sd.label, sd.ko_gene = "Embryos", M.KO_GENE
+        chrom, results = dict(ws.chrom), {k: v for k, v in ws.results.items() if k.endswith("@scrna")}
+        ws.set_chrom("scrna", sd)
+        try:
+            at = page(ws, "sc_de", "scrna").run()
+            at = tagged("ko", lambda: at.button(key="scd_run").click().run())
+            return page(ws, "sc_results", "scrna").run() if not at.exception else at
+        finally:
+            ws.chrom.clear()
+            ws.chrom.update(chrom)
+            ws.results.update(results)
+
+    def sc_heat():
+        """Split violins, and the heatmaps of cells, means and percent."""
+        at = page(ws, "sc_genes", "scrna").run()
+        at.toggle(key=next(t.key for t in at.toggle if t.label == "Split violins")).set_value(True).run()
+        genes = "Cyp11a1, Zp3, Cd3e, Cd79a, Col1a1, Flt1, Amh, Foxl2, Cd68, Krt18"
+        for k in ("scg_many", "scg_heat"):
+            next(b for b in at.text_area if str(b.key).startswith(k)).set_value(genes).run()
+        for v in ("mean", "pct", "cells"):
+            tagged(v, lambda v=v: at.selectbox(key="scg_hm_show").set_value(v).run())
+            if at.exception:
+                return at
+        at = page(ws, "sc_celltypes", "scrna").run()
+        k = next(b.key for b in at.segmented_control if str(b.key).endswith("_kind"))
+        return tagged("heat", lambda: at.segmented_control(key=k).set_value("Heatmap").run())
+
+    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

@@ -785,5 +785,5 @@ MODULE = Transposons(
                 "assays.",
     icon=":material/all_inclusive:",
     order=88,
-    assays=ALL_ASSAYS,
+    assays=tuple(a for a in ALL_ASSAYS if a != "scrna"),  # bulk pages
 )

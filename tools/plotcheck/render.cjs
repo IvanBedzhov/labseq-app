@@ -123,14 +123,14 @@ function judge(m, fig) {
     const png = f.replace('.json', '.png');
     let m, res;
     try {
-      m = await p.evaluate(async ([fig, measureSrc]) => {
+      m = await p.evaluate(async ([fig, measureSrc, width]) => {
         const g = document.getElementById('g'); Plotly.purge(g);
-        const h = (fig.layout && fig.layout.height) || 450; g.style.height = h + 'px';
+        const h = (fig.layout && fig.layout.height) || 450; g.style.height = h + 'px'; g.style.width = width + 'px';
         fig.layout = fig.layout || {}; delete fig.layout.width;
         await Plotly.newPlot(g, fig.data, fig.layout, { staticPlot: true });
         await new Promise(r => setTimeout(r, 120));  // automargin redraws once more: measure the final layout
         return eval('(' + measureSrc + ')')();
-      }, [fig, measure.toString()]);
+      }, [fig, measure.toString(), meta.width || 1100]);
       await p.waitForTimeout(60);
       await p.locator('#g').screenshot({ path: path.join(img, png) });
       res = judge(m, fig);

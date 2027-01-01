@@ -199,6 +199,7 @@ PAGE_REFS: dict[str, list[str]] = {
     "sc_genes": ["anndata", "umap"],
     "sc_composition": ["propeller", "limma", "bh"],
     "sc_de": ["squair", "deseq2", "pydeseq2", "bh"],
+    "sc_pathways": ["enrichr", "gseapy", "gsea", "msigdb", "hcop", "bh"],
     "sc_scores": ["tirosh", "scanpy", "msigdb", "progeny", "progeny_mouse", "senmayo", "fridman", "hsiao", "hcop"],
     "sc_results": ["squair", "propeller", "tirosh"],
     "chrom_import": ["nfcore_chip", "macs"],

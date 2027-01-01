@@ -36,7 +36,7 @@ MODULES = [
     ("rna", "Bulk RNA-seq", "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules"),
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
     ("methylation", "DNA methylation", "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view"),
-    ("singlecell", "Single-cell RNA-seq", "Processed .h5ad: UMAPs, genes, WT vs KO per cell type, cell cycle, scores"),
+    ("singlecell", "Single-cell RNA-seq", "Processed .h5ad: UMAPs, genes, markers, groups compared, cell cycle, scores"),
     ("integrate", "Integrate datasets", "RNA + chromatin + methylation: overlaps, TF networks, states, transposable elements"),
 ]
 COMING = [("More single-cell", "scATAC-seq, multiome (10x, BD Rhapsody)")]  # listed greyed out

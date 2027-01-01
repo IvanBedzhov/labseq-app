@@ -19,6 +19,12 @@ SECTION = "Gene sets & pathways"
 ORA_PLOTS = ["Dot plot", "Bar plot", "Enrichment map (network)", "Genes in terms (heatmap)"]
 
 
+def words(kind: str, how: str, caption: str = "") -> dict[str, str]:
+    """The text under a plot: "How to read this" on the single-cell page (its results are stored as kind@dataset), so far the old caption on
+    the bulk pages."""
+    return {"how": how} if "@" in kind else {"caption": caption}
+
+
 def gene_key(res: DEResult, sets: dict[str, list[str]]) -> str:
     """Use gene IDs when the gene sets are written in IDs (e.g. Ensembl), otherwise symbols."""
     sample = {g.upper() for genes in list(sets.values())[:200] for g in genes}
@@ -46,7 +52,7 @@ def fold_changes(res: DEResult, key: str) -> pd.Series:
 
 
 def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, label: str, *,
-                     lfc: pd.Series | None) -> None:
+                     lfc: pd.Series | None, kind: str = "ora") -> None:
     """Plot picker shared by ORA results: dot, bar, network, gene-term heatmap, with redundancy removal."""
     pcol = "padj"
     c = st.columns([2, 1, 1, 1])
@@ -69,7 +75,11 @@ def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, labe
         x = st.selectbox("X axis", xs, format_func=P.ORA_X.get, key=f"{k}_x_{plot}")
         fi, fs = (P.ora_dotplot, S.ora_dotplot) if plot == "Dot plot" else (P.ora_barplot, S.ora_barplot)
         ui.figure(ws, f"{k}_{ui.slug(plot)}", fi(t, int(top), label, x, lab_len),
-                  lambda: fs(t, int(top), label, x, lab_len), section=SECTION, title=f"{name} ({plot.lower()})")
+                  lambda: fs(t, int(top), label, x, lab_len), section=SECTION, title=f"{name} ({plot.lower()})",
+                  **words(kind, f"One {'dot' if plot == 'Dot plot' else 'bar'} per term. "
+                          + ("The bigger the dot, the more of your genes are in the term. " if plot == "Dot plot" else "")
+                          + "The further right, the stronger by the value under the axis; the colour shows how clear it is (adjusted p). Terms marked n.s. are not "
+                            "significant. Terms that share most of their genes are one finding, not several."))
     elif plot.startswith("Enrichment map"):
         sig = t[t[pcol] < 0.25].head(int(top) * 2)
         if len(sig) < 2:
@@ -80,8 +90,7 @@ def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, labe
         ui.figure(ws, f"{k}_emap", P.term_network(sig, sim, pos, thr * 0.5, "padj", label),
                   lambda: S.term_network(sig, sim, pos, thr * 0.5, "padj", label), section=SECTION,
                   title=f"{name} (enrichment map)",
-                  caption="Each dot is a term (size = genes found, colour = significance); lines join terms that "
-                          f"share genes (Jaccard ≥ {thr * 0.5:.2f}).")
+                  **words(kind, *[f"Each dot is a term (size = genes found, colour = significance); lines join terms that share genes (Jaccard ≥ {thr * 0.5:.2f})."] * 2))
     else:
         m = T.gene_term_matrix(t, lfc, int(top))
         if m.empty:
@@ -89,7 +98,7 @@ def enrichment_views(ws: Workspace, name: str, table: pd.DataFrame, k: str, labe
             return
         ui.figure(ws, f"{k}_heat", P.gene_concept_heatmap(m, label), lambda: S.gene_concept_heatmap(m, label),
                   section=SECTION, title=f"{name} (genes in terms)",
-                  caption="Coloured cells: the gene belongs to the term; colour = its log2 fold change.")
+                  **words(kind, *["Coloured cells: the gene belongs to the term; colour = its log2 fold change."] * 2))
 
 
 class EnrichORA(Module):
@@ -101,8 +110,13 @@ class EnrichORA(Module):
         if not ui.needs(ws, self):
             return
         res = ui.pick_result(ws, "de", "Comparison (gives the background and fold changes)", "ora_de")
+        self.body(ws, res)
+
+    def body(self, ws: Workspace, res, p: str = "ora", kind: str = "ora", names: pd.Series | None = None, organism: str = "") -> None:
+        """Everything below the choice of the comparison. The single-cell page uses it too, with its own widget keys (``p``) and result
+        store (``kind``); ``names``: the gene names of its file."""
         source = st.radio("Genes to test", ["Up and down genes of this comparison", "Saved gene lists"],
-                          horizontal=True, key="ora_source")
+                          horizontal=True, key=f"{p}_source")
         chosen: list[str] = []
         if source == "Saved gene lists":
             saved = ws.store("genelists")
@@ -110,14 +124,14 @@ class EnrichORA(Module):
                 ui.note("No saved gene lists yet. Save one from a plot selection, heatmap clusters, an overlap or "
                         "the Gene lists page.")
                 return
-            chosen = st.multiselect("Lists", list(saved), key="ora_lists", default=list(saved)[-min(3, len(saved)):])
-        picked = ui.gene_set_picker("ora", ws)
+            chosen = st.multiselect("Lists", list(saved), key=f"{p}_lists", default=list(saved)[-min(3, len(saved)):])
+        picked = ui.gene_set_picker(p, ws, names, organism)
         if picked is None:
             return
         lib, sets = picked
         c = st.columns(2)
-        min_size = c[0].number_input("Smallest set", 2, 500, 10, key="ora_min")
-        max_size = c[1].number_input("Largest set", 10, 5000, 1000, key="ora_max")
+        min_size = c[0].number_input("Smallest set", 2, 500, 10, key=f"{p}_min")
+        max_size = c[1].number_input("Largest set", 10, 5000, 1000, key=f"{p}_max")
         key = gene_key(res, sets)
         de_lists, background = gene_lists(res, key)
         if source.startswith("Up"):
@@ -132,7 +146,7 @@ class EnrichORA(Module):
                 ids, _ = match_genes(ws.store("genelists")[n].genes, names)
                 lists[f"list: {n}"] = ids if key == "gene_id" else [names[i] for i in ids]
             st.caption(", ".join(f"{n[6:]}: {len(g)} genes" for n, g in lists.items()))
-        if st.button("Run enrichment", type="primary", icon=":material/play_arrow:", key="ora_run",
+        if st.button("Run enrichment", type="primary", icon=":material/play_arrow:", key=f"{p}_run",
                      disabled=not lists):
             def job():
                 out = {}
@@ -143,7 +157,7 @@ class EnrichORA(Module):
 
             for name, r_ in ui.long_task("Testing gene sets", job, estimate=3 * len(lists)).items():
                 genes = lists.get(name.split(" · ")[1], []) if name.count(" · ") >= 2 else []
-                ws.put("ora", name, r_, settings={
+                ws.put(kind, name, r_, settings={
                     "comparison": res.name, "genes tested": source, "gene set library": lib,
                     "gene sets in library": len(sets), "smallest set": int(min_size), "largest set": int(max_size),
                     "genes in list": len(genes) or getattr(r_, "n_genes", None),
@@ -152,8 +166,8 @@ class EnrichORA(Module):
                                  if source.startswith("Up") else "saved list"), "test": "hypergeometric"})
             st.rerun()
 
-        store = ws.store("ora")
-        mine: dict[str, ORAResult] = {n: r for n, r in store.items() if n.startswith(res.name) and n.endswith(lib)}
+        store = ws.store(kind)
+        mine: dict[str, ORAResult] = {n: r for n, r in store.items() if n.startswith(f"{res.name} · ") and n.endswith(lib)}
         if not mine:
             return
         lfc = fold_changes(res, key)
@@ -161,13 +175,15 @@ class EnrichORA(Module):
         if len(nonempty) >= 2:
             with st.container(border=True):
                 st.subheader("Side by side")
-                pick = st.multiselect("Gene lists", list(nonempty), default=list(nonempty)[:6], key="ora_cmp_pick")
-                top = st.slider("Terms per list", 2, 20, 6, key="ora_cmp_top")
+                pick = st.multiselect("Gene lists", list(nonempty), default=list(nonempty)[:6], key=f"{p}_cmp_pick")
+                top = st.slider("Terms per list", 2, 20, 6, key=f"{p}_cmp_top")
                 tbls = {p: nonempty[p] for p in pick}
                 if tbls:
-                    ui.figure(ws, f"ora_cmp_{ui.slug(res.name + lib)[:50]}_{len(tbls)}",
+                    ui.figure(ws, f"{p}_cmp_{ui.slug(res.name + lib)[:50]}_{len(tbls)}",
                               P.ora_compare(tbls, int(top)), lambda: S.ora_compare(tbls, int(top)),
-                              section=SECTION, title=f"Enrichment by gene list: {res.name} · {lib}")
+                              section=SECTION, title=f"Enrichment by gene list: {res.name} · {lib}",
+                              **words(kind, "One column per gene list, one row per term. The bigger the dot, the larger the share of the list that is in the term; "
+                                            "the colour shows how clear it is (adjusted p). No dot: no gene of the list is in the term."))
         for name, r in mine.items():
             label = name.split(" · ")[1]
             st.subheader(label)
@@ -178,14 +194,14 @@ class EnrichORA(Module):
             sig = r.table[r.table["padj"] < 0.05]
             st.write(f"**{len(sig)}** terms with adjusted p < 0.05.")
             k = ui.slug(name)
-            ui.analysis_code(f"ora_{k}", lambda r=r, name=name, label=label: codegen.ora(
-                name, r.genes or lists.get(label, []), background, sets, history.last_params(ws, "ora", name)))
-            enrichment_views(ws, name, r.table, f"ora_{k}", label, lfc=lfc)
+            ui.analysis_code(f"{p}_{k}", lambda r=r, name=name, label=label: codegen.ora(
+                name, r.genes or lists.get(label, []), background, sets, history.last_params(ws, kind, name)))
+            enrichment_views(ws, name, r.table, f"{p}_{k}", label, lfc=lfc, kind=kind)
             tbl = r.table.set_index("term")
             cols = [c for c in ("padj", "pvalue", "overlap", "gene_ratio", "odds_ratio", "combined_score", "genes")
                     if c in tbl.columns]
             picked_terms = ui.gene_table(
-                tbl[cols], f"ora_tbl_{k}", title="Terms (click a term to see, edit and save its genes)",
+                tbl[cols], f"{p}_tbl_{k}", title="Terms (click a term to see, edit and save its genes)",
                 search_cols=("genes",), height=300, what="terms or genes", download_name=name,
                 show_label="Show the genes of the terms I click",
                 column_config={"pvalue": st.column_config.NumberColumn(format="%.2e"),
@@ -193,8 +209,8 @@ class EnrichORA(Module):
                                "gene_ratio": st.column_config.NumberColumn(format="%.3f"),
                                "odds_ratio": st.column_config.NumberColumn(format="%.2f"),
                                "combined_score": st.column_config.NumberColumn(format="%.1f")})
-            if picked_terms and st.session_state.get(f"ora_tbl_{k}_show", True):
-                ui.term_genes_editor(ws, f"ora_te_{k}", [t for t in picked_terms if t in sets], sets,
+            if picked_terms and st.session_state.get(f"{p}_tbl_{k}_show", True):
+                ui.term_genes_editor(ws, f"{p}_te_{k}", [t for t in picked_terms if t in sets], sets,
                                      res.table["gene_name"])
 
 

@@ -1533,17 +1533,23 @@ def dispersion_plot(disp: pd.DataFrame, title: str = "") -> go.Figure:
 
 
 @ST.styled("volcano", after=_tag)
-def de_summary(summ: pd.DataFrame, title: str = "") -> go.Figure:
-    """Up and down genes per comparison (summ: index = comparison, columns up, down)."""
+def de_summary(summ: pd.DataFrame, title: str = "", untested: list[str] | None = None) -> go.Figure:
+    """Up and down genes per comparison (summ: index = comparison, columns up, down). ``untested``: rows that say so instead of showing 0."""
+    grey = list(untested or [])
     fig = go.Figure()
     fig.add_trace(go.Bar(y=list(summ.index), x=summ["up"], name="Up", orientation="h", marker_color=up(),
                          text=summ["up"], textposition="outside"))
-    fig.add_trace(go.Bar(y=list(summ.index), x=-summ["down"], name="Down", orientation="h", marker_color=down(),
+    # a hair below 0 keeps the "0" of an empty bar on its own side
+    fig.add_trace(go.Bar(y=list(summ.index), x=-summ["down"].clip(lower=1e-9), name="Down", orientation="h", marker_color=down(),
                          text=summ["down"], textposition="outside", customdata=summ["down"],
                          hovertemplate="%{y}<br>%{customdata} down<extra></extra>"))
+    if grey:
+        fig.add_trace(go.Scatter(y=grey, x=[0] * len(grey), mode="text", text=["not tested"] * len(grey), textposition="middle center", showlegend=False, hoverinfo="skip",
+                                 textfont=dict(color="#808080", size=ST.get().font_size * 0.85)))
+        fig.update_yaxes(categoryorder="array", categoryarray=[*grey, *summ.index])
     fig.update_layout(barmode="relative")
     fig.update_xaxes(title="Genes (down ← → up)")
-    return _layout(fig, title or "Significant genes per comparison", height=max(300, 40 * len(summ) + 140))
+    return _layout(fig, title or "Significant genes per comparison", height=max(300, 40 * (len(summ) + len(grey)) + 140))
 
 
 # --------------------------------------------------------------------------- comparisons, more

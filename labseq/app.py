@@ -65,9 +65,9 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "meth_expression": "Integration", "meth_tools": "Regions & signal", "meth_locus": "Regions & signal",
             # single cell
             "sc_import": "Data", "sc_umap": "Explore", "sc_celltypes": "Explore", "sc_genes": "Explore",
-            "sc_composition": "Compare conditions", "sc_de": "Compare conditions", "sc_scores": "Compare conditions",
+            "sc_composition": "Compare", "sc_de": "Compare", "sc_pathways": "Compare", "sc_scores": "Compare",
             "sc_results": "Results"}
-SC_GROUPS = ["Home", "Data", "Explore", "Compare conditions", "Results", "Figures & report"]
+SC_GROUPS = ["Home", "Data", "Explore", "Compare", "Results", "Figures & report"]
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
 METH_GROUPS = ["Home", "Data", "Quality control", "Differential methylation", "Regions & signal", "Motifs & GO",
@@ -369,7 +369,7 @@ def sidebar_groups(mods: list[Module], assay: str) -> dict[str, list[Module]]:
     out: dict[str, list[Module]] = {g: [] for g in (GROUPS if assay == "rna" else METH_GROUPS if assay == "meth" else SC_GROUPS if assay == "scrna"
                                                     else CHROM_GROUPS)}
     for m in mods:
-        if not (assay in m.assays or m.id in SHARED):
+        if not (assay in m.assays or m.id in SHARED) or (m.id == "overview" and assay not in m.assays):
             continue
         group = (METH_GROUP_OF.get(m.id) if assay == "meth" else None) or GROUP_OF.get(m.id, m.category)
         out.setdefault(group, []).append(m)
@@ -410,11 +410,12 @@ def main() -> None:
 
     def page_for(m: Module):
         page = st.Page(lambda m=m: ui.safe_render(m, ws), title=m.name, icon=m.icon, url_path=m.id,
-                       default=m.id == "overview")
+                       default=m.id == home)
         ui.PAGES[m.id] = page
         return page
 
     rna = ws.assay == "rna"
+    home = "sc_import" if ws.assay == "scrna" else "overview"  # the single-cell Open page is its overview too
     meth = ws.assay == "meth"
     ui.PAGES.clear()
     sections: dict[str, list] = {g: [page_for(m) for m in ms] for g, ms in sidebar_groups(mods, ws.assay).items()}
@@ -465,8 +466,10 @@ def main() -> None:
         update_notice()
         whats_new_notice()
         st.caption(f"{APP_NAME} {version_label()}")
-    page_id = nav.url_path or "overview"
+    page_id = nav.url_path or home
     ws.ui["last_page"] = nav.title
+    if ws.ui.get("page_id") != page_id:
+        st.session_state["_visit"] = st.session_state.get("_visit", 0) + 1
     ws.ui["page_id"] = page_id
     if page_id == "rnaseq_qc" and ws.counts is not None:
         ws.ui["visited_rnaseq_qc"] = True

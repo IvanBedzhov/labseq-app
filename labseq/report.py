@@ -15,6 +15,15 @@ from labseq.core.workspace import Workspace
 from labseq.references import REFS
 
 
+def _all(ws: Workspace, kind: str) -> dict:
+    """The results of a kind, those of single-cell comparisons (kept per dataset, ``kind@dataset``) included."""
+    out = dict(ws.store(kind))
+    for k, v in ws.results.items():
+        if k.startswith(f"{kind}@"):
+            out |= v
+    return out
+
+
 def _ver(pkg: str) -> str:
     try:
         return version(pkg)
@@ -134,7 +143,7 @@ def methods_text(ws: Workspace) -> str:
                 "layout) tested concordance along the full ranked lists without a significance cut-off. Genes were "
                 "clustered by their fold-change profiles across comparisons (k-means on scaled log2FC).", ""]
 
-    ora, gsea = ws.store("ora"), ws.store("gsea")
+    ora, gsea = _all(ws, "ora"), _all(ws, "gsea")
     if ora or gsea:
         refs += ["gseapy", "bh"]
         out += ["### Gene-set enrichment", ""]
@@ -365,7 +374,13 @@ def _singlecell_methods(ws: Workspace, refs: list[str]) -> list[str]:
         for name, r in ws.results.get(f"scde@{dsid}", {}).items():
             s = r.settings
             refs += ["squair", *(["limma", "voom"] if s.engine == "limma" else ["deseq2", "pydeseq2"]), "bh"]
-            t += (f"Genes ({name}): raw counts were summed per cell type and replicate (at least {r.min_cells} cells) and tested with "
+            cmp = r.comparison
+            pairs = any((x.diagnostics or {}).get("paired") for x in r.results.values())
+            if cmp is not None and len(r.results) and pairs:
+                s = next(x.settings for x in r.results.values() if (x.diagnostics or {}).get("paired"))
+            t += (f"Genes ({name}): {s.target} was compared with {s.reference}" + (f", only in these cells: {r.cells_text}" if r.cells_text else "")
+                  + f". Raw counts were summed per {'cell type, ' if cmp is None or cmp.per_type else ''}group and replicate (at least {r.min_cells} cells) "
+                  + ("and compared within replicates " if pairs else "") + "and tested with "
                   f"{'limma-voom' if s.engine == 'limma' else 'DESeq2 (PyDESeq2 ' + _ver('pydeseq2') + ')'} (design {s.design}; adjusted p < {s.alpha:g}, "
                   f"|log2FC| at least {s.lfc_threshold:g}). ")
             if r.skipped:
@@ -566,10 +581,10 @@ def build_zip(ws: Workspace, figure_formats: tuple[str, ...] = ("svg", "pdf")) -
             z.writestr(f"tables/DE_{slug(name)}.csv", r.table.to_csv())
             z.writestr(f"tables/DE_{slug(name)}.xlsx", _xlsx(r.table))
             z.writestr(f"tables/normalised_counts_{slug(name)}.csv", r.normalized.to_csv())
-        for name, r in ws.store("ora").items():
+        for name, r in _all(ws, "ora").items():
             if not r.table.empty:
                 z.writestr(f"tables/ORA_{slug(name)}.csv", r.table.to_csv(index=False))
-        for name, r in ws.store("gsea").items():
+        for name, r in _all(ws, "gsea").items():
             if not r.table.empty:
                 z.writestr(f"tables/GSEA_{slug(name)}.csv", r.table.to_csv(index=False))
         for name, t, idx in tables(ws):  # peaks, chromatin, methylation, TEs, modules, TFs, scores, gene lists
@@ -607,10 +622,10 @@ def tables(ws: Workspace) -> list[tuple[str, pd.DataFrame, bool]]:
         out.append(("Samples", ws.samples, True))
     for name, r in ws.store("de").items():
         out.append((f"DE {name}", r.table, True))
-    for name, r in ws.store("ora").items():
+    for name, r in _all(ws, "ora").items():
         if getattr(r, "table", None) is not None and not r.table.empty:
             out.append((f"GO-ORA {name}", r.table, False))
-    for name, r in ws.store("gsea").items():
+    for name, r in _all(ws, "gsea").items():
         if getattr(r, "table", None) is not None and not r.table.empty:
             out.append((f"GSEA {name}", r.table, False))
     for name, r in ws.store("activity").items():
@@ -727,8 +742,8 @@ def build_pdf(ws: Workspace, title: str | None = None) -> bytes:
                 lines.append(f"  {name}: {sm['up']:,} up, {sm['down']:,} down.")
         for kind, label in (("ora", "Over-representation"), ("gsea", "GSEA"), ("activity", "TF activity"),
                             ("modules", "Co-expression modules")):
-            if ws.store(kind):
-                lines.append(f"{label}: {', '.join(list(ws.store(kind))[:4])}.")
+            if _all(ws, kind):
+                lines.append(f"{label}: {', '.join(list(_all(ws, kind))[:4])}.")
         fig = plt.figure(figsize=(8.27, 11.69))
         fig.text(0.07, 0.93, title, fontsize=22, weight="bold", va="top")
         fig.text(0.07, 0.86, "\n".join(lines), fontsize=10, va="top")

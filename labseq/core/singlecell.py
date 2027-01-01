@@ -25,9 +25,7 @@ CHUNK = 20_000_000  # stored values handled at once
 KEEP = 4  # files kept in the cache
 SCALE = 1e4  # counts per cell after normalising in the app
 
-ROLES = {"celltype": "cell type", "condition": "condition (WT / KO)", "sample": "replicate (animal or embryo)"}
-PROJECTS = {
-    "embryo": "Embryo", "uterus": "Uterus", "ageing": "Ageing", "diapause": "Diapause", "other": "Something else"}
+ROLES = {"celltype": "cell type", "condition": "condition (for example WT / KO or young / old)", "sample": "replicate (animal or embryo)"}
 KIND_TEXT = {
     "counts": "raw counts (whole numbers)",
     "log": "normalised, log scale",
@@ -39,10 +37,10 @@ _COUNTS = re.compile(r"count|soup|bender|decont|ambient|umi", re.I)
 # files keep the phase and scores under these names (Scanpy, Seurat)
 PHASE = re.compile(r"^(phase|cell_?cycle_?phase|cc_?phase)$", re.I)
 _NAME = {
-    "celltype": (r"cell_?type", r"cell_?label", r"annotation", r"celltypes?_.*", r"cluster_?name", r"lineage", r"cell_?ident",
+    "celltype": (r"^cell_?types?$", r"cell_?type", r"cell_?label", r"annotation", r"celltypes?_.*", r"cluster_?name", r"lineage", r"cell_?ident",
                  r"labels?$", r"leiden", r"louvain", r"clusters?$", r"seurat_clusters"),
     "condition": (r"^condition", r"genotype", r"^group$", r"treatment", r"^status", r"^geno", r"^ko", r"^age", r"^stage",
-                  r"diagnosis"),
+                  r"diagnosis", r"^disease$", r"^development_stage$"),
     "sample": (r"^sample", r"^replicate", r"^embryo", r"^mouse", r"^animal", r"^donor", r"^orig\.?ident", r"^rep$",
                r"^library", r"sample", r"^batch"),
 }
@@ -81,7 +79,6 @@ class SCData:
     embeddings: dict[str, np.ndarray]  # name in the file -> cells x dimensions
     roles: dict[str, str | None] = field(default_factory=dict)  # celltype / condition / sample -> column of obs
     samples: pd.DataFrame = field(default_factory=pd.DataFrame)  # one row per replicate; "group" = condition
-    project: str = "embryo"
     organism: str = "mouse"
     colors: dict[str, dict[str, str]] = field(default_factory=dict)  # column -> level -> colour, from the file
     order: dict[str, list[str]] = field(default_factory=dict)  # column -> levels in the order to show
@@ -222,6 +219,32 @@ def text(s: pd.Series) -> pd.Series:
 
 def _num(v) -> str:
     return str(int(v)) if isinstance(v, (float, np.floating)) and np.isfinite(v) and v == int(v) else str(v)
+
+
+def filter_cells(sd: SCData, rules: dict[str, dict] | None) -> tuple[np.ndarray, str]:
+    """Which cells fit every rule, and the rules in words. ``rules`` holds plain values, so that a saved comparison can be run again:
+    columns {column or role: levels to keep}, numbers {column: (at least, at most)}, genes {gene ID: (more than, at most)}; None = no limit."""
+    mask, text_ = np.ones(sd.n_cells, dtype=bool), []
+    rules = rules or {}
+    for c, lv in (rules.get("columns") or {}).items():
+        v = sd.column(c)
+        if v is None:
+            raise SingleCellError(f"The column '{c}' of the cell filter is not in this file.")
+        mask &= v.isin(lv).to_numpy()
+        text_.append((f"{c}: " if c not in ROLES else "") + ", ".join(lv[:3]) + (f" +{len(lv) - 3}" if len(lv) > 3 else ""))
+    for c, (lo, hi) in (rules.get("numbers") or {}).items():
+        if c not in sd.obs:
+            raise SingleCellError(f"The column '{c}' of the cell filter is not in this file.")
+        x = pd.to_numeric(sd.obs[c], errors="coerce").to_numpy(dtype=float)
+        mask &= (x >= (-np.inf if lo is None else lo)) & (x <= (np.inf if hi is None else hi))
+        text_.append(" and ".join([f"{c} {w} {v:g}" for w, v in (("at least", lo), ("at most", hi)) if v is not None]))
+    for g, (lo, hi) in (rules.get("genes") or {}).items():
+        if g not in sd.gene_names.index:
+            raise SingleCellError(f"The gene '{g}' of the cell filter is not in this file.")
+        x = sd.expr(g)
+        mask &= (x > (-np.inf if lo is None else lo)) & (x <= (np.inf if hi is None else hi))
+        text_.append(" and ".join([f"{sd.gene_names[g]} {w} {v:g}" for w, v in (("more than", lo), ("at most", hi)) if v is not None]))
+    return mask, "; ".join(t for t in text_ if t)
 
 
 def natural(x: str) -> list:
@@ -461,7 +484,10 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
     n = len(obs)
     size = {c: obs[c].nunique(dropna=True) for c in obs}
     cat = {c for c in obs if size[c] >= 1 and size[c] <= 200 and size[c] < n / 3
-           and not (pd.api.types.is_float_dtype(obs[c]) and size[c] > 30) and not PHASE.match(c)}
+           and not (pd.api.types.is_float_dtype(obs[c]) and size[c] > 30) and not PHASE.match(c)
+           and not is_code(c)}
+    # scores such as 'cell_type_whole_Keratinocyte' are numbers; only clusters may be numbered
+    named = {c for c in cat if not pd.api.types.is_float_dtype(obs[c]) and not pd.api.types.is_bool_dtype(obs[c])}
 
     def pick(role: str, ok) -> str | None:
         for pat in _NAME[role]:
@@ -471,7 +497,7 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
         return None
 
     out: dict[str, str | None] = {}
-    out["celltype"] = pick("celltype", lambda c: size[c] >= 2)
+    out["celltype"] = pick("celltype", lambda c: size[c] >= 2 and (c in named or bool(re.search(r"leiden|louvain|cluster", c, re.I))))
     out["condition"] = pick("condition", lambda c: 2 <= size[c] <= 12 and c != out["celltype"])
     cond = out["condition"]
 
@@ -628,14 +654,13 @@ def ready(slot: Slot) -> bool:
     return bool(slot.dir) and (Path(slot.dir) / "done").exists()
 
 
-def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | None = None, project: str = "embryo",
-         progress=None) -> SCData:
+def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | None = None, progress=None) -> SCData:
     """Open a scanned file for the pages. Nothing in it is changed."""
     vals = values or sc.values
     keys = list(dict.fromkeys(k for k in (vals, sc.counts_key) if k))
     _build(sc.path, sc.slots, keys, progress)
     sd = SCData(str(sc.path), sc.obs, sc.slots, vals, sc.counts_key, sc.embeddings, dict(roles or guess_roles(sc.obs)),
-                project=project, organism=sc.organism, colors=sc.colors, notes=sc.notes, source=sc.path.name,
+                organism=sc.organism, colors=sc.colors, notes=sc.notes, source=sc.path.name,
                 label=sc.path.stem, barcodes=sc.barcodes, variance=sc.variance)
     if not sd.roles.get("celltype"):
         sd.obs = sd.obs.assign(all_cells="All cells")
@@ -678,12 +703,12 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     ccol = sd.roles.get("condition")
     cols = {}
     for c in sd.obs:
-        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or sd.holds(c) not in ("groups", "yes / no"):
+        if c == sd.roles.get("sample") or c == sd.roles.get("celltype") or sd.holds(c) not in ("groups", "yes / no") or is_code(c):
             continue
         t = pd.DataFrame({"s": s, "v": text(sd.obs[c]).reindex(s.index)}).drop_duplicates()
         if not t["s"].duplicated().any():
             cols[c] = t.set_index("s")["v"].reindex(order)
-    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else ""
+    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
     out["cells"] = s.value_counts().reindex(order).to_numpy()
     for c, v in cols.items():
         if c not in out:
@@ -691,10 +716,51 @@ def sample_table(sd: SCData) -> pd.DataFrame:
     return out
 
 
-def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
-    """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
+def is_code(c: str) -> bool:
+    """Columns that CELLxGENE adds for computers: codes next to the column with the words, and flags."""
+    return c.lower().endswith("ontology_term_id") or c in ("is_primary_data", "observation_joinid")
+
+
+def conditions_from_names(samples) -> list[str]:
+    """'WT' and 'KO' from sample names such as WT1, WT2, KO1, KO2, when no column says it; [] when the names do not show it."""
+    m = [re.fullmatch(r"(.*?[A-Za-z+\-/)])[\s_.-]*(?:rep|r|n|m|#)?[\s_.-]*\d+", str(x).strip()) for x in samples]
+    if not all(m):
+        return []
+    g = [x.group(1).rstrip(" _.-") if not x.group(1).endswith("/-") else x.group(1) for x in m]
+    n = pd.Series(g).value_counts()
+    return g if 2 <= len(n) <= 6 and n.max() >= 2 else []
+
+
+def control_first(levels: list[str]) -> int:
+    """Index of the control: WT, control and so on; else normal, healthy or young; else the youngest age."""
     from labseq.modules.rnaseq_de import guess_reference
 
+    i = guess_reference(levels)
+    if i or not levels or re.search(r"wt|wild|control|ctrl|untreated|vehicle|dmso", levels[0], re.I):
+        return i
+    for j, x in enumerate(levels):
+        if re.fullmatch(r"(normal|healthy|young|adult young|young adult)", x.strip(), re.I):
+            return j
+    ages = [re.fullmatch(r"\D{0,4}(\d+(?:\.\d+)?)[\s_-]*(?:m|w|d|mo|months?|weeks?|days?)\b.*", x.strip(), re.I) for x in levels]
+    return int(np.argmin([float(a.group(1)) for a in ages])) if all(ages) else i
+
+
+_KO = r"(?:c?ko|null|mutant|mut|knock-?out|del|-/-)"
+
+
+def guess_ko(conditions, gene_names) -> str:
+    """The knocked-out gene, when a condition is named after it (Eomes_KO, KO Eomes, Eomes-/-) and the file has that gene."""
+    have = {str(g).upper(): str(g) for g in gene_names}
+    for c in conditions:
+        c = str(c).strip()
+        m = re.fullmatch(rf"(.+?)[\s_.-]*{_KO}", c, re.I) or re.fullmatch(rf"{_KO}[\s_.-]+(.+)", c, re.I)
+        if m and m.group(1).upper() in have:
+            return have[m.group(1).upper()]
+    return ""
+
+
+def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
+    """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     sd.version += 1
     sd.samples = sample_table(sd) if table is None else table
     if "group" in sd.samples:
@@ -703,6 +769,6 @@ def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
         c = sd.column("condition")
         lv = [x for x in pd.unique(c) if x != ""] if c is not None else []
     if lv and (sd.reference not in lv or sd.target not in lv or sd.reference == sd.target):
-        i = guess_reference(lv)
+        i = control_first(lv)
         sd.reference = lv[i]
         sd.target = next((x for x in lv if x != sd.reference), "")

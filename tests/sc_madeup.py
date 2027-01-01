@@ -2,7 +2,7 @@
 
 It looks like a processed file from a facility: cell types, UMAP, samples, log-normalised values and a 'counts' layer.
 The numbers are invented; only the gene names are real. What was put in (:data:`TRUTH`) is what the pages must find,
-so it serves as example data, for the plot check and for the tests.
+so it serves the tests and the plot check. Users of the app never see it.
 """
 
 from __future__ import annotations
@@ -149,18 +149,3 @@ def write(path: Path, X, obs: pd.DataFrame, genes: list[str], xy: np.ndarray, co
     a.write_h5ad(tmp, compression="lzf")
     tmp.replace(path)
     return path
-
-
-def example_file(progress=None) -> Path:
-    """The example .h5ad in the app's folder (made the first time, a few seconds)."""
-    from labseq.paths import user_dir
-
-    p = user_dir() / "example_singlecell" / "made_up_embryo_v1.h5ad"
-    if not p.exists():
-        if progress is not None:
-            progress(0.1, "making the example data")
-        X, obs, genes, xy, _ = simulate()
-        if progress is not None:
-            progress(0.7, "writing the file")
-        write(p, X, obs, genes, xy)
-    return p

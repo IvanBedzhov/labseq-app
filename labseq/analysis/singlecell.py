@@ -1,9 +1,9 @@
-"""Calculations of the single-cell pages. Cells of one animal are not independent, so every WT vs KO test here
-compares replicates (one value per animal or embryo), never single cells.
+"""Calculations of the single-cell pages. Cells of one animal are not independent, so every test between groups
+here compares replicates (one value per animal or embryo), never single cells.
 
-- pseudobulk: raw counts summed per cell type and replicate, tested with DESeq2 (:func:`run_pseudobulk`);
+- genes: raw counts summed per group and replicate (and cell type), tested with DESeq2 (:func:`compare_groups`);
 - cell type shares: arcsine square root of the shares, moderated t-test (propeller, Phipson 2022);
-- gene scores: mean of the set minus matched random genes (Tirosh 2016, as Scanpy's ``score_genes``), WT vs KO on
+- gene scores: mean of the set minus matched random genes (Tirosh 2016, as Scanpy's ``score_genes``), compared on
   the mean of each replicate, and compared with random gene sets of the same size and expression.
 """
 
@@ -85,9 +85,10 @@ class TypeMeans:
         return pd.DataFrame(out, index=d.index)
 
 
-def type_means(sd: SCData, mask: np.ndarray | None = None, progress=None) -> TypeMeans:
-    types = sd.levels("celltype") or ["All cells"]
-    ct = sd.column("celltype")
+def type_means(sd: SCData, mask: np.ndarray | None = None, by: str = "celltype", progress=None) -> TypeMeans:
+    """``by``: another column instead of the cell type."""
+    types = sd.levels(by) or ["All cells"]
+    ct = sd.column(by)
     ct = np.full(sd.n_cells, "All cells", dtype=object) if ct is None else ct
     smp = sd.column("sample")
     samples = list(sd.samples.index.astype(str)) if smp is not None else ["All cells"]
@@ -118,7 +119,7 @@ def cells_table(sd: SCData, mask: np.ndarray | None = None) -> pd.DataFrame:
 
 @dataclass
 class Check:
-    level: str  # good / care / poor
+    level: str  # good / care / poor / note
     text: str
 
 
@@ -127,8 +128,8 @@ def check_design(sd: SCData) -> list[Check]:
     out: list[Check] = []
     s = sd.samples
     if sd.roles.get("sample") is None or s.empty:
-        return [Check("poor", "The file has no column that says which animal or embryo a cell comes from. Plots work, but WT vs "
-                              "KO cannot be tested: cells of one animal are not independent. Add the replicates under "
+        return [Check("poor", "The file has no column that says which animal or embryo a cell comes from. Plots work, but "
+                              "groups cannot be tested: cells of one animal are not independent. Add the replicates under "
                               "'Samples & conditions'.")]
     g = s["group"].astype(str)
     if not sd.reference or not sd.target:
@@ -150,7 +151,7 @@ def check_design(sd: SCData) -> list[Check]:
         if c in ("group", "cells") or two[c].astype(str).nunique() < 2:
             continue
         v, gg = two[c].astype(str), two["group"].astype(str)
-        if v.nunique() == len(two):
+        if v.nunique() == len(two) or _same_thing(c, sd.roles.get("condition"), v, gg):
             continue
         per = pd.crosstab(v, gg).gt(0)
         if (per.sum(axis=1) == 1).all():
@@ -163,24 +164,8 @@ def check_design(sd: SCData) -> list[Check]:
         elif not per.all(axis=1).all():
             out.append(Check("care", f"'{c}' is not balanced: some values occur in one condition only."))
     lit = next((c for c in known if _LITTER.search(c)), None)
-    if sd.project in ("embryo", "diapause"):
-        if lit is None:
-            out.append(Check("care", "The litter of each embryo is not in the file. Embryos of one litter resemble each other: if "
-                                     "all WT come from one litter and all KO from another, that alone can look like an effect. "
-                                     "Add a 'litter' column under 'Samples & conditions'."))
-        elif (k := 1 if lit in same else two[lit].astype(str).nunique()) < max(2, low) and low >= 2:
-            out.append(Check("care", f"The embryos come from {k} litter(s). Embryos of one litter are "
-                                     "not fully independent."))
-        if not any(_STAGE.search(c) for c in known):
-            out.append(Check("care", "The stage is not in the file. A KO that develops more slowly looks different in many "
-                                     "genes: check that WT and KO have the same stage."))
-    if sd.project == "ageing" and not any(_AGE.search(c) for c in known) and sd.roles.get("condition") and not _AGE.search(
-            sd.roles["condition"]):
-        out.append(Check("care", "The age of the animals is not in the file. Add an 'age' column under 'Samples & conditions'."))
-    if sd.project == "uterus":
-        if not any(_PREG.search(c) for c in known):
-            out.append(Check("care", "The estrous stage or pregnancy day is not in the file. The cycle changes immune cells and "
-                                     "hormone genes a lot, so unequal stages can look like an effect."))
+    if lit is not None and low >= 2 and (k := 1 if lit in same else two[lit].astype(str).nunique()) < low:
+        out.append(Check("care", f"The animals come from {k} litter{'s' * (k != 1)} ('{lit}'). Animals of one litter are not fully independent."))
     cells = two["cells"].astype(float)
     if len(cells) and cells.max() > 5 * max(cells.min(), 1):
         out.append(Check("care", f"Very different numbers of cells per replicate ({int(cells.min()):,} to {int(cells.max()):,})."))
@@ -188,9 +173,17 @@ def check_design(sd: SCData) -> list[Check]:
 
 
 _LITTER = re.compile(r"litter|dam|mother", re.I)
-_STAGE = re.compile(r"stage|^e\d|embryonic|day|dpc|time", re.I)
 _AGE = re.compile(r"^age|_age|months?|weeks?", re.I)
-_PREG = re.compile(r"estrous|oestrous|cycle_stage|pregnan|gestation|day|dpc", re.I)
+
+
+def _same_thing(c: str, condition: str | None, v: pd.Series, g: pd.Series) -> bool:
+    """The condition once more in other words (age 'old' and stage '9 months')? One value for one value, and both columns are about it."""
+    if not condition or v.nunique() != g.nunique() or not (pd.crosstab(v, g).gt(0).sum(axis=0) == 1).all():
+        return False
+    when = re.compile(r"^age|_age|months?|weeks?|stage", re.I)
+    what = re.compile(r"geno|condition|group|status|allele|disease|diagnosis", re.I)  # a treatment is a second factor, not a name
+    ageing = _AGE.search(condition) or when.search(condition)
+    return bool((ageing and when.search(c)) or (what.search(condition) and what.search(c)))
 
 
 def _is_genotype(c: str) -> bool:
@@ -198,26 +191,52 @@ def _is_genotype(c: str) -> bool:
     return bool(re.search(r"geno|condition|group|status|treat|allele|cre", c, re.I))
 
 
+REMINDER = "Check that your groups don't also differ in litter, stage, age or cycle day: a test cannot tell these apart from the effect you look for."
+
+
+def regroup(sd: SCData, column: str, group: dict[str, str], reference: str, target: str) -> SCData:
+    """The same data with other groups of replicates (replicate -> group name) in place of the condition, for :func:`check_design`."""
+    import copy
+
+    d = copy.copy(sd)
+    s = sd.samples.copy()
+    if column != "condition" and s["group"].astype(str).nunique() > 1:
+        s["condition"] = s["group"]
+    d.samples = s.drop(columns=column if column in s and column not in ("group", "cells", "condition") else []).assign(
+        group=[group.get(str(i), "") for i in s.index])
+    d.roles = {**sd.roles, "condition": sd.roles.get("condition") if column == "condition" else column}
+    d.reference, d.target = reference, target
+    return d
+
+
 # ------------------------------------------------------------------------- marker genes
 
 
-def top_markers(mk: pd.DataFrame, celltype: str, n: int) -> list[str]:
-    """The markers to show for a type: by AUC, first the genes that are rarely seen in the other types (a gene that is on in
-    every cell and only somewhat higher here is a poor marker)."""
-    d = mk[mk["celltype"] == celltype]
-    own = d[d["pct_rest"] < 0.5 * d["pct"]]
-    return list(dict.fromkeys([*own.index, *d.index]))[:n]
+def top_markers(mk: pd.DataFrame, group: str, n: int | None = None, min_lfc: float = 0.0, min_pct: float = 0.0) -> list[str]:
+    """The markers to show for a group: higher than in the others, by AUC, first the genes that are rarely seen in the other groups (a gene
+    that is on in every cell and only somewhat higher here is a poor marker). Cut-offs: log2 fold change and percent of cells."""
+    d = mk[(mk["celltype"] == group) & (mk["mean"] > mk["mean_rest"]) & (mk["log2fc"] >= min_lfc) & (mk["pct"] >= min_pct)]
+    own = d["pct_rest"] < 0.5 * d["pct"]
+    return list(dict.fromkeys([*d.index[own], *d.index]))[:n]
 
 
-def markers(sd: SCData, means: TypeMeans, per_type: int = 1000, min_frac: float = 0.1, progress=None) -> pd.DataFrame:
-    """Genes that tell each cell type from the rest, one row per cell type and gene.
+def log2_change(a, b) -> np.ndarray:
+    """log2 fold change of two mean log values (natural log of 1 + normalised counts), as Scanpy; 0.05 is added to both, so that
+    genes that are off in one group do not get endless values."""
+    return np.log2((np.expm1(a) + 0.05) / (np.expm1(b) + 0.05))
 
-    ``auc``: the chance that a cell of the type has more of the gene than another cell (0.5 = no difference). At most
-    ``per_type`` random cells of each type are used, so a big type does not decide. No p-values: with thousands of
+
+def markers(sd: SCData, means: TypeMeans, per_type: int = 1000, min_frac: float = 0.1, mask: np.ndarray | None = None, by: str = "celltype",
+            progress=None) -> pd.DataFrame:
+    """Genes that tell each group (cell type, or another column ``by``) from the rest: every tested gene, one row per group and gene, the
+    clearest first. ``means`` must come from the same cells and groups (:func:`type_means`).
+
+    ``auc``: the chance that a cell of the group has more of the gene than another cell (0.5 = no difference). At most
+    ``per_type`` random cells of each group are used, so a big one does not decide. No p-values: with thousands of
     cells and types defined by these same genes, they are always tiny and mean nothing.
     """
-    types = [t for t in sd.levels("celltype") if (means.n.get(t) is not None)]
-    c = codes(sd.column("celltype"), types)
+    types = [t for t in sd.levels(by) if (means.n.get(t) is not None)]
+    c = codes(sd.column(by), types, mask)
     rng = np.random.default_rng(0)
     use = np.full(len(c), -1, dtype=np.int64)
     for i in range(len(types)):
@@ -229,10 +248,8 @@ def markers(sd: SCData, means: TypeMeans, per_type: int = 1000, min_frac: float 
     total = size.sum()
     mean, frac = means.per_type("mean")[types], means.per_type("frac")[types]
     M, F = mean.to_numpy(), frac.to_numpy()
-    test = np.flatnonzero(F.max(axis=1) >= min_frac)
+    want = F.max(axis=1) >= min_frac
     auc = np.full(M.shape, np.nan)
-    want = np.zeros(len(M), dtype=bool)
-    want[test] = True
     for a, b in sd.blocks(sd.values):
         x, cells, per = sd.block(sd.values, a, b)
         x = sd.shown(x, cells)
@@ -247,22 +264,22 @@ def markers(sd: SCData, means: TypeMeans, per_type: int = 1000, min_frac: float 
             rs = np.bincount(g, weights=r, minlength=k) + z * (zero + 1) / 2
             auc[a + j] = (rs - size * (size + 1) / 2) / (size * (total - size))
         if progress is not None:
-            progress(b / len(M), "comparing the cell types")
+            progress(b / len(M), "comparing the groups")
     rows = []
     for i, t in enumerate(types):
         others = [j for j in range(k) if j != i]
-        d = pd.DataFrame({"celltype": t, "gene_name": sd.gene_names.to_numpy(), "auc": auc[:, i], "mean": M[:, i],
-                          "mean_rest": M[:, others].mean(axis=1), "pct": 100 * F[:, i], "pct_rest": 100 * F[:, others].mean(axis=1),
+        rest = M[:, others].mean(axis=1)
+        d = pd.DataFrame({"celltype": t, "gene_name": sd.gene_names.to_numpy(), "auc": auc[:, i], "log2fc": log2_change(M[:, i], rest), "mean": M[:, i],
+                          "mean_rest": rest, "pct": 100 * F[:, i], "pct_rest": 100 * F[:, others].mean(axis=1),
                           "next_best": np.array([types[j] for j in others])[M[:, others].argmax(axis=1)],
                           "ahead": M[:, i] - M[:, others].max(axis=1)}, index=mean.index)
-        d = d[want & (d["pct"] >= 100 * min_frac) & (d["mean"] > d["mean_rest"])]
-        rows.append(d.sort_values("auc", ascending=False).head(200))
+        rows.append(d[want].sort_values("auc", ascending=False, kind="stable"))
     out = pd.concat(rows)
     out.index.name = "gene_id"
     return out
 
 
-# ------------------------------------------------------------------------- KO vs WT per cell type
+# ------------------------------------------------------------------------- two groups compared
 
 
 @dataclass
@@ -284,47 +301,155 @@ def pseudobulk(sd: SCData, progress=None) -> Pseudobulk:
                                        columns=samples) for i, t in enumerate(types)}, cells_table(sd))
 
 
-def run_pseudobulk(sd: SCData, pb: Pseudobulk, settings, types: list[str], min_cells: int = MIN_CELLS, progress=None
-                   ) -> tuple[dict[str, Any], dict[str, str]]:
-    """One DESeq2 (or limma) test per cell type. Returns the results and why types were left out."""
+ALL = "All chosen cells"
+OTHERS = "all others"
+
+
+@dataclass
+class Comparison:
+    """Which cells are compared. ``group1`` against ``group2`` (empty: all other cells) of ``column``; positive = higher in group 1."""
+
+    column: str  # condition, celltype, sample or any column of the file
+    group1: list[str]
+    group2: list[str] = field(default_factory=list)
+    per_type: bool = False  # one test per cell type, else all chosen cells together
+    celltypes: list[str] = field(default_factory=list)  # empty: all
+    cells: dict = field(default_factory=dict)  # the cell filter, see labseq.core.singlecell.filter_cells
+    min_cells: int = MIN_CELLS
+
+    @staticmethod
+    def _name(lv: list[str]) -> str:
+        return " + ".join(lv) if len(lv) < 4 else f"{lv[0]} + {len(lv) - 1} more"
+
+    @property
+    def target(self) -> str:
+        return self._name(self.group1)
+
+    @property
+    def reference(self) -> str:
+        return self._name(self.group2) if self.group2 else OTHERS
+
+    @property
+    def factor(self) -> str:
+        return "condition" if self.column == "condition" else "group"
+
+    def labels(self, sd: SCData) -> np.ndarray:
+        """1 / 0 for a cell of group 1 / group 2, -1 for the others."""
+        v = sd.column(self.column)
+        if v is None:
+            raise ValueError(f"The column '{self.column}' is not in this file.")
+        one = v.isin(self.group1).to_numpy()
+        two = (v.isin(self.group2) if self.group2 else v.ne("")).to_numpy() & ~one
+        return np.where(one, 1, np.where(two, 0, -1))
+
+    def within(self, sd: SCData) -> bool:
+        """Does a replicate hold cells of both groups (clusters of one animal), so that they are compared within it?"""
+        g = pd.Series(self.labels(sd)).where(sd.column("sample").ne("").to_numpy(), -1)
+        d = pd.DataFrame({"s": sd.column("sample").to_numpy(), "g": g})
+        return bool((d[d["g"] >= 0].groupby("s")["g"].nunique() > 1).any())
+
+
+@dataclass
+class Units:
+    """Raw counts added up per cell type, replicate and group."""
+
+    counts: dict[str, pd.DataFrame]  # cell type -> genes x units
+    units: pd.DataFrame  # one row per unit: celltype, sample, side (1 / 0), cells
+    pct: dict[str, pd.DataFrame]  # cell type -> gene: % of the cells of group 1 / group 2 with it
+
+
+def add_up(sd: SCData, cmp: Comparison, progress=None) -> Units:
+    """The counts a comparison is made of."""
+    from labseq.core.singlecell import filter_cells
+
+    if sd.counts_key is None:
+        raise ValueError("This file has no raw counts (whole numbers), and the test needs them.")
+    side, mask = cmp.labels(sd), filter_cells(sd, cmp.cells)[0]
+    types = [t for t in sd.levels("celltype") if not cmp.celltypes or t in cmp.celltypes]
+    ct = codes(sd.column("celltype"), types)
+    if not cmp.per_type:
+        ct = np.where(ct >= 0, 0, -1) if cmp.celltypes else np.zeros(sd.n_cells, dtype=np.int64)
+        types = [ALL]
+    samples = list(sd.samples.index.astype(str))
+    smp = codes(sd.column("sample"), samples)
+    g = np.where(mask & (side >= 0) & (ct >= 0) & (smp >= 0), (ct * len(samples) + smp) * 2 + side, -1)
+    have = np.unique(g[g >= 0])
+    at = np.where(g >= 0, np.searchsorted(have, g), -1)
+    total, seen = group_sums(sd, at, max(len(have), 1), "counts", progress)
+    n = np.bincount(at[at >= 0], minlength=len(have))
+    u = pd.DataFrame({"celltype": [types[h // 2 // len(samples)] for h in have], "sample": [samples[h // 2 % len(samples)] for h in have],
+                      "side": [int(h % 2) for h in have], "cells": n})
+    genes = sd.slots[sd.counts_key].genes.index
+    counts, pct = {}, {}
+    both = bool(u.duplicated(["celltype", "sample"]).any())
+    names = [f"{a} · {cmp.target if b else cmp.reference}" if both else a for a, b in zip(u["sample"], u["side"], strict=True)]
+    u.index = names
+    for t in types:
+        i = np.flatnonzero((u["celltype"] == t).to_numpy())
+        counts[t] = pd.DataFrame(total[:, i].round().astype(np.int64), index=genes, columns=[names[j] for j in i])
+        sd_ = u["side"].to_numpy()[i]
+        pct[t] = pd.DataFrame({v: 100 * seen[:, i[sd_ == v]].sum(axis=1) / max(n[i[sd_ == v]].sum(), 1) for v in (1, 0)}, index=genes)
+    return Units(counts, u, pct)
+
+
+def compare_groups(sd: SCData, cmp: Comparison, settings, progress=None) -> PseudobulkResult:
+    """DESeq2 (or limma) on counts added up per replicate. Groups of replicates (WT, KO) are compared between replicates; groups that
+    occur in the same replicate (two clusters) are compared within it, as pairs."""
+    import dataclasses
+
     from labseq.analysis.deseq import run_de
 
-    res, skipped = {}, {}
-    names = sd.slots[sd.counts_key].genes
-    s = settings
-    g = sd.groups()
-    for i, t in enumerate(types):
+    def tell(f: float, text: str) -> None:
         if progress is not None:
-            progress((i + 0.1) / max(len(types), 1), t)
-        n = pb.cells[t]
-        use = [x for x in g.index if n[x] >= min_cells and g[x] in (s.reference, s.target)]
-        k = {v: sum(g[x] == v for x in use) for v in (s.reference, s.target)}
-        if min(k.values()) < 2:
-            skipped[t] = (f"needs 2 replicates per condition with at least {min_cells} cells; there are "
-                          + " and ".join(f"{v} {a}" for a, v in k.items()))
+            progress(f, text)
+
+    un = add_up(sd, cmp, lambda f, t: tell(0.3 * f, t))
+    names = sd.slots[sd.counts_key].genes
+    base = dataclasses.replace(settings, factor=cmp.factor, reference=cmp.reference, target=cmp.target)
+    res, skipped = {}, {}
+    for i, t in enumerate(un.counts):
+        tell(0.3 + 0.7 * (i + 0.1) / max(len(un.counts), 1), t if t != ALL else "testing the genes")
+        u = un.units[(un.units["celltype"] == t) & (un.units["cells"] >= cmp.min_cells)]
+        if cmp.cells and len(un.units) and not (un.units["celltype"] == t).any():
+            continue  # left out by the cell filter
+        k = u.groupby("sample")["side"].nunique()
+        both = set(k.index[k > 1])
+        pairs = len(both) >= 2
+        if both:  # one animal on both sides only counts when it can be compared with itself
+            u = u[u["sample"].isin(both)] if pairs else u[~u["sample"].isin(both)]
+        n = {cmp.target: int((u["side"] == 1).sum()), cmp.reference: int((u["side"] == 0).sum())}
+        if min(n.values()) < 2:
+            skipped[t] = (f"needs 2 replicates per group with at least {cmp.min_cells} cells; " + ", ".join(f"{a} has {v}" for a, v in n.items()))
             continue
-        meta = sd.samples.loc[use]
-        if s.factor != "group":
-            meta = meta.drop(columns=s.factor, errors="ignore").rename(columns={"group": s.factor})
+        meta = sd.samples.reindex(u["sample"]).set_axis(u.index).drop(columns=["group", cmp.factor], errors="ignore")
+        meta[cmp.factor] = np.where(u["side"] == 1, cmp.target, cmp.reference)
+        s = base
+        if pairs:
+            meta["replicate"] = ["r " + x for x in u["sample"]]  # never a number, or it would count as a measurement
+            s = dataclasses.replace(base, covariates=["replicate"])
         try:
-            r = run_de(pb.counts[t][use], meta, s, names)
+            r = run_de(un.counts[t][list(u.index)], meta, s, names)
         except Exception as e:  # noqa: BLE001 - one cell type must not stop the others
             if type(e).__name__ == "Stopped":
                 raise
             skipped[t] = f"the test did not work here ({str(e).splitlines()[0][:160] if str(e) else type(e).__name__})"
             continue
-        r.label = f"{s.name} · {t}"
-        r.diagnostics = {**(r.diagnostics or {}), "celltype": t, "cells": {x: int(n[x]) for x in use}}
+        r.label = f"{s.name} · {t}" if t != ALL else s.name
+        r.diagnostics = {**(r.diagnostics or {}), "celltype": t, "cells": u["cells"].astype(int).to_dict(), "paired": pairs}
+        r.table["pct_target"], r.table["pct_reference"] = (un.pct[t][v].reindex(r.table.index) for v in (1, 0))
         res[t] = r
-    if progress is not None:
-        progress(1.0, "done")
-    return res, skipped
+    tell(1.0, "done")
+    return PseudobulkResult(base, res, skipped, cmp.min_cells, base.name, comparison=cmp)
 
 
 def agree(res) -> pd.Series:
-    """For each gene: do all replicates of one condition lie above all of the other?"""
+    """For each gene: do all replicates of one group lie above all of the other? Pairs: does every pair change the same way?"""
     g = res.samples[res.settings.factor].astype(str)
     x = res.normalized
+    if (res.diagnostics or {}).get("paired"):
+        one, two = ({res.samples.loc[c, "replicate"]: c for c in x if g[c] == v} for v in (res.settings.target, res.settings.reference))
+        d = x[[one[r] for r in one]].to_numpy() - x[[two[r] for r in one]].to_numpy()
+        return pd.Series((d > 0).all(axis=1) | (d < 0).all(axis=1), index=x.index)
     a = x[[c for c in x if g[c] == res.settings.reference]]
     b = x[[c for c in x if g[c] == res.settings.target]]
     return (b.min(axis=1) > a.max(axis=1)) | (b.max(axis=1) < a.min(axis=1))
@@ -424,13 +549,6 @@ def _library() -> dict:
 def ready_sets() -> list[dict]:
     """The ready-made scores: name, theme, genes (mouse and human), reference and context of each."""
     return _library()["sets"]
-
-
-THEMES = {  # themes that come first for a project type
-    "embryo": ["Signalling (response genes)", "Development", "Cell cycle & growth"],
-    "uterus": ["Hormones", "Inflammation", "Signalling (response genes)"],
-    "ageing": ["Ageing & senescence", "Inflammation", "Metabolism & stress"],
-    "diapause": ["Cell cycle & growth", "Metabolism & stress", "Signalling (response genes)"], "other": []}
 
 
 def find_genes(names: pd.Series, genes: list[str]) -> tuple[list[str], list[str]]:
@@ -544,7 +662,7 @@ def random_scores(means: TypeMeans, sset: ScoreSet, avg: pd.Series, n: int = 300
 
 
 def score_test(sd: SCData, means: TypeMeans, sset: ScoreSet, avg: pd.Series, min_cells: int = MIN_CELLS) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Score, WT vs KO per cell type: t-test on the replicate means, and how often random gene sets change as much.
+    """Score, compared per cell type: t-test on the replicate means, and how often random gene sets change as much.
     Returns (per replicate, per cell type)."""
     g = sd.groups()
     v = score_means(means, sset, avg)
@@ -628,7 +746,7 @@ def phase_shares(sd: SCData, phase: np.ndarray, min_cells: int = MIN_CELLS) -> p
 
 
 def cycling_test(sd: SCData, shares: pd.DataFrame) -> pd.DataFrame:
-    """Share of cycling cells (S + G2/M), WT vs KO per cell type, on replicates."""
+    """Share of cycling cells (S + G2/M), compared per cell type, on replicates."""
     d = shares.assign(cycling=1 - shares["G1"] if "G1" in shares else 1.0)
     m = d.pivot(index="sample", columns="celltype", values="cycling")
     rows = []
@@ -664,7 +782,7 @@ def rate(n_ref: int, n_target: int, cells: int, agree_: bool, padj: float) -> tu
 
 @dataclass
 class PseudobulkResult:
-    """WT vs KO in every cell type (one DESeq2 or limma result each)."""
+    """Two groups compared, in every cell type or in all chosen cells (one DESeq2 or limma result each)."""
 
     settings: Any  # DESettings
     results: dict[str, Any]
@@ -672,6 +790,8 @@ class PseudobulkResult:
     min_cells: int = MIN_CELLS
     label: str = ""
     log: list[str] = field(default_factory=list)
+    comparison: Comparison | None = None  # None: made by 0.12.0, condition against condition
+    cells_text: str = ""  # the cell filter in words
 
     @property
     def name(self) -> str:
@@ -691,6 +811,73 @@ class PseudobulkResult:
 
     def matrix(self, genes: list[str], column: str = "log2FoldChange") -> pd.DataFrame:
         return pd.DataFrame({t: r.table[column].reindex(genes) for t, r in self.results.items()})
+
+
+MIN_REPS = 3  # replicates per group for :func:`typical_change`: with two, leaving one animal out leaves no spread to subtract
+
+
+def typical_change(r: PseudobulkResult, min_count: float = 10, min_genes: int = 200) -> tuple[pd.DataFrame, int]:
+    """How strongly each cell type changes, in a way that does not depend on how many cells it has (the number of significant genes does).
+
+    For every gene the squared log2 difference of the group means, minus the part that the spread between the replicates makes by chance (the
+    squared standard error); averaged over the same genes in every type, then the root. Without a real change the average is 0 however few cells
+    there are, because a type with few cells has a bigger spread, which is subtracted. Columns: change, low, high (range when each replicate is
+    left out once), replicates. Returns it with the number of genes used (0: too few genes are on in every type)."""
+    use = {}
+    for t, x in r.results.items():
+        g = x.samples[x.settings.factor].astype(str)
+        one, two = (list(x.samples.index[g == v]) for v in (x.settings.target, x.settings.reference))
+        if (x.diagnostics or {}).get("paired") and "replicate" in x.samples:
+            by = x.samples["replicate"].astype(str)
+            both = sorted(set(by[one]) & set(by[two]))
+            one, two = ([next(i for i in side if by[i] == k) for k in both] for side in (one, two))
+            pairs = True
+        else:
+            pairs = False
+        if min(len(one), len(two)) >= MIN_REPS:
+            use[t] = (x.normalized, one, two, pairs)
+    if not use:
+        return pd.DataFrame(columns=["change", "low", "high", "replicates"], dtype=float), 0
+    genes = None
+    for n, one, two, _ in use.values():
+        on = n.index[n[[*one, *two]].mean(axis=1) >= min_count]
+        genes = on if genes is None else genes.intersection(on)
+    if len(genes) < min_genes:
+        return pd.DataFrame(columns=["change", "low", "high", "replicates"], dtype=float), 0
+
+    def root(v: float) -> float:
+        return float(np.sqrt(max(v, 0)))
+
+    def size(a: np.ndarray, b: np.ndarray, pairs: bool) -> float:
+        if pairs:
+            d = a - b
+            return float((d.mean(1) ** 2 - d.var(1, ddof=1) / d.shape[1]).mean())
+        return float(((a.mean(1) - b.mean(1)) ** 2 - a.var(1, ddof=1) / a.shape[1] - b.var(1, ddof=1) / b.shape[1]).mean())
+
+    out = {}
+    for t, (n, one, two, pairs) in use.items():
+        a, b = (np.log2(n.loc[genes, k].to_numpy(dtype=float) + 0.5) for k in (one, two))
+        if pairs:
+            left = [size(np.delete(a, i, 1), np.delete(b, i, 1), True) for i in range(a.shape[1])]
+        else:
+            left = [size(np.delete(a, i, 1), b, False) for i in range(a.shape[1])] + [size(a, np.delete(b, i, 1), False) for i in range(b.shape[1])]
+        out[t] = (root(size(a, b, pairs)), root(min(left)), root(max(left)), min(len(one), len(two)))
+    return pd.DataFrame.from_dict(out, orient="index", columns=["change", "low", "high", "replicates"]), len(genes)
+
+
+def changed_genes(r: PseudobulkResult) -> pd.DataFrame:
+    """One row per gene that is significant in at least one cell type: in how many types it goes up and down, and its log2 fold change in each
+    (empty: not tested there). Genes that change in most types first."""
+    sig = {t: x.significant()["log2FoldChange"] for t, x in r.results.items()}
+    ids = pd.Index(sorted({g for v in sig.values() for g in v.index}))
+    if not len(ids):
+        return pd.DataFrame()
+    names = pd.concat([x.table["gene_name"] for x in r.results.values()])
+    s = pd.DataFrame({t: v.reindex(ids) for t, v in sig.items()})
+    p = r.matrix(list(ids), "pvalue").min(axis=1)
+    out = pd.DataFrame({"gene_name": names[~names.index.duplicated()].reindex(ids), "up": (s > 0).sum(axis=1), "down": (s < 0).sum(axis=1),
+                        "tested": r.matrix(list(ids), "padj").notna().sum(axis=1)}).join(r.matrix(list(ids)).rename_axis(None, axis=1))
+    return out.assign(_n=out["up"] + out["down"], _p=p).sort_values(["_n", "_p"], ascending=[False, True]).drop(columns=["_n", "_p"])
 
 
 @dataclass

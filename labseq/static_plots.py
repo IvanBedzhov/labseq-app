@@ -716,6 +716,20 @@ def fc_scatter(m, name_a, name_b, n_labels=10, labels=None, title="", xlab="", y
 
 # --------------------------------------------------------------------------- enrichment
 
+def _size_legend(fig, ax, counts, area_of, title: str) -> None:
+    """What the dot sizes mean: example dots with their numbers, in one row under everything else. Call it last."""
+    v = pd.to_numeric(pd.Series(list(counts)), errors="coerce").dropna()
+    if v.empty:
+        return
+    lo, hi = float(v.min()), float(v.max())
+    refs = sorted({P._nice(x) for x in (lo, (lo * hi) ** 0.5 if lo > 0 else (lo + hi) / 2, hi)})
+    areas = np.asarray(area_of(np.r_[v.to_numpy(), refs]), dtype=float)[len(v):]
+    h = [ax.scatter([], [], s=a, color="#b5b8bd", edgecolor="#333", linewidth=0.4, label=f"{r:,.0f}" if r >= 1 else f"{r:.2g}") for r, a in zip(refs, areas, strict=True)]
+    box, (w, t) = fig.get_tightbbox(fig.canvas.get_renderer()), fig.get_size_inches()
+    fig.legend(handles=h, title=title, loc="upper center", bbox_to_anchor=((box.x0 + box.x1) / 2 / w, (box.y0 - 0.05) / t), ncols=len(h), frameon=False,
+               fontsize=_label_fs(), title_fontsize=_label_fs())
+
+
 def _cmap_scatter(ax, fig, x, y, size, color, cmap, label):
     sc = ax.scatter(x, y, s=size, c=color, cmap=cmap, edgecolor="#333", linewidth=0.4)
     fig.colorbar(sc, ax=ax, label=label, shrink=0.7)
@@ -731,6 +745,7 @@ def ora_dotplot(table, top=15, title="", x="gene_ratio", label_len=60, dot_scale
     ax.set_yticks(range(len(d)), P.ora_labels(d, label_len))
     ax.set_xlabel(P.ORA_X.get(x, x))
     _title(ax, P.ora_title(d, title))
+    _size_legend(fig, ax, d["n_overlap"], lambda v: (P.dot_sizes(v, dot_scale) * 0.75) ** 2, "Genes in term")
     return fig
 
 
@@ -779,6 +794,7 @@ def ora_compare(tables, top=8, title="", label_len=55):
     ax.set_yticks(range(len(terms)), P.unique_labels(terms, label_len)[::-1])
     ax.set_xlim(-0.6, len(names) - 0.4)
     _title(ax, title or "Enrichment by gene list")
+    _size_legend(fig, ax, [s / (400 * ST.get().point_size) for s in ss], lambda v: np.asarray(v) * 400 * ST.get().point_size, "Gene ratio")
     return fig
 
 
@@ -815,6 +831,7 @@ def term_network(table, sim, pos, threshold=0.2, color="padj", title="", label_l
     ax.set_ylim(-1.25, 1.3)
     ax.axis("off")
     _title(ax, P.titled("Enrichment map", title))
+    _size_legend(fig, ax, pd.to_numeric(t[size_col], errors="coerce").fillna(5), lambda v: np.clip(np.asarray(v, dtype=float), 3, None) * 4 * ST.get().point_size, "Genes in term")
     return fig
 
 
@@ -862,6 +879,7 @@ def gsea_dotplot(table, top=10, title="", label_len=60):
     ax.set_yticks(range(len(d)), P.unique_labels(d["term"], label_len))
     ax.set_xlabel("NES")
     _title(ax, P.titled("GSEA", title))
+    _size_legend(fig, ax, le, lambda v: np.clip(np.asarray(v, dtype=float), 1, None) * 4 * ST.get().point_size, "Leading-edge genes")
     return fig
 
 
@@ -1156,15 +1174,19 @@ def dispersion_plot(disp, title=""):
 
 
 @ST.styled("volcano", after=_finish)
-def de_summary(summ, title=""):
-    fig, ax = _subplots((4.5, 0.35 * len(summ) + 1.2))
-    y = np.arange(len(summ))
+def de_summary(summ, title="", untested=None):
+    grey = list(untested or [])
+    fig, ax = _subplots((4.5, 0.35 * (len(summ) + len(grey)) + 1.2))
+    y = np.arange(len(summ)) + len(grey)
     ax.barh(y, summ["up"], color=P.up(), label="Up")
     ax.barh(y, -summ["down"], color=P.down(), label="Down")
     for i, (u, d) in enumerate(zip(summ["up"], summ["down"], strict=True)):
-        ax.text(u, i, f" {u}", va="center", fontsize=_label_fs())
-        ax.text(-d, i, f"{d} ", va="center", ha="right", fontsize=_label_fs())
-    ax.set_yticks(y, list(summ.index))
+        ax.text(u, i + len(grey), f" {u}", va="center", fontsize=_label_fs())
+        ax.text(-d, i + len(grey), f"{d} ", va="center", ha="right", fontsize=_label_fs())
+    for i in range(len(grey)):
+        ax.text(0, i, "not tested", va="center", ha="center", fontsize=_label_fs(), color="#808080", bbox=dict(facecolor=ax.get_facecolor(), edgecolor="none", pad=1))
+    ax.set_yticks(range(len(grey) + len(summ)), [*grey, *summ.index])
+    ax.set_ylim(-0.6, len(grey) + len(summ) - 0.4)
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Genes (down | up)")
     lim = max(summ["up"].max(), summ["down"].max(), 1) * 1.3

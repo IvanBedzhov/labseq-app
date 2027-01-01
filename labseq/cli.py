@@ -417,7 +417,7 @@ def _main(argv: list[str] | None = None) -> None:
         "--server.address=127.0.0.1",
         "--server.headless=true",  # we open the browser ourselves once the server answers
         "--server.showEmailPrompt=false",  # the first-run email prompt would block a double-clicked app
-        "--server.maxUploadSize=4000",
+        "--server.maxUploadSize=1000000",
         "--browser.gatherUsageStats=false",
         f"--theme.base={'light' if theme == 'light' else 'dark'}",
         f"--theme.primaryColor={'#2f6fb0' if theme == 'light' else '#6aa5e6'}",
