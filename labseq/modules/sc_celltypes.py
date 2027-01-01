@@ -86,12 +86,12 @@ class ScCelltypes(Module):
                        + (f" Only genes with log2 fold change of at least {lfc:g} and seen in at least {pct} % of the group's cells." if lfc or pct else ""))
                 if kind == "Dot plot":
                     kw = dict(title="Top markers", bar=bar, center=scaled)
-                    SU.figure(ws, "markers", SP.dotplot(*a, **kw), lambda: SP.s_dotplot(*a, **kw), numbers, title=f"Marker genes: {SU.name_of(by).lower()}",
-                              caption=f"Dot size: percent of cells in which the gene was seen. {cap}")
+                    SU.figure(ws, "markers", SP.dotplot(*a, **kw), lambda: SP.s_dotplot(*a, **kw), numbers, marks="z-score: 0 = the gene's own average, 1 = one standard deviation above it" if scaled else "", title=f"Marker genes: {SU.name_of(by).lower()}",
+                              how=f"One dot per gene and group. Dot size: percent of cells in which the gene was seen. {cap}")
                 else:
                     h = (a[0].T, list(a[0].index), SU.colors(ws, sd, by))
                     kw = dict(title="Top markers", bar=bar, center=scaled, cells=False)
-                    SU.figure(ws, "markers_heat", SP.heat(*h, **kw), lambda: SP.s_heat(*h, **kw), numbers, title=f"Marker genes, heatmap: {SU.name_of(by).lower()}", caption=cap)
+                    SU.figure(ws, "markers_heat", SP.heat(*h, **kw), lambda: SP.s_heat(*h, **kw), numbers, marks="z-score: 0 = the gene's own average, 1 = one standard deviation above it" if scaled else "", title=f"Marker genes, heatmap: {SU.name_of(by).lower()}", how=f"One row per gene, one column per group. {cap}")
                 if scaled and len(use) == 2:
                     st.caption(TWO)
                 if none:

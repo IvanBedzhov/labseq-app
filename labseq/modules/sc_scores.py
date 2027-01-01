@@ -91,7 +91,7 @@ class ScScores(Module):
             kw = dict(title="Cell-cycle phase", legend="Phase", names_on=False, **extra, **m["args"])
             with plot:
                 SU.figure(ws, "cc_map", SP.umap_groups(xy, phase[ix], col, **kw), lambda: SP.s_umap_groups(xy, phase[ix], col, **kw), lambda: SU.map_data(sd, ix, xy, m, phase[ix], "phase", extra), section=SECTION,
-                          title="Cell-cycle phase", caption=SU.map_caption(m, sd, note))
+                          title="Cell-cycle phase", how=SU.map_how(m, sd, "its phase of the cell cycle", note))
         if not SU.has_samples(sd):
             SU.can_compare(sd, "The comparison of phases")
             return
@@ -108,15 +108,16 @@ class ScScores(Module):
         grp = pd.Series([t for t, _ in rows], index=[f"{t} {c}" for t, c in rows])
         sh.index = grp.index
         kw = dict(title="Phases per cell type (mean of the replicates)", legend="Phase")
-        SU.figure(ws, "cc_bars", SP.stacked(sh, col, **kw), lambda: SP.s_stacked(sh, col, **kw), lambda: 100 * sh, section=SECTION, title="Phases per cell type")
+        SU.figure(ws, "cc_bars", SP.stacked(sh, col, **kw), lambda: SP.s_stacked(sh, col, **kw), lambda: 100 * sh, section=SECTION, title="Phases per cell type",
+                  how="One bar per cell type and condition, all its cells = 100 %. The height of a colour is the share of cells in that phase, averaged over the replicates.")
         if test is None or not len(test):
             return
         x = d.assign(value=100 * (1 - d["G1"]) if "G1" in d else 100.0).rename(columns={"celltype": "group"})
         x = x[x["condition"].isin(conds)]
         a = (x, types, conds, SU.colors(ws, sd, "condition"))
         kw2 = dict(title="Cycling cells (S + G2/M)", ylab="% of the cells of the type", notes=SU.test_notes(test, types))
-        SU.figure(ws, "cc_dots", SP.replicate_dots(*a, **kw2), lambda: SP.s_replicate_dots(*a, **kw2), lambda: x[["sample", "condition", "group", "value", "cells"]], section=SECTION, title="Cycling cells",
-                  caption="One dot per replicate, line = mean. q: adjusted p-value of a t-test on the replicates' shares (arcsine square root).")
+        SU.figure(ws, "cc_dots", SP.replicate_dots(*a, **kw2), lambda: SP.s_replicate_dots(*a, **kw2), lambda: x[["sample", "condition", "group", "value", "cells"]], section=SECTION, marks="dot = one replicate, line = mean, q = adjusted p-value", title="Cycling cells",
+                  how="One dot per replicate: the share of its cells in S or G2/M. Line: mean. Small q: the conditions really differ. q: adjusted p-value of a t-test on the replicates' shares (arcsine square root).")
         st.dataframe(test, width="stretch", column_config=_share_cols(sd))
         st.caption("The cell cycle is not removed from the data. Epiblast and streak cells divide very fast, so 'regressing out' the cycle can remove real "
                    "biology together with it.")
@@ -159,8 +160,8 @@ class ScScores(Module):
             keep = sig.loc[t.index].any(axis=1)
             t, star = t.where(sig.loc[t.index])[keep], star[keep]
         kw = dict(title=f"Scores, {sd.target} against {sd.reference}", cbar="times chance", text=star, cluster_rows=False)
-        SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, title="All ready-made scores",
-                  caption="Colour: difference between the conditions, in units of what random gene sets of the same size and expression show (about -2 to 2 is "
+        SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, marks=f"red: higher in {sd.target}, blue: lower; 1 = the usual difference of random gene sets; * significant", title="All ready-made scores",
+                  how="One row per score, one column per cell type. Colour: difference between the conditions, in units of what random gene sets of the same size and expression show (about -2 to 2 is "
                           "chance). " + ("" if every else f"White: not significant; {n_all - len(t)} of the {n_all} scores tested are significant in no cell type and "
                           "are left out. ") + "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. The liver genes are a "
                           "control and should show nothing.")
@@ -260,7 +261,7 @@ class ScScores(Module):
             kw = dict(title=sset.name, bar="Score", center=True, **sc, **extra, **m["args"])
             with plot:
                 SU.figure(ws, f"score_{k}_map", SP.umap_values(xy, v[ix], **kw), lambda: SP.s_umap_values(xy, v[ix], **kw), lambda: SU.map_data(sd, ix, xy, m, v[ix], "score", extra), section=SECTION,
-                          title=sset.name, caption=SU.map_caption(m, sd, f"{METHOD} {src}"))
+                          title=sset.name, how=SU.map_how(m, sd, "its score", f"{METHOD} {src}"))
         types, conds = sd.levels("celltype"), sd.levels("condition") or ["all cells"]
         cond = sd.column("condition")
         cond = np.full(sd.n_cells, "all cells", dtype=object) if cond is None or conds == ["all cells"] else cond.to_numpy()
@@ -269,8 +270,8 @@ class ScScores(Module):
         col = SU.colors(ws, sd, "condition") if conds != ["all cells"] else {"all cells": "#4c72b0"}
         a = (cells, reps, types, conds, col)
         kw = dict(title=sset.name, ylab="Score", few=A.MIN_CELLS)
-        SU.figure(ws, f"score_{k}_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: reps.reset_index(drop=True), section=SECTION, title=f"{sset.name} per cell type",
-                  caption=f"All cells. Violins: single cells; dots: mean of each replicate. {src}")
+        SU.figure(ws, f"score_{k}_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: reps.reset_index(drop=True), section=SECTION, marks="violin = single cells, dot = mean of one replicate", title=f"{sset.name} per cell type",
+                  how=f"The violin is wide where many cells have that score. Dots: mean of each replicate; compare these. 0: no more than random genes. {src}")
         if not (sd.reference and sd.target and SU.has_samples(sd)):
             return
         reps, t = A.score_test(sd, SU.means(ws, sd), sset, avg)
@@ -280,8 +281,8 @@ class ScScores(Module):
         d = reps[reps["cells"] >= A.MIN_CELLS].rename(columns={"celltype": "group"})
         b = (d, types, [sd.reference, sd.target], SU.colors(ws, sd, "condition"))
         kw = dict(title=f"{sset.name}, mean of each replicate", ylab="Score", notes=SU.test_notes(t, types), zero=False)
-        SU.figure(ws, f"score_{k}_dots", SP.replicate_dots(*b, **kw), lambda: SP.s_replicate_dots(*b, **kw), lambda: d.reset_index(drop=True), section=SECTION, title=f"{sset.name}: test",
-                  caption=f"One dot per replicate. q: t-test on the replicates, adjusted over the cell types. {src}")
+        SU.figure(ws, f"score_{k}_dots", SP.replicate_dots(*b, **kw), lambda: SP.s_replicate_dots(*b, **kw), lambda: d.reset_index(drop=True), section=SECTION, marks="dot = one replicate, line = mean, q = adjusted p-value", title=f"{sset.name}: test",
+                  how=f"One dot per replicate: its mean score in that cell type. Line: mean. q: t-test on the replicates, adjusted over the cell types. {src}")
         st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {
             sd.reference: st.column_config.NumberColumn(format="%.3f"), sd.target: st.column_config.NumberColumn(format="%.3f"),
             "difference": st.column_config.NumberColumn(format="%.3f"), "pvalue": SU.p_col("p-value"),

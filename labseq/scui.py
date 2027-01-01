@@ -408,8 +408,10 @@ def map_cells(sd: C.SCData, m: dict, mask: np.ndarray) -> tuple[np.ndarray, np.n
     return ix, xy[ix], extra
 
 
-def map_caption(m: dict, sd: C.SCData, extra: str = "") -> str:
-    t = f"{m['name']} from the file, unchanged."
+def map_how(m: dict, sd: C.SCData, color: str, extra: str = "") -> str:
+    """How to read a map of cells. ``color``: what the colour stands for."""
+    t = f"Each dot is one cell, its colour shows {color}. Neighbours on the map have similar RNA; the distance between far groups means little. " \
+        f"{m['name']} from the file, unchanged."
     if m["equal"]:
         t += " Each panel shows the same number of randomly chosen cells."
     if sd.n_cells > SP.MAX_SCREEN:
@@ -482,9 +484,9 @@ def close_names(sd: C.SCData, g: str, n: int = 4) -> list[str]:
 # ------------------------------------------------------------------------- figures
 
 
-def figure(ws: Workspace, k: str, fig, static: Callable[[], Any], numbers: Callable[[], pd.DataFrame] | None = None, **kw) -> Any:
+def figure(ws: Workspace, k: str, fig, static: Callable[[], Any], numbers: Callable[[], pd.DataFrame] | None = None, marks: str = "", **kw) -> Any:
     """:func:`labseq.ui.figure`, with two more switches in the palette menu: the figure in the size it will be printed, and (``numbers``)
-    the values behind it as a table."""
+    the values behind it as a table. ``marks``: what dots, lines and stars mean, written into the plot, also in the download."""
     on: dict[str, bool] = {}
 
     def more() -> None:
@@ -493,6 +495,9 @@ def figure(ws: Workspace, k: str, fig, static: Callable[[], Any], numbers: Calla
         if numbers is not None:
             on["data"] = st.toggle("Show the plotted numbers", False, key=f"data_{k}", help="A table under the plot, with a download.")
 
+    if marks:
+        fig, plain = SP.note(fig, marks, kw.get("narrow", False)), static
+        static = lambda: SP.s_note(plain(), marks)  # noqa: E731
     ev = ui.figure(ws, key(ws, k), fig, static, section=kw.pop("section", "Single cell"), more=more, **kw)
     if on.get("size"):
         real_size(static)

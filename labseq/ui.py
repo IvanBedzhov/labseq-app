@@ -331,14 +331,22 @@ def figure_kind(fig: Any) -> str | None:
         return None
 
 
+def how_to_read(text: str) -> None:
+    """The line under a plot that explains it, the same on every page."""
+    st.caption(f"**How to read this:** {text}")
+
+
 def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None = None,
            section: str = "", title: str = "", caption: str = "", select: bool = False,
-           kind: str | None = None, more: Callable[[], None] | None = None, narrow: bool = False) -> Any:
+           kind: str | None = None, more: Callable[[], None] | None = None, narrow: bool = False, how: str = "") -> Any:
     """Show an interactive figure with download (SVG/PDF/PNG/TIFF), appearance and 'add to report' controls.
     ``more`` draws further controls at the top of the palette menu; ``narrow`` puts the buttons in two rows (plots side by side).
 
     With ``select=True`` points can be picked by click, box or lasso; the selection event is returned
     (see :func:`labseq.plots.selected_gene_ids`).
+
+    ``how`` is the "How to read this" line under the plot: what one dot, bar, line, size and colour stands for, then what to conclude or
+    not, in one to three short sentences. Use it instead of ``caption``, so that a plot has one explanation. It goes into the report too.
     """
     meta = getattr(getattr(fig, "layout", None), "meta", None)
     if isinstance(meta, dict) and meta.get("error"):
@@ -357,8 +365,11 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
     else:
         event = None
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
+    if how:
+        how_to_read(how)
     if caption:
         st.caption(caption)
+    caption = " ".join(x for x in (f"How to read this: {how}" if how else "", caption) if x)
     if narrow:
         a, b = st.columns([1.25, 1.2, 1.25, 1], gap="xsmall"), st.columns([1.5, 1], gap="xsmall")
         cols = [a[0], a[1], a[2], b[0], a[3], b[1]]

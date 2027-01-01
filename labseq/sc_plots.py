@@ -27,6 +27,30 @@ SCALES = {"purple": ["#dcdfe3", "#c9b8dc", "#9e6fbf", "#6a2c91", "#2d0a4e"], "re
           "blue": ["#dcdfe3", "#a9cbe3", "#4a90c4", "#0b559f", "#052b5c"]}
 
 
+def note(fig: go.Figure, text: str, narrow: bool = False) -> go.Figure:
+    """One small line under the title that says what the marks of a plot mean (dots, lines, stars), where no legend can."""
+    import textwrap
+
+    lines = textwrap.wrap(text, 62 if narrow else 140)
+    t = fig.layout.title.text or ""
+    fig.update_layout(title=dict(text=t or " ", x=0, xanchor="left", subtitle=dict(text="<br>".join(lines), font=dict(size=ST.get().font_size * 0.9, color="#808080"))),
+                      margin_t=(fig.layout.margin.t or 50) + 16 * len(lines) + (0 if t else 14))
+    if fig.layout.height:
+        fig.update_layout(height=fig.layout.height + 16 * len(lines))
+    return fig
+
+
+def s_note(fig, text: str):
+    """The same line in the exported figure, below everything else."""
+    import textwrap
+
+    box, (w, h) = fig.get_tightbbox(fig.canvas.get_renderer()), fig.get_size_inches()
+    size = S._label_fs() * 0.9
+    fig.text(box.x0 / w, (box.y0 - 0.08) / h, "\n".join(textwrap.wrap(text, max(30, int((box.x1 - box.x0) * 72 / (size * 0.5))))), fontsize=size, color="#666666",
+             ha="left", va="top")
+    return fig
+
+
 def cell_colors(levels: list[str], have: dict[str, str] | None = None) -> dict[str, str]:
     """A colour for each level: the given ones (from the file or picked), the others from :data:`CELL_COLORS`."""
     have = have or {}
@@ -301,8 +325,6 @@ def violin(cells: pd.DataFrame, reps: pd.DataFrame, groups: list[str], conds: li
     fig.update_xaxes(tickvals=list(range(len(groups))), ticktext=groups, range=[-0.6, len(groups) - 0.4],
                      tickangle=-50 if len(groups) > 10 else -35 if len(groups) > 5 else 0, ticklabeloverflow="allow")
     fig.update_yaxes(title=ylab, rangemode="tozero")
-    fig.add_annotation(text="dot = mean of one replicate", x=1, y=1.0, xref="paper", yref="paper", showarrow=False, xanchor="right",
-                       yanchor="bottom", font=dict(size=ST.get().font_size * 0.8, color=ST.faint()))
     return fig
 
 
@@ -479,7 +501,7 @@ def _s_axes(panels, xy, title, axes, numbers):
         if k >= len(panels):
             a.axis("off")
             continue
-        a.set(xlim=(lo[0], hi[0]), ylim=(lo[1], hi[1]), xlabel=axes[0])
+        a.set(xlim=(lo[0], hi[0]), ylim=(lo[1], hi[1]), xlabel=axes[0] if k + nc >= len(panels) else "")
         a.set_aspect("equal", adjustable="box")
         if k % nc == 0:
             a.set_ylabel(axes[1])

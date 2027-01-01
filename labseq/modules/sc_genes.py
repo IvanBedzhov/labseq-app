@@ -78,11 +78,11 @@ class ScGenes(Module):
             one, two = (st.container(), st.container()) if m["by"] else st.columns(2, gap="medium")
             with one:
                 SU.figure(ws, "gene_groups", SP.umap_groups(*a, **kg), lambda: SP.s_umap_groups(*a, **kg), lambda: SU.map_data(sd, ix, xy, m, lab, title, extra),
-                          title=f"{title} on the {m['name']}", caption=SU.map_caption(m, sd), narrow=not m["by"])
+                          title=f"{title} on the {m['name']}", how=SU.map_how(m, sd, f"its {title[:1].lower() + title[1:]}"), narrow=not m["by"])
             with two:
                 SU.figure(ws, "gene_umap", SP.umap_values(xy, x[ix], **kw), lambda: SP.s_umap_values(xy, x[ix], **kw),
                           lambda: SU.map_data(sd, ix, xy, m, x[ix], name, extra), title=f"{name} on the {m['name']}", narrow=not m["by"],
-                          caption=f"The same cells. Values: log, normalised; {rng}" + (" The highest cells are drawn on top." if top else ""))
+                          how=f"The same cells; the darker a cell, the more {name} was seen in it. Values: log, normalised; {rng}" + (" The highest cells are drawn on top." if top else ""))
 
     @staticmethod
     def _bars(ws, sd, mask, name, x, by) -> None:
@@ -95,8 +95,8 @@ class ScGenes(Module):
         kw = dict(percent=pc, gene=name, title=f"Cells with {name}")
         col = SU.colors(ws, sd, by)
         SU.figure(ws, "gene_bars", SP.seen_bars(t, order, col, **kw), lambda: SP.s_seen_bars(t, order, col, **kw),
-                  lambda: t.assign(percent=(100 * t["with"] / t["all"]).round(2)), title=f"Cells with {name}", narrow=True,
-                  caption="Colour: cells in which the gene was seen. Grey: the other cells of the group.")
+                  lambda: t.assign(percent=(100 * t["with"] / t["all"]).round(2)), marks="coloured = gene seen, grey = not seen", title=f"Cells with {name}", narrow=True,
+                  how="One bar per group. Coloured part: cells in which the gene was seen; grey: the other cells of the group.")
 
     @staticmethod
     def _violin(ws, sd, mask, name, x, by, split) -> None:
@@ -121,8 +121,8 @@ class ScGenes(Module):
         seen = pd.DataFrame({"g": grp, "c": cond, "s": smp, "on": x[mask] > 0}).groupby(["g", "c", "s"])["on"].mean()
         t["% cells with it"] = [100 * seen.get(k_, np.nan) for k_ in zip(reps["group"], reps["condition"], reps["sample"], strict=True)]
         t = t.round(4).reset_index(drop=True)
-        SU.figure(ws, "gene_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: t, title=f"{name} per {what}",
-                  caption="Violins: single cells. Dots: the mean of all cells of one replicate. Compare the dots, not the violins: cells of one animal "
+        SU.figure(ws, "gene_violin", SP.violin(*a, **kw), lambda: SP.s_violin(*a, **kw), lambda: t, marks="violin = single cells, dot = mean of one replicate", title=f"{name} per {what}",
+                  how="The violin is wide where many cells have that value. Dots: the mean of all cells of one replicate. Compare the dots, not the violins: cells of one animal "
                           "are not independent. The test is on the Compare groups page.")
 
     # ------------------------------------------------------------------ several genes
@@ -161,8 +161,8 @@ class ScGenes(Module):
         bar = "z-score" if scaled else "Mean expression"
         kw = dict(title="", bar=bar, center=scaled, limits=lim)
         SU.figure(ws, "genes_dot", SP.dotplot(*a, **kw), lambda: SP.s_dotplot(*a, **kw),
-                  lambda: a[0].T.add_prefix(f"{bar}, ").join(a[1].T.add_prefix("% cells, ")), title=f"Genes per {SU.name_of(by).lower()}",
-                  caption="Dot size: percent of cells in which the gene was seen. Colour: " + ("above or below the gene's own average (z-score)." if
+                  lambda: a[0].T.add_prefix(f"{bar}, ").join(a[1].T.add_prefix("% cells, ")), marks="z-score: 0 = the gene's own average, 1 = one standard deviation above it" if scaled else "", title=f"Genes per {SU.name_of(by).lower()}",
+                  how="One dot per gene and group. Dot size: percent of cells in which the gene was seen. Colour: " + ("above or below the gene's own average (z-score)." if
                           scaled else "mean of all cells (log, normalised)."))
 
     # ------------------------------------------------------------------ heatmap
@@ -218,8 +218,8 @@ class ScGenes(Module):
             bar = "z-score" if scaled else "% of cells" if show == "pct" else "Expression"
             a = (d, groups, SU.colors(ws, sd, by))
             kw = dict(title="", bar=bar, center=scaled, limits=(float(lo), float(hi)) if hi > lo else None, cells=show == "cells")
-            SU.figure(ws, "genes_heat", SP.heat(*a, **kw), lambda: SP.s_heat(*a, **kw), lambda: d, title=f"Heatmap per {SU.name_of(by).lower()}",
-                      caption=(f"Each column is one cell, at most {most} random cells per group. " if show == "cells" else "Each column is one group, all its cells averaged. ")
+            SU.figure(ws, "genes_heat", SP.heat(*a, **kw), lambda: SP.s_heat(*a, **kw), lambda: d, marks="z-score: 0 = the gene's own average, 1 = one standard deviation above it" if scaled else "", title=f"Heatmap per {SU.name_of(by).lower()}",
+                      how=(f"Each column is one cell, at most {most} random cells per group. " if show == "cells" else "Each column is one group, all its cells averaged. ")
                       + ("Colour: z-score of the gene over the columns shown." if scaled else "Colour: percent of cells in which the gene was seen." if show == "pct" else
                          "Colour: expression (log, normalised).") + (f" Values beyond {lo:g} and {hi:g} share the end colours." if float(np.nanmax(d.to_numpy())) > hi or float(np.nanmin(d.to_numpy())) < lo else "")
                       + (f" {TWO}" if scaled and d.shape[1] == 2 else "")
@@ -258,7 +258,7 @@ class ScGenes(Module):
             kw = dict(title=f"{na} and {nb}", names_on=False, highlight=[v for v in col if v != "neither"], **extra, **m["args"])
             with plot:
                 SU.figure(ws, "two_genes", SP.umap_groups(xy, lab[ix], col, **kw), lambda: SP.s_umap_groups(xy, lab[ix], col, **kw),
-                          lambda: SU.map_data(sd, ix, xy, m, lab[ix], "genes", extra), title=f"{na} and {nb}", caption=SU.map_caption(m, sd, "Cells with neither gene lie underneath."))
+                          lambda: SU.map_data(sd, ix, xy, m, lab[ix], "genes", extra), title=f"{na} and {nb}", how=SU.map_how(m, sd, "which of the two genes was seen in it", "Cells with neither gene lie underneath. A gene that was not seen may still be on: single-cell data misses much of the RNA."))
         d = pd.DataFrame({"type": sd.column("celltype").to_numpy()[mask], "a": a[mask], "b": b[mask]})
         d = d[d["type"] != ""]
         t = d.groupby("type").agg(cells=("a", "size"), a=("a", "mean"), b=("b", "mean"))

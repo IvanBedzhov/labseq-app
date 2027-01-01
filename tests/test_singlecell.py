@@ -751,6 +751,7 @@ def test_strength_is_zero_without_a_change(null):
 
 
 def test_table_of_all_cell_types(ws, sd):
+    from labseq import sc_plots as SP
     from labseq import static_plots as S
 
     r = A.compare_groups(sd, KO_WT, SET)
@@ -793,3 +794,45 @@ def test_pathways_of_one_cell_type(ws, sim, monkeypatch):
     assert g.loc["TRUE SET", "NES"] < -1.5
     names = [n for n, _, _ in report.tables(ws)]
     assert any("KO vs WT, Primitive streak" in n and n.startswith("GSEA") for n in names)
+
+
+def test_every_plot_says_how_to_read_it():
+    """One explanation under every single-cell plot, and always the same one in the report."""
+    import ast
+    from pathlib import Path
+
+    import labseq
+
+    n = 0
+    for p in sorted((Path(labseq.__file__).parent / "modules").glob("sc_*.py")):
+        for c in ast.walk(ast.parse(p.read_text())):
+            if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "figure" and getattr(c.func.value, "id", "") in ("SU", "ui"):
+                kw = {k.arg for k in c.keywords}
+                assert "how" in kw and "caption" not in kw, f"{p.name}:{c.lineno}"
+                n += 1
+    assert n > 20
+
+
+def test_gene_suggestions_are_complete_and_in_reading_order(sd):
+    from labseq import suggest
+
+    names = pd.Series(["Sox10", "Sox2", "T", "Sox2", "", "Eomes"], index=["E1", "E2", "E3", "E4", "E5", "E6"])
+    text, ids = suggest._sorted(names)
+    assert text.split("\n") == ["Eomes", "Sox2", "Sox10", "T"] and ids.split("\n") == ["E6", "E2", "E1", "E3"]
+    assert suggest._sorted(pd.Series(["A", "B"], index=["A", "B"])) == ("A\nB", "")
+    suggest.genes("nowhere", None)  # never stops a page
+
+
+def test_notes_and_size_legends_are_in_the_download():
+    import matplotlib.pyplot as plt
+
+    from labseq import sc_plots as SP
+    from labseq import static_plots as S
+
+    d = pd.DataFrame({"change": [0.3], "low": [0.2], "high": [0.4]}, index=["T cell"])
+    assert "dot = one" in SP.note(SP.type_change(d, {}), "dot = one cell type").layout.title.subtitle.text
+    fig = SP.s_note(SP.s_type_change(d, {}), "dot = one cell type")
+    assert any("dot = one" in t.get_text() for t in fig.texts)
+    t = pd.DataFrame({"term": ["a", "b"], "padj": [0.01, 0.2], "gene_ratio": [0.1, 0.2], "n_overlap": [5, 50], "overlap": ["5/50", "50/99"], "genes": ["A;B", "C"]})
+    assert "Genes in term" in [lg.get_title().get_text() for lg in S.ora_dotplot(t).legends]
+    plt.close("all")
