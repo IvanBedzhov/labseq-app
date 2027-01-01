@@ -17,6 +17,7 @@ ROOTS = {
              "certifi"],
     "rna": ["pydeseq2", "gseapy", "statsmodels", "scikit-learn", "PyWGCNA"],
     "chromatin": ["pybigtools"],
+    "singlecell": ["anndata", "h5py", "rds2py", "rdata"],
 }
 PYTHON_MB = 20.0  # uv's CPython 3.13 download (python-build-standalone, install_only_stripped)
 
@@ -80,8 +81,11 @@ def main() -> None:
            "core_mb": round(sizes["core"] / 1e6 + app_mb - genomes_mb, 1),
            "modules": {"rna": round(sizes["rna"] / 1e6, 1),
                        "chromatin": round(sizes["chromatin"] / 1e6 + genomes_mb, 1),
-                       "methylation": 0.5, "singlecell": 0.1, "integrate": 0.1},
+                       "methylation": 0.5, "singlecell": round(sizes["singlecell"] / 1e6, 1), "integrate": 0.1},
            "examples_mb": round(ex_mb, 1)}
+    old = Path("packaging/launcher/sizes.json")
+    if old.exists() and "texts" in (prev := json.loads(old.read_text())):  # the texts are written by hand; keep them
+        out["texts"] = prev["texts"]
     Path("packaging/launcher/sizes.json").write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps(out, indent=1))
 

@@ -1,12 +1,91 @@
 {
  "python_mb": 20.0,
- "core_mb": 149.5,
+ "core_mb": 153.6,
  "modules": {
   "rna": 39.8,
   "chromatin": 8.9,
   "methylation": 0.5,
-  "singlecell": 0.1,
+  "singlecell": 2.1,
   "integrate": 0.1
  },
- "examples_mb": 30.7
+ "examples_mb": 34.0,
+ "texts": {
+  "version": "0.14.0",
+  "modules": [
+   {
+    "id": "rna",
+    "name": "Bulk RNA-seq",
+    "desc": "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules",
+    "groups": [
+     "Quality control",
+     "Differential expression",
+     "Comparisons & modules",
+     "Enrichment & pathways"
+    ]
+   },
+   {
+    "id": "chromatin",
+    "name": "ChIP-seq · CUT&RUN · ATAC-seq",
+    "desc": "Peaks, differential binding, motifs, TF activity, genome browser",
+    "groups": [
+     "Quality control",
+     "Peaks",
+     "Annotation & signal",
+     "Motifs & GO"
+    ]
+   },
+   {
+    "id": "methylation",
+    "name": "DNA methylation",
+    "desc": "EM-seq, E5hmC-seq, WGBS: QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view",
+    "groups": [
+     "Quality control",
+     "Differential methylation",
+     "Regions & signal",
+     "Motifs & GO"
+    ]
+   },
+   {
+    "id": "singlecell",
+    "name": "Single-cell RNA-seq",
+    "desc": "Analysed .h5ad or raw counts (10x, BD Rhapsody, Seurat .rds, .h5mu, .loom): QC, doublets, ambient RNA, clusters and UMAP, cell type names, markers, groups compared, pseudotime, cell–cell signalling",
+    "groups": [
+     "Prepare raw files",
+     "Explore",
+     "Compare",
+     "Paths & signals",
+     "Results"
+    ]
+   },
+   {
+    "id": "integrate",
+    "name": "Integrate datasets",
+    "desc": "RNA + chromatin + methylation: overlaps, TF networks, states, transposable elements",
+    "groups": [
+     "Integration"
+    ]
+   }
+  ],
+  "coming": [
+   {
+    "name": "More single-cell",
+    "desc": "scATAC-seq, multiome (10x, BD Rhapsody)"
+   }
+  ],
+  "addons": [
+   {
+    "id": "scanpy",
+    "name": "Scanpy",
+    "desc": "for single-cell QC, clusters and UMAP, pseudotime",
+    "available": false,
+    "note": "installed by the app the first time it is needed (about 70 MB to download, 225 MB on disk)"
+   },
+   {
+    "id": "scvi",
+    "name": "scVI batch integration",
+    "desc": "for single-cell data (large data sets need a GPU)",
+    "available": false
+   }
+  ]
+ }
 }

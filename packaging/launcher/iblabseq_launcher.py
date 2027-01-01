@@ -31,7 +31,8 @@ DIR = HOME / "launcher"
 CONFIG = DIR / "launcher.json"
 HERE = Path(__file__).resolve().parent
 
-# Modules built so far (scATAC, multiome and the single-cell add-ons come later). Sizes: packaging/launcher/sizes.json.
+# What the launcher says about each version comes from packaging/launcher/sizes.json of that version ("texts"), so a
+# version shows its own modules and add-ons. These are the texts of the versions up to 0.13.0, whose sizes.json has none.
 MODULES = [
     ("rna", "Bulk RNA-seq", "Quality control, DESeq2 / limma, enrichment, GSEA, co-expression modules"),
     ("chromatin", "ChIP-seq · CUT&RUN · ATAC-seq", "Peaks, differential binding, motifs, TF activity, genome browser"),
@@ -151,8 +152,19 @@ def load_sizes(ref: str) -> dict:
             return SIZES
 
 
+def texts(sizes: dict) -> dict:
+    """Modules, coming modules and add-ons as the chosen version describes them (older versions: the texts above)."""
+    t = sizes.get("texts") or {}
+    mods = [(m["id"], m["name"], m["desc"]) for m in t.get("modules", [])] or MODULES
+    coming = [(c["name"], c["desc"]) for c in t.get("coming", [])] if "coming" in t else COMING
+    adds = [{"id": a["id"], "name": a["name"], "desc": a["desc"], "available": bool(a.get("available")), "note": a.get("note", "")}
+            for a in t.get("addons", [])] if "addons" in t else [{"id": a, "name": n, "desc": d, "available": ok, "note": ""}
+                                                                  for a, n, d, ok in ADDONS]
+    return {"modules": mods, "coming": coming, "addons": adds}
+
+
 def download_plan(sizes: dict, examples: bool, addons: list[str], cached: bool) -> dict:
-    mods = [{"id": k, "name": n, "desc": d, "mb": float(sizes.get("modules", {}).get(k, 0))} for k, n, d in MODULES]
+    mods = [{"id": k, "name": n, "desc": d, "mb": float(sizes.get("modules", {}).get(k, 0))} for k, n, d in texts(sizes)["modules"]]
     core = float(sizes.get("core_mb", 0)) + float(sizes.get("python_mb", 0))
     ex = float(sizes.get("examples_mb", 0)) if examples else 0.0
     total = 0.0 if cached else core + sum(m["mb"] for m in mods)
@@ -374,10 +386,9 @@ class Launcher:
                 "version": cur["tag"], "pinned": cur["id"] not in ("latest",) and latest is not None
                 and cur["tag"] != latest["tag"], "is_latest": cur["id"] == "latest", "note": self.note,
                 "plan": download_plan(self.sizes[ref], examples, self.cfg.get("addons", []), cached),
-                "examples": examples, "addons": [{"id": a, "name": n, "desc": d, "available": ok,
-                                                  "on": a in self.cfg.get("addons", [])} for a, n, d, ok in ADDONS],
+                "examples": examples, "addons": [dict(a, on=a["id"] in self.cfg.get("addons", [])) for a in texts(self.sizes[ref])["addons"]],
                 "platform": plat, "platform_label": PLATFORMS[plat], "platforms": PLATFORMS, "offline": offline,
-                "release_page": rel_page, "coming": COMING, "running": app_running(), "uv": bool(find_uv()),
+                "release_page": rel_page, "coming": texts(self.sizes[ref])["coming"], "running": app_running(), "uv": bool(find_uv()),
                 "launcher_version": LAUNCHER_VERSION}
 
     def set(self, data: dict) -> None:
@@ -387,7 +398,8 @@ class Launcher:
         if "examples" in data:
             self.cfg["examples"] = bool(data["examples"])
         if "addons" in data:
-            self.cfg["addons"] = [a for a in data["addons"] if a in {x[0] for x in ADDONS if x[3]}]
+            ok = {a["id"] for t in self.sizes.values() for a in texts(t)["addons"] if a["available"]} or {x[0] for x in ADDONS if x[3]}
+            self.cfg["addons"] = [a for a in data["addons"] if a in ok]
         save_config(self.cfg)
 
     def start(self) -> dict:
@@ -510,7 +522,7 @@ function draw(){
   P.modules.map(m=>'<div class="row"><div><div class="t">'+m.name+'</div><div class="d">'+m.desc+'</div></div><span class="mb">'+(m.mb<1?'< 1 MB':mb(m.mb))+'</span></div>').join('')+
   S.coming.map(c=>'<div class="row" style="opacity:.45"><div><div class="t">'+c[0]+'</div><div class="d">'+c[1]+'</div></div><span class="mb">coming later</span></div>').join('');
  $('ex').checked=S.examples;$('exmb').textContent='+'+mb(P.examples_mb);
- $('addons').innerHTML=S.addons.map(a=>'<div class="row"><div><div class="t">'+a.name+'</div><div class="d">'+a.desc+(a.available?'':' · coming later')+'</div></div><label class="sw"><input type="checkbox" data-a="'+a.id+'"'+(a.on?' checked':'')+(a.available?'':' disabled')+'><span></span></label></div>').join('');
+ $('addons').innerHTML=S.addons.map(a=>'<div class="row"><div><div class="t">'+a.name+'</div><div class="d">'+a.desc+(a.available?'':' · '+(a.note||'coming later'))+'</div></div>'+(a.note?'':'<label class="sw"><input type="checkbox" data-a="'+a.id+'"'+(a.on?' checked':'')+(a.available?'':' disabled')+'><span></span></label>')+'</div>').join('');
  if(P.cached){$('totlab').textContent='Core already installed';
   $('total').textContent=S.examples&&P.total_mb?mb(P.total_mb)+' to download (examples)':'nothing to download'}
  else{$('totlab').textContent='Total download';$('total').textContent='≈ '+mb(P.total_mb)}

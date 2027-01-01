@@ -38,7 +38,7 @@ class Addon:
 
 ADDONS = {
     "scanpy": Addon("scanpy", "Scanpy (single-cell preparation)", ("scanpy>=1.11,<2", "igraph>=0.11"), ("scanpy", "igraph", "umap"),
-                    70, 210, "quality control, clusters and UMAP, the stability check and pseudotime"),
+                    70, 225, "quality control, clusters and UMAP, the stability check and pseudotime"),
 }
 _state: dict[str, dict] = {}
 _lock = threading.Lock()
