@@ -23,6 +23,9 @@ from labseq.analysis.singlecell import bh, moderated_t
 from labseq.core.singlecell import SCALE, SCData
 
 MITO = ("mt-", "MT-", "Mt-")
+# mitochondrial genes in annotations that drop the prefix (RefSeq, some Cell Ranger references)
+MITO_BARE = {"ND1", "ND2", "ND3", "ND4", "ND4L", "ND5", "ND6", "COX1", "COX2", "COX3", "ATP6", "ATP8", "CYTB", "COI", "COII", "COIII", "MTCO1",
+             "MTCO2", "MTCO3", "MTND1", "MTND2", "MTND3", "MTND4", "MTND4L", "MTND5", "MTND6", "MTATP6", "MTATP8", "MTCYB"}
 RIBO = ("Rps", "Rpl", "RPS", "RPL")
 
 
@@ -76,6 +79,8 @@ def qc_table(sd: SCData, progress=None) -> pd.DataFrame:
     k = sd.counts_key or sd.values
     names = sd.slots[k].genes.astype(str).to_numpy()
     mito = np.array([n.startswith(MITO) for n in names])
+    if not mito.any():
+        mito = np.array([n.upper() in MITO_BARE for n in names])
     ribo = np.array([n.startswith(RIBO) for n in names])
     n = sd.n_cells
     total, genes, mt, rb = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
@@ -94,6 +99,7 @@ def qc_table(sd: SCData, progress=None) -> pd.DataFrame:
     out = pd.DataFrame({"counts": total, "genes": genes, "pct_mito": 100 * mt / t, "pct_ribo": 100 * rb / t}, index=sd.obs.index)
     out.attrs["mito_genes"] = int(mito.sum())
     out.attrs["counts"] = has_counts(sd)
+    out.attrs["mito_names"] = list(names[mito][:20])
     return out
 
 
@@ -370,6 +376,15 @@ def prepare(sd: SCData, mask: np.ndarray, settings: PrepSettings, name: str, pro
             _tell(progress, 0.35 + 0.15 * f, t)
         rep = harmony(pcs, batch, seed=s.seed, progress=hp)
     a.obsm["X_rep"] = rep
+    mixing = {}
+    if batch is not None:
+        _tell(progress, 0.5, "checking how well the samples mix")
+        lab = sd.column("celltype").to_numpy()[ix] if sd.roles.get("celltype") not in (None, "all_cells") else None
+        mixing = {"before": neighbour_share(pcs, batch), "after": neighbour_share(rep, batch),
+                  "expected": float(1 - ((pd.Series(batch).value_counts(normalize=True)) ** 2).sum())}
+        if lab is not None:
+            mixing["types_before"] = 1 - neighbour_share(pcs, lab)
+            mixing["types_after"] = 1 - neighbour_share(rep, lab)
     _tell(progress, 0.52, "nearest neighbours")
     sc.pp.neighbors(a, n_neighbors=s.n_neighbors, use_rep="X_rep", random_state=s.seed)
     _tell(progress, 0.6, "UMAP")
@@ -396,12 +411,24 @@ def prepare(sd: SCData, mask: np.ndarray, settings: PrepSettings, name: str, pro
     sd.embeddings[umap_key] = full(a.obsm["X_umap"])
     sd.embeddings[pc_key] = full(rep)
     vw = View(name, mask.copy(), {**s.__dict__, "resolutions": list(s.resolutions), "counts": counts,
-                                   "batch_used": s.batch if batch is not None else None}, umap_key, pc_key, clusters, hvg, var,
+                                   "batch_used": s.batch if batch is not None else None, "mixing": mixing}, umap_key, pc_key, clusters, hvg, var,
               time.strftime("%Y-%m-%d %H:%M"), time.time() - t0)
     views(sd).append(vw)
     sd.__dict__.setdefault("graphs", {})[name] = a.obsp["connectivities"].tocsr()
     _tell(progress, 1.0, "done")
     return vw
+
+
+def neighbour_share(rep: np.ndarray, labels: np.ndarray, k: int = 15, most: int = 5000, seed: int = 0) -> float:
+    """Share of each cell's ``k`` nearest neighbours that carry another label (for samples: how well they mix; for cell types: how
+    much they blur), over up to ``most`` random cells."""
+    from scipy.spatial import cKDTree
+
+    rng = np.random.default_rng(seed)
+    q = rng.choice(len(rep), min(most, len(rep)), replace=False)
+    _, nn = cKDTree(rep).query(rep[q], k + 1)
+    labels = np.asarray(labels)
+    return float((labels[nn[:, 1:]] != labels[q][:, None]).mean())
 
 
 def _renumber(lab: np.ndarray) -> np.ndarray:
@@ -668,6 +695,20 @@ def pseudotime(sd: SCData, rep_key: str, column: str, groups: list[str], start: 
     sd.obs[col] = out
     _tell(progress, 1.0, "done")
     return Pseudotime(out, col, start, list(groups), note)
+
+
+def largest_gap(pt: np.ndarray) -> float:
+    """The longest stretch of pseudotime without a single cell (a path that jumps), as a share of the path."""
+    v = pt[np.isfinite(pt)]
+    if len(v) < 20:
+        return 0.0
+    h, _ = np.histogram(v, bins=100, range=(0, 1))
+    low = h == 0
+    best = run = 0
+    for x in low:
+        run = run + 1 if x else 0
+        best = max(best, run)
+    return best / 100
 
 
 def trends(sd: SCData, pt: np.ndarray, genes: list[str], by: pd.Series | None = None, bins: int = 20, min_cells: int = 10) -> pd.DataFrame:

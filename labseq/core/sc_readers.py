@@ -602,3 +602,18 @@ def convert(det: Detected, progress=None) -> tuple[Path, list[str], bool]:
     tmp.replace(out)
     meta.write_text(json.dumps({"notes": notes, "raw": raw, "kind": det.kind, "source": str(det.path)}))
     return out, notes, raw
+
+
+def scan_any(path: str | Path, progress=None):
+    """:func:`labseq.core.singlecell.scan` for every file type the app opens (others are converted to .h5ad first)."""
+    from labseq.core import singlecell as C
+
+    det = detect(path)
+    if det.kind == "h5ad":
+        return C.scan(det.path)
+    out, notes, raw = convert(det, progress)
+    sc = C.scan(out)
+    sc.notes = [f"Read from {KIND_LABEL.get(det.kind, det.kind)}: {Path(path).name} (the original is unchanged)."] + list(notes) + list(sc.notes)
+    sc.__dict__["original"] = str(Path(path).expanduser())
+    sc.__dict__["raw"] = raw
+    return sc

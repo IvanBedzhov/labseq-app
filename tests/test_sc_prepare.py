@@ -175,3 +175,93 @@ def test_pseudotime_starts_at_the_start(sd):
     lab = sd.column(col).to_numpy()
     assert np.nanmin(pt.values[lab == "Epiblast"]) == 0
     assert np.isnan(pt.values[~np.isin(lab, ["Epiblast", "Primitive streak"])]).all()
+
+
+# --------------------------------------------------------------------------- the pages
+
+PAGE = '''
+from labseq import ui, style
+from labseq.app import workspace
+from labseq.modules.{m} import MODULE
+ws = workspace(); ws.assay = "scrna"; style.use(ws.style)
+ui.safe_render(MODULE, ws)
+'''
+PAGES = ["sc_qc", "sc_clusters", "sc_naming", "sc_pseudotime", "sc_signalling"]
+
+
+@pytest.fixture
+def ws(sd):
+    from labseq.app import workspace
+
+    w = workspace()
+    for box in (w.chrom, w.results, w.report, w.cache):
+        box.clear()
+    sd.label = "sim"
+    w.place(sd, True)
+    before = w.assay
+    yield w
+    w.assay = before
+    for box in (w.chrom, w.results, w.report, w.cache):
+        box.clear()
+
+
+def run(m, at=None):
+    from streamlit.testing.v1 import AppTest
+
+    at = at or AppTest.from_string(PAGE.format(m=m), default_timeout=300)
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _text(at) -> str:
+    return " ".join(str(x.value) for x in [*at.markdown, *at.caption, *at.info, *at.warning])
+
+
+@pytest.mark.parametrize("m", PAGES)
+def test_pages_draw_before_anything_is_made(ws, m):
+    run(m)
+
+
+def test_qc_page_keeps_cells_and_never_deletes(ws, sd):
+    n = sd.n_cells
+    at = run("sc_qc")
+    assert "already filtered" in _text(at)
+    at.toggle(key="scqc_extra").set_value(True)
+    at = run("sc_qc", at)
+    at.button(key="scqc_use").click()
+    at = run("sc_qc", at)
+    keep = sd.__dict__["prep"]
+    assert keep["cells"].sum() > 0.9 * n and sd.n_cells == n
+    assert set(sd.obs[keep["column"]].unique()) <= {"passed", "removed"}
+
+
+def test_naming_and_signalling_pages_with_results(ws, sd):
+    at = run("sc_naming")
+    at.selectbox(key="scnm_col").set_value("celltype")
+    at.text_area(key="scnm_lists").input("\n".join(f"{t}: {' '.join(v[2].split()[:5])}" for t, v in EX.TYPES.items()))
+    at = run("sc_naming", at)
+    at.button(key="scnm_go").click()
+    at = run("sc_naming", at)
+    assert at.dataframe or at.get("arrow_data_frame")
+    at.button(key="scnm_ok").click()
+    at = run("sc_naming", at)
+    assert any(c.endswith("named") for c in sd.obs.columns)
+    at = run("sc_signalling")
+    at.number_input(key="scsg_perm").set_value(20)
+    at.button(key="scsg_go").click()
+    at = run("sc_signalling", at)
+    assert "candidate signals" in _text(at)
+    at.button(key="scsg_cgo").click()
+    at = run("sc_signalling", at)
+    assert "Animals:" in _text(at)
+
+
+def test_pages_with_a_view_and_a_path(ws, sd):
+    scanpy_or_skip()
+    vw = P.views(sd)[0] if P.views(sd) else P.prepare(sd, np.ones(sd.n_cells, bool), P.PrepSettings(resolutions=(0.5, 1.0)), "All")
+    P.stability(sd, vw, next(iter(vw.clusters)), runs=3)
+    pt = P.pseudotime(sd, vw.pcs, sd.roles["celltype"], ["Epiblast", "Primitive streak"], "Epiblast", "test path")
+    sd.__dict__["prep"].setdefault("pseudotime", {})[pt.column] = pt
+    for m in PAGES:
+        run(m)
