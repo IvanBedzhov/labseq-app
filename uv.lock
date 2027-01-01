@@ -983,7 +983,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.4" },
     { name = "scipy", specifier = ">=1.12" },
     { name = "statsmodels", specifier = ">=0.14" },
-    { name = "streamlit", specifier = ">=1.50" },
+    { name = "streamlit", specifier = ">=1.60" },
 ]
 provides-extras = ["build", "dev"]
 

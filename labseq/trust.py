@@ -143,6 +143,9 @@ def assess(res: DEResult, what: str = "genes", cd=None) -> Trust:
             t.add("care", f"{few:,} of {len(sig):,} significant {what} have fewer than {FEW_READS} reads on average.",
                   "They are marked in the table. Raise the minimum number of reads and run again.")
         _pvalues(t, res, tab, what)
+    if (getattr(res, "diagnostics", None) or {}).get("paired") and "celltype" in res.diagnostics:  # single cell: groups of cells within animals
+        t.add("care", "Both groups are cells of the same animals.", "If the groups were made from the gene expression (cell types, clusters), the genes that "
+              "define them differ by design and the p-values are too small: use them to rank genes, not as proof.")
     if cd is not None and not meth:
         _chrom(t, cd, res, g)
     return t

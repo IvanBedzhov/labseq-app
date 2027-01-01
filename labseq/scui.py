@@ -11,15 +11,15 @@ import pandas as pd
 import streamlit as st
 
 from labseq import sc_plots as SP
-from labseq import ui
+from labseq import suggest, ui
 from labseq.analysis import singlecell as A
 from labseq.core import singlecell as C
 from labseq.core.workspace import Workspace
 
 BIG = 60_000  # cells from which calculations show the busy indicator with a Stop button
-MAX_PANELS = 6
-# shown until the pages have been tried on real files from a facility
-NEW = ("**Single cell is new, please check your results.** So far it was tested on made-up data and on two published mouse datasets. Compare a few genes and cell "
+MAX_PANELS = 12
+# shown on the Open page until the pages have been tried on real files from a facility
+NEW = ("**Single cell is new, please check your results.** So far it was tested on two published mouse datasets. Compare a few genes and cell "
        "numbers with what you already know.")
 
 
@@ -28,10 +28,18 @@ def data(ws: Workspace) -> C.SCData | None:
     return d if isinstance(d, C.SCData) else None
 
 
-def needs(ws: Workspace, new: bool = True) -> C.SCData | None:
-    """The dataset shown, or a note on how to load one. ``new``: remind that these pages are new."""
+def gone_note(ws: Workspace) -> None:
+    """For a session saved with the simulated embryos of version 0.12.0 (taken out in :func:`labseq.project.load`)."""
+    if ws.ui.get("old_example"):
+        st.info("This session used the simulated embryo example, which is no longer part of IBlabSeq. Everything else in the session is still here. "
+                "For single cell, load the new example (a published mouse ovary) or open your own file.", icon=":material/info:")
+
+
+def needs(ws: Workspace) -> C.SCData | None:
+    """The dataset shown, or a note on how to load one."""
     sd = data(ws)
     if sd is None:
+        gone_note(ws)
         ui.note("Open a single-cell file first (or the example data).")
         if "sc_import" in ui.PAGES:
             st.page_link(ui.PAGES["sc_import"], label="Open a .h5ad file", icon=":material/upload_file:")
@@ -42,8 +50,6 @@ def needs(ws: Workspace, new: bool = True) -> C.SCData | None:
         except C.SingleCellError as e:
             ui.problem(str(e), what="The single-cell file is needed for this page")
             return None
-    if new:
-        st.caption(f":material/new_releases: {NEW}")
     return sd
 
 
@@ -53,7 +59,7 @@ def dsid(ws: Workspace) -> str:
 
 def versus(sd: C.SCData | None) -> str:
     """'KO vs WT' with the names the file uses."""
-    return f"{sd.target} vs {sd.reference}" if sd is not None and sd.target and sd.reference else "WT vs KO"
+    return f"{sd.target} vs {sd.reference}" if sd is not None and sd.target and sd.reference else "the conditions"
 
 
 def p_col(label: str | None = None, **kw):
@@ -115,7 +121,7 @@ def can_compare(sd: C.SCData, what: str = "This comparison") -> bool:
         ui.note(f"{what} needs to know which animal or embryo each cell comes from. The file has no such column yet: pick or make one "
                 "on the Open .h5ad page.")
     elif not (sd.reference and sd.target):
-        ui.note(f"{what} needs two conditions (for example WT and KO). Fill in the condition of each replicate on the Open .h5ad page.")
+        ui.note(f"{what} needs two conditions (for example WT and KO, or young and old). Fill in the condition of each replicate on the Open .h5ad page.")
     else:
         return True
     if "sc_import" in ui.PAGES:
@@ -123,79 +129,172 @@ def can_compare(sd: C.SCData, what: str = "This comparison") -> bool:
     return False
 
 
-# ------------------------------------------------------------------------- colours
+# ------------------------------------------------------------------------- columns and their colours
+
+NAMES = {"celltype": "Cell type", "condition": "Condition", "sample": "Replicate"}
 
 
-def colors(ws: Workspace, sd: C.SCData, role: str, levels: list[str] | None = None) -> dict[str, str]:
-    """The colour of every level, the same on every page: from the file, picked by hand, or the app's palette."""
-    lv = levels or sd.levels(role)
-    if role == "condition":
-        return {v: ws.style.color_for(v) for v in lv}
-    col = sd.roles.get(role, role) if role in C.ROLES else role
-    if C.PHASE.match(str(col)):
-        return {v: SP.PHASE_COLORS.get(v.replace("/", ""), "#999999") for v in lv}
-    return SP.cell_colors(sd.levels(role), sd.colors.get(col or "")) if levels is None else {
-        v: c for v, c in SP.cell_colors(sd.levels(role), sd.colors.get(col or "")).items() if v in lv}
-
-
-# ------------------------------------------------------------------------- which cells
+def name_of(column: str) -> str:
+    return NAMES.get(column, column)
 
 
 def group_columns(sd: C.SCData) -> list[str]:
     return [c for c in sd.obs if sd.holds(c) in ("groups", "yes / no", "cell-cycle phase")]
 
 
-def filter_bar(ws: Workspace, sd: C.SCData) -> np.ndarray:
-    """Which cells the plots show. The same filter holds on every single-cell page; tests always use all cells."""
-    base = f"scf_{dsid(ws)}"
-    mask = np.ones(sd.n_cells, dtype=bool)
-    on = []
+def groupings(sd: C.SCData, most: int = 60, least: int = 1) -> list[str]:
+    """What cells can be grouped by: cell type, condition, replicate, then every other column with groups."""
+    used = set(sd.roles.values())
+    have = [r for r in NAMES if sd.column(r) is not None] + [c for c in group_columns(sd) if c not in used]
+    return [c for c in have if least <= len(sd.levels(c)) <= most]
+
+
+def number_columns(sd: C.SCData) -> list[str]:
+    return [c for c in sd.obs if sd.holds(c) == "number per cell"]
+
+
+def _column(sd: C.SCData, role: str) -> str:
+    return str((sd.roles.get(role, role) if role in C.ROLES else role) or "")
+
+
+def colors(ws: Workspace, sd: C.SCData, role: str, levels: list[str] | None = None) -> dict[str, str]:
+    """The colour of every level, the same on every page: picked by hand, from the file, or the app's palette."""
+    lv = levels or sd.levels(role)
+    if role == "condition":
+        return {v: ws.style.color_for(v) for v in lv}
+    col = _column(sd, role)
+    if C.PHASE.match(col):
+        return {v: SP.PHASE_COLORS.get(v.replace("/", ""), "#999999") for v in lv}
+    return {v: c for v, c in SP.cell_colors(sd.levels(role), sd.colors.get(col)).items() if v in set(lv)}
+
+
+def color_editor(ws: Workspace, sd: C.SCData, role: str, k: str, n_cols: int = 2) -> None:
+    """Pick the colour of every level of a column; it is kept with the dataset and used on all pages. The key holds the colour, so that
+    a picker never brings back an old one."""
+    lv, col = sd.levels(role), _column(sd, role)
+    if C.PHASE.match(col) and role != "condition":
+        st.caption("Cell-cycle phases have fixed colours.")
+        return
+    now = colors(ws, sd, role)
+    box = st.columns(n_cols)
+    for i, v in enumerate(lv[:40]):
+        new = box[i % n_cols].color_picker(v, now[v], key=f"scol_{k}_{ui.slug(role)}_{i}_{now[v][1:]}_editor")
+        if new.lower() != now[v].lower():
+            if role == "condition":
+                ws.style.set_group_color(v, new)
+            else:
+                sd.colors[col] = {**now, v: new}
+            st.rerun()
+    st.caption("Kept for this column on every page.")
+
+
+# ------------------------------------------------------------------------- which cells
+
+
+def _base(ws: Workspace) -> str:
+    return f"scf_{dsid(ws)}"
+
+
+def rules(ws: Workspace) -> dict[str, dict]:
+    """The cell filter set on the pages, as :func:`labseq.core.singlecell.filter_cells` takes it ({} = all cells)."""
+    return st.session_state.get(f"_rules_{dsid(ws)}") or {}
+
+
+def words(ws: Workspace, sd: C.SCData) -> str:
+    return C.filter_cells(sd, rules(ws))[1]
+
+
+def filter_bar(ws: Workspace, sd: C.SCData, what: str = "Plots and numbers on this page") -> np.ndarray:
+    """Which cells the pages use. The same filter holds on every page that shows this box, for plots and for tests (``what`` says which)."""
+    base, ss = _base(ws), st.session_state
+    out: dict[str, dict] = {"columns": {}, "numbers": {}, "genes": {}}
     head = st.empty()
 
-    def pick(box, label, k, options, **kw):
-        wk = f"{base}_{k}"
-        if wk in st.session_state:  # a level may be gone after the conditions were edited
-            st.session_state[wk] = [x for x in st.session_state[wk] if x in options]
-        return box.multiselect(label, options, key=wk, placeholder="All", **kw)
+    now = ss.setdefault(f"_{base}_now", {})
+    page = ui.slug(str(ws.ui.get("page_id", "")))
+
+    def kept(k, draw, default=None, tidy=lambda v: v):
+        """One box per page with a shared value: Streamlit empties a text box whose key is used on several pages."""
+        wk = f"{base}_{k}_at_{page}"
+        v = now[k] if k in now else ss.get(wk, default)
+        if wk not in ss or ss.get(f"_seen_{wk}") != v or tidy(ss[wk]) != ss[wk]:
+            ss[wk] = tidy(v if wk not in ss or ss.get(f"_seen_{wk}") != v else ss[wk])
+        now[k] = ss[f"_seen_{wk}"] = draw(wk)
+        return now[k]
+
+    def pick(box, label, k, options, **kw):  # a level may be gone after the conditions were edited
+        return kept(k, lambda wk: box.multiselect(label, options, key=wk, **{"placeholder": "All"} | kw), [], lambda v: [x for x in v if x in options])
 
     with st.expander("Choose cells", icon=":material/filter_alt:"):
-        c = st.columns(3)
-        roles = [r for r in ("celltype", "condition", "sample") if sd.column(r) is not None and len(sd.levels(r)) > 1]
-        for box, r in zip(c, roles, strict=False):
-            v = pick(box, {"celltype": "Cell types", "condition": "Conditions", "sample": "Replicates"}[r], r, sd.levels(r))
+        roles = [r for r in NAMES if sd.column(r) is not None and len(sd.levels(r)) > 1]
+        plural = {"celltype": "Cell types", "condition": "Conditions", "sample": "Replicates"}
+        for box, r in zip(st.columns(3), roles, strict=False):
+            v = pick(box, plural[r], r, sd.levels(r))
             if v:
-                mask &= sd.column(r).isin(v).to_numpy()
-                on.append(", ".join(v[:3]) + (f" +{len(v) - 3}" if len(v) > 3 else ""))
-        c = st.columns([2, 1, 1, 2])
-        g = c[0].text_input("Only cells by a gene", key=f"{base}_gene", placeholder="e.g. Sox2")
-        op = c[1].selectbox("have", ["more than", "at most"], key=f"{base}_op")
-        cut = c[2].number_input("expression", 0.0, 20.0, 0.0, 0.25, key=f"{base}_cut", help="On the scale of the plots (log, normalised). "
-                                "0 with 'more than' keeps every cell in which the gene was seen.")
-        if g.strip():
-            ids, _ = A.find_genes(sd.gene_names, [g.strip()])
-            if ids:
-                x = sd.expr(ids[0])
-                mask &= (x > cut) if op == "more than" else (x <= cut)
-                on.append(f"{sd.gene_names[ids[0]]} {op} {cut:g}")
+                out["columns"][r] = v
+        c = st.columns(2)
+        numbers = number_columns(sd)
+        others = pick(c[0], "Other columns of the file", "others", [x for x in groupings(sd, 200) if x not in NAMES] + numbers, placeholder="None",
+                      help="Any column: pick its groups, or set a smallest and largest value.")
+        typed = now["genes"] = typed_gene(c[1], "Genes", f"{base}_genes", now.get("genes", ss.get(f"{base}_genes", "")), sd.gene_names, many=True, placeholder="e.g. Sox2, T",
+                                          help="Keeps only the cells that have (or lack) these genes. Several genes, with commas between them: a cell must fit all of them.")
+        for x in others:
+            if x in numbers:
+                v = pd.to_numeric(sd.obs[x], errors="coerce")
+                c = st.columns([2, 1, 1], vertical_alignment="bottom")
+                c[0].markdown(f"**{x}**  \n:small[{v.min():.4g} to {v.max():.4g}]")
+                lo = kept(f"min_{ui.slug(x)}", lambda wk, c=c: c[1].number_input("at least", value=None, key=wk, placeholder="no limit"))
+                hi = kept(f"max_{ui.slug(x)}", lambda wk, c=c: c[2].number_input("at most", value=None, key=wk, placeholder="no limit"))
+                if lo is not None or hi is not None:
+                    out["numbers"][x] = (lo, hi)
             else:
-                c[3].caption(f":material/search_off: {g} is not in this file.")
+                v = pick(st, x, f"col_{ui.slug(x)}", sd.levels(x))
+                if v:
+                    out["columns"][x] = v
+        names = [g for g in ui.parse_list(typed) if g][:8]
+        for g in names:
+            ids, _ = A.find_genes(sd.gene_names, [g])
+            if not ids:
+                near = close_names(sd, g)
+                st.caption(f":material/search_off: {g} is not in this file." + (f" Did you mean {', '.join(near)}?" if near else ""))
+                continue
+            name = str(sd.gene_names[ids[0]])
+            c = st.columns([2, 1, 1], vertical_alignment="bottom")
+            c[0].markdown(f"**{name}**  \n:small[expression as on the plots, 0 to {float(sd.expr(ids[0]).max()):.2g}]")
+            lo = kept(f"gmin_{ui.slug(name)}", lambda wk, c=c: c[1].number_input("more than", value=None, min_value=0.0, step=0.25, key=wk, placeholder="no limit",
+                      help="0 keeps every cell in which the gene was seen. Empty: no lower limit."), 0.0)
+            hi = kept(f"gmax_{ui.slug(name)}", lambda wk, c=c: c[2].number_input("at most", value=None, min_value=0.0, step=0.25, key=wk, placeholder="no limit",
+                      help="For cells without the gene: empty the left box and write 0 here."))
+            if lo is not None or hi is not None:
+                out["genes"][ids[0]] = (lo, hi)
 
         def clear():
-            for box in (st.session_state, st.session_state.get("_kept_widgets", {})):
-                for k in [k for k in list(box) if str(k).startswith(base)]:
+            for box in (ss, ss.get("_kept_widgets", {})):  # the limits; the lists and the gene box are emptied, not deleted
+                for k in [k for k in list(box) if str(k).startswith((base, f"_seen_{base}")) and not isinstance(box[k], (list, str))]:
                     del box[k]
+            ss[f"_{base}_now"] = {k: type(v)() for k, v in now.items() if isinstance(v, (list, str))}
+            ss["_visit"] = ss.get("_visit", 0) + 1  # a new, empty gene box
 
-        c[3].button("Show all cells", key=f"clear_{base}", on_click=clear, icon=":material/filter_alt_off:")
+        st.button("Use all cells", key=f"clear_{base}", on_click=clear, icon=":material/filter_alt_off:")
+    out = {k: v for k, v in out.items() if v}
+    mask, text = C.filter_cells(sd, out)
     n = int(mask.sum())
-    if on:
-        head.markdown(f":material/filter_alt: **Showing {n:,} of {sd.n_cells:,} cells** ({'; '.join(on)}). The map itself was made with all "
-                      "cells; tests always use all cells.")
+    if out and n < 10:
+        ui.note(f"Only {n} cells fit this choice, so all cells are used instead.")
+        out, mask, n, text = {}, np.ones(sd.n_cells, dtype=bool), sd.n_cells, ""
+    ss[f"_rules_{dsid(ws)}"] = out
+    if out:
+        head.markdown(f":material/filter_alt: **{n:,} of {sd.n_cells:,} cells** ({text}). {what} use only these cells; the map itself was made with all cells.")
     else:
-        head.caption(f"Showing all {n:,} cells.")
-    if n < 10:
-        ui.note("Fewer than 10 cells fit this choice. Showing all cells instead.")
-        return np.ones(sd.n_cells, dtype=bool)
+        head.caption(f"All {n:,} cells are used.")
     return mask
+
+
+def filtered_means(ws: Workspace, sd: C.SCData, mask: np.ndarray, by: str = "celltype") -> A.TypeMeans:
+    """Means per group (cell type, or another column) and replicate in the chosen cells."""
+    if by == "celltype" and mask.all():
+        return means(ws, sd)
+    return calc(ws, f"means_{ui.slug(by)}", "Averaging the genes in these cells", A.type_means, sd, mask, by, sig=(by, hash(mask.tobytes())))
 
 
 # ------------------------------------------------------------------------- maps
@@ -228,13 +327,20 @@ def map_controls(ws: Workspace, sd: C.SCData, k: str, side: bool = True, split: 
         return None
     emb = box.selectbox("Map", ms, format_func=map_name, key=f"{k}_map", help="The maps stored in the file, exactly as they are. Distances "
                         "between far-apart groups on a UMAP mean little: use it to look, not to measure.") if len(ms) > 1 else ms[0]
+    dims = (0, 1)
+    have = min(sd.embeddings[emb].shape[1], 20)
+    if have > 2:
+        short = "PC" if "pca" in emb.lower() else map_name(emb)
+        c = box.columns(2)
+        ax = [b.selectbox(f"{w} axis", range(have), i, format_func=lambda d: f"{short} {d + 1}", key=f"{k}_dim{i}")
+              for i, (b, w) in enumerate(zip(c, ("Horizontal", "Vertical"), strict=True))]
+        dims = (ax[0], ax[1])
     by = None
     opts = ["One map"]
     if split:
         opts += [r for r in ("condition", "sample") if sd.column(r) is not None and 2 <= len(sd.levels(r)) <= MAX_PANELS]
     if len(opts) > 1:
-        by = box.segmented_control("Panels", opts, default=opts[0], key=f"{k}_split", format_func=lambda o: {
-            "condition": "Per condition", "sample": "Per replicate"}.get(o, o))
+        by = box.selectbox("Panels", opts, key=f"{k}_split", format_func=lambda o: {"condition": "One per condition", "sample": "One per replicate"}.get(o, o))
         by = None if by in (None, "One map") else by
     equal = bool(by) and box.toggle("Same number of cells in each", True, key=f"{k}_equal", help="Random cells are left out of the bigger panels, "
                                     "so that a panel does not look fuller only because more cells were sequenced.")
@@ -247,14 +353,43 @@ def map_controls(ws: Workspace, sd: C.SCData, k: str, side: bool = True, split: 
     size = box.slider("Cell size", 0.4, 3.0, 1.0, 0.1, key=f"{k}_size")
     name = map_name(emb)
     var = sd.variance if emb.lower() in ("x_pca", "pca") else None
-    return {"emb": emb, "by": by, "equal": equal, "name": name, "args": {
-        "axes": SP.axis_names("PC" if name == "PCA" else name, var), "numbers": numbers, "size": size}}
+    return {"emb": emb, "by": by, "equal": equal, "name": name, "dims": dims, "args": {
+        "axes": SP.axis_names("PC" if name == "PCA" else name, var, dims), "numbers": numbers, "size": size}}
+
+
+def scale_controls(k: str, panels: bool, box=st, default: tuple[float, float] = (0.0, 3.0)) -> dict[str, Any]:
+    """The colour scale of a map: one for all panels (default), or fixed numbers that stay the same for every gene."""
+    fixed = box.toggle("Fixed colour range", False, key=f"{k}_fix", help="The same numbers for every gene or score, so that different plots can be "
+                       "compared. Off: the range fits the cells shown.")
+    lim = None
+    if fixed:
+        c = box.columns(2)
+        lo = c[0].number_input("From", value=default[0], step=0.5, key=f"{k}_lo")
+        hi = c[1].number_input("To", value=default[1], step=0.5, key=f"{k}_hi")
+        if hi > lo:
+            lim = (float(lo), float(hi))
+        else:
+            box.caption("'To' must be larger than 'From'.")
+    same = True
+    if panels and not fixed:
+        same = box.toggle("Same colour scale in every panel", True, key=f"{k}_same", help="On: colours can be compared between the panels. Off: each "
+                          "panel has its own range and its own colour bar, so the same colour means different numbers.")
+    return {"limits": lim, "same_scale": same}
+
+
+def map_data(sd: C.SCData, ix: np.ndarray, xy: np.ndarray, m: dict, values, name: str, extra: dict) -> pd.DataFrame:
+    """The numbers of a map: one row per cell."""
+    d = pd.DataFrame({"cell": np.asarray(sd.barcodes)[ix].astype(str) if sd.barcodes is not None else ix, m["args"]["axes"][0]: xy[:, 0], m["args"]["axes"][1]: xy[:, 1],
+                      name: np.asarray(values)})
+    if "panel" in extra:
+        d["panel"] = extra["panel"]
+    return d
 
 
 def map_cells(sd: C.SCData, m: dict, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
     """Which cells to draw, their positions, and the panel arguments."""
     ix = np.flatnonzero(mask)
-    xy = sd.embeddings[m["emb"]][:, :2]
+    xy = sd.embeddings[m["emb"]][:, list(m["dims"])]
     ok = np.isfinite(xy[ix]).all(axis=1)
     ix = ix[ok]
     extra: dict = {}
@@ -290,15 +425,29 @@ def no_map() -> None:
 # ------------------------------------------------------------------------- genes
 
 
+def typed_gene(box, label: str, k: str, now: str, names: pd.Series, many: bool = False, **kw) -> str:
+    """A text box for genes with suggestions. Each visit of a page or tab gets a new box that starts with ``now``: Streamlit draws a text
+    box that was away for a while empty, although it still has its value. The text is remembered under ``k``, also in saved projects."""
+    ss = st.session_state
+    visit, wk, start = ss.get(f"_box_{k}") or (None, "", "")
+    if visit != ss.get("_visit", 0) or wk not in ss:
+        n = ss["_boxes"] = ss.get("_boxes", 0) + 1
+        visit, wk, start = ss[f"_box_{k}"] = (ss.get("_visit", 0), f"{k}_visit{n}", now)
+    g = box.text_input(label, start, key=wk, **kw).strip()
+    suggest.genes(wk, names, many, box)
+    ss.setdefault("_kept_widgets", {})[k] = g
+    return g
+
+
 def gene_box(ws: Workspace, sd: C.SCData, label: str = "Gene", default: str = "", box=st) -> str | None:
     """A gene by name; the last gene is kept on every single-cell page."""
     ss = st.session_state
-    shared, wk = f"_scgene_{dsid(ws)}", f"scgene_{dsid(ws)}_{ui.slug(label)}"
-    now = ss.get(shared) or ss.get(wk) or default or first_gene(sd)
-    if wk not in ss or ss.get(f"_seen_{wk}") != now:  # first time here, or the gene was changed on another page
-        ss[wk] = now
-    g = box.text_input(label, key=wk, help="Symbol or ID. The gene stays selected on the other single-cell pages.").strip()
-    ss[shared] = ss[f"_seen_{wk}"] = g
+    shared, k = f"_scgene_{dsid(ws)}", f"scgene_{dsid(ws)}"
+    wk = f"{k}_{ui.slug(label)}"
+    now = ss.get(shared) or ss.get(k) or default or first_gene(sd)
+    g = ss[shared] = typed_gene(box, label, wk, now, sd.gene_names, help="Type the first letters and pick from the list, or write a full symbol or ID. The gene stays "
+                                "selected on the other single-cell pages.")
+    ss.setdefault("_kept_widgets", {})[k] = g
     if not g:
         ui.note("Type the name of a gene.")
         return None
@@ -314,8 +463,7 @@ def first_gene(sd: C.SCData) -> str:
     if sd.ko_gene:
         return sd.ko_gene
     ids = {str(v): k for k, v in sd.gene_names[::-1].items()}
-    own = {"embryo": ("T", "Pou5f1"), "diapause": ("Pou5f1",), "uterus": ("Pgr", "Esr1")}.get(sd.project, ())
-    names = [g for g in (*own, "Ptprc", "Col1a1", "Epcam", "Actb") for g in (g, g.upper()) if g in ids]
+    names = [g for g in ("T", "Pou5f1", "Pgr", "Ptprc", "Col1a1", "Epcam", "Actb") for g in (g, g.upper()) if g in ids]
     seen = (g for g in names if (sd.expr(ids[g]) > 0).mean() > 0.01)  # a gene that is off everywhere is no start
     return next(seen, names[0] if names else str(sd.gene_names.iloc[0]))
 
@@ -334,12 +482,27 @@ def close_names(sd: C.SCData, g: str, n: int = 4) -> list[str]:
 # ------------------------------------------------------------------------- figures
 
 
-def figure(ws: Workspace, k: str, fig, static: Callable[[], Any], **kw) -> Any:
-    """:func:`labseq.ui.figure`, plus a look at the figure in the size it will be printed."""
-    ev = ui.figure(ws, key(ws, k), fig, static, section=kw.pop("section", "Single cell"), **kw)
-    if st.toggle("Preview at print size", False, key=f"real_{k}", help="The downloaded figure in millimetres as on paper (width and fonts from "
-                 "the Figure studio). If you can read it here at 100 % zoom, you can read it in the journal."):
+def figure(ws: Workspace, k: str, fig, static: Callable[[], Any], numbers: Callable[[], pd.DataFrame] | None = None, **kw) -> Any:
+    """:func:`labseq.ui.figure`, with two more switches in the palette menu: the figure in the size it will be printed, and (``numbers``)
+    the values behind it as a table."""
+    on: dict[str, bool] = {}
+
+    def more() -> None:
+        on["size"] = st.toggle("Preview at print size", False, key=f"real_{k}", help="The downloaded figure in millimetres as on paper (width and fonts "
+                               "from the Figure studio). If you can read it here at 100 % zoom, you can read it in the journal.")
+        if numbers is not None:
+            on["data"] = st.toggle("Show the plotted numbers", False, key=f"data_{k}", help="A table under the plot, with a download.")
+
+    ev = ui.figure(ws, key(ws, k), fig, static, section=kw.pop("section", "Single cell"), more=more, **kw)
+    if on.get("size"):
         real_size(static)
+    if on.get("data"):
+        t = numbers()
+        named = not isinstance(t.index, pd.RangeIndex)
+        st.dataframe(t.head(2000), width="stretch", height=300, hide_index=not named)
+        if len(t) > 2000:
+            st.caption(f"The first 2,000 of {len(t):,} rows; the download has all.")
+        ui.table_download(t, f"numbers {kw.get('title') or k}", f"data_dl_{k}", index=named)
     return ev
 
 
@@ -354,8 +517,8 @@ def real_size(static: Callable[[], Any]) -> None:
     fig.savefig(buf, format="png", dpi=220, facecolor="white")
     plt.close(fig)
     b = base64.b64encode(buf.getvalue()).decode()
-    st.html(f'<div style="background:#fff;display:inline-block;padding:2mm;border:1px solid #bbb"><img alt="Figure at print size" '
-            f'src="data:image/png;base64,{b}" style="width:{w:.0f}mm"></div>')
+    st.html(f'<div style="overflow-x:auto;max-width:100%"><div style="background:#fff;display:inline-block;padding:2mm;border:1px solid #bbb"><img alt="Figure at print size" '
+            f'src="data:image/png;base64,{b}" style="width:{w:.0f}mm;max-width:none"></div></div>')
     st.caption(f"{w:.0f} mm wide. One column in most journals is 85 to 90 mm, a full page about 180 mm; set the width in the Figure studio.")
 
 

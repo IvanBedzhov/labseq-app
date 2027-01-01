@@ -1156,15 +1156,19 @@ def dispersion_plot(disp, title=""):
 
 
 @ST.styled("volcano", after=_finish)
-def de_summary(summ, title=""):
-    fig, ax = _subplots((4.5, 0.35 * len(summ) + 1.2))
-    y = np.arange(len(summ))
+def de_summary(summ, title="", untested=None):
+    grey = list(untested or [])
+    fig, ax = _subplots((4.5, 0.35 * (len(summ) + len(grey)) + 1.2))
+    y = np.arange(len(summ)) + len(grey)
     ax.barh(y, summ["up"], color=P.up(), label="Up")
     ax.barh(y, -summ["down"], color=P.down(), label="Down")
     for i, (u, d) in enumerate(zip(summ["up"], summ["down"], strict=True)):
-        ax.text(u, i, f" {u}", va="center", fontsize=_label_fs())
-        ax.text(-d, i, f"{d} ", va="center", ha="right", fontsize=_label_fs())
-    ax.set_yticks(y, list(summ.index))
+        ax.text(u, i + len(grey), f" {u}", va="center", fontsize=_label_fs())
+        ax.text(-d, i + len(grey), f"{d} ", va="center", ha="right", fontsize=_label_fs())
+    for i in range(len(grey)):
+        ax.text(0, i, "not tested", va="center", ha="center", fontsize=_label_fs(), color="#808080", bbox=dict(facecolor=ax.get_facecolor(), edgecolor="none", pad=1))
+    ax.set_yticks(range(len(grey) + len(summ)), [*grey, *summ.index])
+    ax.set_ylim(-0.6, len(grey) + len(summ) - 0.4)
     ax.axvline(0, color="#999", lw=0.6)
     ax.set_xlabel("Genes (down | up)")
     lim = max(summ["up"].max(), summ["down"].max(), 1) * 1.3

@@ -109,6 +109,11 @@ def load(ws: Workspace, data: bytes | Path) -> dict[str, Any]:
     for k, v in saved.items():
         setattr(ws, k, v)
     ws.cache = {}
+    old = [k for k, v in ws.chrom.items() if Path(str(getattr(v, "path", ""))).name.startswith("made_up_embryo")]  # the example of 0.12.0
+    for k in old:
+        ws.drop_chrom(k)
+        ws.active = {a: d for a, d in ws.active.items() if d != k}
+    ws.ui = {**ws.ui, "old_example": bool(old)}
     ws.note(f"project opened (saved with IBlabSeq {state.get('version', '?')})")
     return state.get("widgets", {})
 
@@ -276,7 +281,11 @@ def _open(ws: Workspace, data: bytes | Path, after=None) -> None:  # pragma: no 
     kept.clear()
     kept.update({k: v for k, v in widgets.items() if ui._settable(v) and not ui._READ_ONLY.search(k)})
     st.toast(f"Opened '{ws.project_name}'", icon=":material/folder_open:")
-    ui.open_page("overview")
+    home = "sc_import" if ws.assay == "scrna" else "overview"
+    if home not in ui.PAGES:  # the project belongs to another assay than the one shown now
+        st.session_state["_open_page"] = home
+        st.rerun()
+    ui.open_page(home)
 
 
 def sidebar(ws: Workspace) -> None:  # pragma: no cover - UI

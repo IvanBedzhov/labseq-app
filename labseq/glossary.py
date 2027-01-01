@@ -121,7 +121,7 @@ GLOSSARY: dict[str, str] = {
            '(heterogeneity).',
     'PMD': 'Partially methylated domain: long (100 kb +) stretches of intermediate, variable methylation, '
            'typical of cultured or late-replicating cells.',
-    'pseudobulk': 'The reads of all cells of one type from one animal, added up to one sample. Then WT and KO are '
+    'pseudobulk': 'The reads of all cells of one type from one animal, added up to one sample. Then the groups are '
                   'compared as in bulk RNA-seq, with animals as replicates, not cells.',
     'pvalue': 'Raw p-value of the test, before correcting for testing thousands of genes. Use padj to call '
               'genes.',

@@ -10,11 +10,22 @@
 - p-values in the tables are easier to read (0.728 instead of 7.28e-1), and *Main findings* is called the same everywhere.
 - Fixed on every page: the letters on the PNG, SVG and PDF buttons were cut off beside a settings panel.
 
+**Single cell, general functions**
+- **Compare groups** replaces *WT vs KO*: any two groups of any column (conditions, cell types, clusters, ages), in all cells or in the ones you choose. Comparisons are kept in a list with your titles. Groups of cells from the same animals are compared within each animal. *Is the gene lost?* appears only when you name a knocked-out gene.
+- **Choose cells** works with every column, with numbers and with several genes at once, and now also holds for the markers and the comparisons.
+- **Genes**: one page for one gene (maps, cells that have it, violins), and a new **heatmap** per cell, as average or as percent of cells.
+- **Cell types & markers**: markers of any column, cut-offs, a heatmap, and the full ranked list as a download.
+- **Plots**: split violins, a fixed colour range, other principal components, your own colours for every column, and the numbers behind each plot as a table.
+- Fixed: with a separate colour scale for each map the **colour bars overlapped** and numbers were cut off. Each bar now stands beside its own map, and one scale for all maps is the normal setting.
+- The **example is now real, published data**: ageing mouse ovary, 14,349 cells of 4 young and 4 old mice (Isola et al. 2024, Nature Aging), 35 MB to download. The simulated embryos are gone; a session saved with them still opens and says so.
+- **No limit on the file size.** *File…* opens a file of any size where it is. Dropping it copies it first, which needs free memory and disk space; the page says so.
+- Tidier: the overview is part of the *Open* page; *Transposable elements* and *Integrate* are only in the bulk menu; notes appear once; the *Project* choice is gone; gene IDs are only in the downloads; *Preview at print size* is in the palette menu of each plot.
+
 **Single cell, tried on two published mouse datasets** (ageing ovary, 4 young and 4 old mice; *Col7a1* knockout skin, 2 WT and 2 KO)
 - Files from CELLxGENE: the **cell type and condition columns are found** by themselves. Before, a column of database codes or a score could be taken for the cell type.
 - WT and KO are read from the **sample names** (WT1, KO1) when the file has no condition column, and the younger or healthy group is chosen as the control.
 - No more false warning that a second name for the condition (for example age and stage) is mixed up with it.
-- The **project** (embryo, uterus, ageing) is suggested from the file, and the *Genes* page starts with a gene that is on in it.
+- The *Genes* page starts with a gene that is on in it.
 - Plots: a "0" in *Significant genes per cell type* stood on the wrong side, and long cell type names squeezed the cell-cycle bars.
 
 ## 0.12.0 (December 2026)

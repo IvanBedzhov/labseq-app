@@ -2449,5 +2449,5 @@ MODULE = Integrate(
                 "gene cards, TF network, activator/repressor, enhancer-gene links and chromatin states.",
     icon=":material/merge_type:",
     order=90,
-    assays=ALL_ASSAYS,
+    assays=tuple(a for a in ALL_ASSAYS if a != "scrna"),  # bulk pages
 )

@@ -25,9 +25,7 @@ CHUNK = 20_000_000  # stored values handled at once
 KEEP = 4  # files kept in the cache
 SCALE = 1e4  # counts per cell after normalising in the app
 
-ROLES = {"celltype": "cell type", "condition": "condition (WT / KO)", "sample": "replicate (animal or embryo)"}
-PROJECTS = {
-    "embryo": "Embryo", "uterus": "Uterus", "ageing": "Ageing", "diapause": "Diapause", "other": "Something else"}
+ROLES = {"celltype": "cell type", "condition": "condition (for example WT / KO or young / old)", "sample": "replicate (animal or embryo)"}
 KIND_TEXT = {
     "counts": "raw counts (whole numbers)",
     "log": "normalised, log scale",
@@ -81,7 +79,6 @@ class SCData:
     embeddings: dict[str, np.ndarray]  # name in the file -> cells x dimensions
     roles: dict[str, str | None] = field(default_factory=dict)  # celltype / condition / sample -> column of obs
     samples: pd.DataFrame = field(default_factory=pd.DataFrame)  # one row per replicate; "group" = condition
-    project: str = "embryo"
     organism: str = "mouse"
     colors: dict[str, dict[str, str]] = field(default_factory=dict)  # column -> level -> colour, from the file
     order: dict[str, list[str]] = field(default_factory=dict)  # column -> levels in the order to show
@@ -222,6 +219,32 @@ def text(s: pd.Series) -> pd.Series:
 
 def _num(v) -> str:
     return str(int(v)) if isinstance(v, (float, np.floating)) and np.isfinite(v) and v == int(v) else str(v)
+
+
+def filter_cells(sd: SCData, rules: dict[str, dict] | None) -> tuple[np.ndarray, str]:
+    """Which cells fit every rule, and the rules in words. ``rules`` holds plain values, so that a saved comparison can be run again:
+    columns {column or role: levels to keep}, numbers {column: (at least, at most)}, genes {gene ID: (more than, at most)}; None = no limit."""
+    mask, text_ = np.ones(sd.n_cells, dtype=bool), []
+    rules = rules or {}
+    for c, lv in (rules.get("columns") or {}).items():
+        v = sd.column(c)
+        if v is None:
+            raise SingleCellError(f"The column '{c}' of the cell filter is not in this file.")
+        mask &= v.isin(lv).to_numpy()
+        text_.append((f"{c}: " if c not in ROLES else "") + ", ".join(lv[:3]) + (f" +{len(lv) - 3}" if len(lv) > 3 else ""))
+    for c, (lo, hi) in (rules.get("numbers") or {}).items():
+        if c not in sd.obs:
+            raise SingleCellError(f"The column '{c}' of the cell filter is not in this file.")
+        x = pd.to_numeric(sd.obs[c], errors="coerce").to_numpy(dtype=float)
+        mask &= (x >= (-np.inf if lo is None else lo)) & (x <= (np.inf if hi is None else hi))
+        text_.append(" and ".join([f"{c} {w} {v:g}" for w, v in (("at least", lo), ("at most", hi)) if v is not None]))
+    for g, (lo, hi) in (rules.get("genes") or {}).items():
+        if g not in sd.gene_names.index:
+            raise SingleCellError(f"The gene '{g}' of the cell filter is not in this file.")
+        x = sd.expr(g)
+        mask &= (x > (-np.inf if lo is None else lo)) & (x <= (np.inf if hi is None else hi))
+        text_.append(" and ".join([f"{sd.gene_names[g]} {w} {v:g}" for w, v in (("more than", lo), ("at most", hi)) if v is not None]))
+    return mask, "; ".join(t for t in text_ if t)
 
 
 def natural(x: str) -> list:
@@ -631,14 +654,13 @@ def ready(slot: Slot) -> bool:
     return bool(slot.dir) and (Path(slot.dir) / "done").exists()
 
 
-def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | None = None, project: str = "embryo",
-         progress=None) -> SCData:
+def load(sc: Scan, roles: dict[str, str | None] | None = None, values: str | None = None, progress=None) -> SCData:
     """Open a scanned file for the pages. Nothing in it is changed."""
     vals = values or sc.values
     keys = list(dict.fromkeys(k for k in (vals, sc.counts_key) if k))
     _build(sc.path, sc.slots, keys, progress)
     sd = SCData(str(sc.path), sc.obs, sc.slots, vals, sc.counts_key, sc.embeddings, dict(roles or guess_roles(sc.obs)),
-                project=project, organism=sc.organism, colors=sc.colors, notes=sc.notes, source=sc.path.name,
+                organism=sc.organism, colors=sc.colors, notes=sc.notes, source=sc.path.name,
                 label=sc.path.stem, barcodes=sc.barcodes, variance=sc.variance)
     if not sd.roles.get("celltype"):
         sd.obs = sd.obs.assign(all_cells="All cells")
@@ -697,21 +719,6 @@ def sample_table(sd: SCData) -> pd.DataFrame:
 def is_code(c: str) -> bool:
     """Columns that CELLxGENE adds for computers: codes next to the column with the words, and flags."""
     return c.lower().endswith("ontology_term_id") or c in ("is_primary_data", "observation_joinid")
-
-
-def guess_project(obs: pd.DataFrame, condition: str | None) -> str:
-    """What the file is about, from its tissue, stage and condition columns; the lab's embryos when nothing speaks against them."""
-    def words(pat: str) -> str:
-        return " ".join(str(x) for c in obs if re.search(pat, c, re.I) and not is_code(c) and obs[c].nunique() <= 200 for x in text(obs[c]).unique()).lower()
-
-    where = words(r"tissue|organ$|stage")
-    if re.search(r"embryo|gastrula|theiler|carnegie|blastocyst|\be\d{1,2}(\.\d+)?\b", where):
-        return "embryo"
-    if re.search(r"uter|endometri|decidua|implantation", where):
-        return "uterus"
-    if condition and (re.search(r"^age|_age$", condition, re.I) or re.search(r"\b(young|old|aged)\b", " ".join(text(obs[condition]).unique()), re.I)):
-        return "ageing"
-    return "other" if words(r"^tissue$|^organ$") else "embryo"
 
 
 def conditions_from_names(samples) -> list[str]:

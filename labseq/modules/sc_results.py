@@ -10,7 +10,7 @@ from labseq import ui
 from labseq.analysis import singlecell as A
 from labseq.core.registry import Module
 from labseq.core.workspace import ReportItem, Workspace
-from labseq.modules import sc_composition, sc_import, sc_scores
+from labseq.modules import sc_composition, sc_de, sc_import, sc_scores
 
 TOPICS = {"KO check": "Is the gene lost?", "Genes": "Genes", "Cell types": "Cell type shares", "Cell cycle": "Cell cycle", "Score": "Scores"}
 
@@ -29,7 +29,6 @@ def collect(ws: Workspace, sd) -> list[A.Finding]:
         cyc = sc_scores.shares(ws, sd, phase)[1] if enough else None
     except ValueError:
         cyc = None
-    de = ws.results.get(ws.chrom_kind("scde", SU.dsid(ws)), {})
     scores = {k: v for k, v in sc_scores.every_score(ws, sd).items() if k != A.CONTROL} if enough else {}
     scores |= ws.results.get(ws.chrom_kind("scscore", SU.dsid(ws)), {})
     ko = None
@@ -37,7 +36,7 @@ def collect(ws: Workspace, sd) -> list[A.Finding]:
         ids, _ = A.find_genes(sd.gene_names, [sd.ko_gene])
         if ids:
             ko = (sd.ko_gene, A.ko_check(sd, SU.pseudobulk(ws, sd), SU.means(ws, sd), ids[0])[1])
-    return A.findings(sd, cells, share, cyc, list(de.values())[-1] if de else None, scores, ko)
+    return A.findings(sd, cells, share, cyc, sc_de.main_comparison(ws, sd), scores, ko)
 
 
 def table(f: list[A.Finding]) -> pd.DataFrame:
@@ -50,20 +49,22 @@ class ScResults(Module):
         sd = SU.needs(ws)
         if sd is None:
             return
-        checks = [c for c in A.check_design(sd) if c.level != "good"]
-        if checks:
-            sc_import.show_checks(checks, link=True)
         if not SU.can_compare(sd, "This page"):
             return
+        sc_import.design_line(sd)
         f = collect(ws, sd)
-        de = ws.results.get(ws.chrom_kind("scde", SU.dsid(ws)), {})
-        if not de and sd.counts_key:
+        de = sc_de.main_comparison(ws, sd)
+        if de is None and sd.counts_key:
             c = st.columns([4, 1])
-            c[0].info("The test of all genes has not been run yet, so its findings are missing here.", icon=":material/info:")
+            c[0].info(f"{sd.target} and {sd.reference} have not been compared on the Compare groups page yet, so changed genes are missing here.", icon=":material/info:")
             if "sc_de" in ui.PAGES:
-                c[1].page_link(ui.PAGES["sc_de"], label="Run it", icon=":material/arrow_forward:")
+                c[1].page_link(ui.PAGES["sc_de"], label="Compare", icon=":material/arrow_forward:")
         strong, weak = ([x for x in f if x.strength == s] for s in ("strong", "weak"))
-        st.markdown(f"Compared: **{sd.target}** against **{sd.reference}**")
+        used = f" Genes: from the saved comparison *{de.name}*" + (f" (only {de.cells_text})" if de.cells_text else "") + "." if de is not None else ""
+        st.markdown(f"Compared: **{sd.target}** against **{sd.reference}**.{used}")
+        other = len(SU.store(ws, "scde")) - (de is not None)
+        if other:
+            st.caption(f"{other} other saved comparison{'s' * (other != 1)} of genes: see the Compare groups page.")
         c = st.columns(3)
         c[0].metric("Strong", len(strong), help="At least 3 replicates per condition, every replicate of one condition above every one of the other (for "
                     "genes: in at least half of them), at least 50 cells in each replicate, adjusted p below 0.05.")
@@ -98,5 +99,5 @@ class ScResults(Module):
                    "genes and several scores. Shares are relative: when one type becomes rarer, others grow in percent without having more cells.")
 
 
-MODULE = ScResults(id="sc_results", name="Main findings", category="Compare conditions", description="All main findings on one page, each marked strong or "
+MODULE = ScResults(id="sc_results", name="Main findings", category="Compare", description="All main findings on one page, each marked strong or "
                    "weak.", icon=":material/summarize:", requires=("sc",), order=80, assays=("scrna",))

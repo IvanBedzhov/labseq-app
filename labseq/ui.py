@@ -164,7 +164,7 @@ TAB_ICONS = {
     "Enrichment across comparisons": "hub", "Interaction test": "call_split", "Network": "hub",
     "Modules and traits": "grid_on", "Module explorer": "travel_explore", "Upload files": "upload_file",
     "Your .h5ad": "upload_file", "Another .h5ad": "upload_file", "Open now": "check_circle", "One gene": "genetics", "Several genes": "bubble_chart", "Two genes together": "join",
-    "Is the gene lost?": "rule", "Which genes change?": "scatter_plot", "One cell type": "category", "Across cell types": "grid_on",
+    "Is the gene lost?": "rule", "Which genes change?": "scatter_plot", "One cell type": "category", "All cell types at once": "grid_on",
     "All tables": "table_rows", "Cell cycle": "cached", "Ready-made scores": "menu_book", "My genes": "edit_note",
     "My bulk result": "science", "Folder on this computer": "folder_open", "Example data": "science",
 }
@@ -221,6 +221,7 @@ div[data-testid="stToast"] button svg, div[data-testid="stToast"] button {{ colo
 div[class*="st-key-{STOP_KEY}"] button {{ background: #d64545 !important; border-color: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button:hover {{ background: #b83232 !important; }}
 div[class*="st-key-{STOP_KEY}"] button * {{ color: #ffffff !important; }}
+div[class*="st-key-genesuggest_"] {{ display: none; }}
 {file_icon_css()}
 </style>""")
 
@@ -332,8 +333,9 @@ def figure_kind(fig: Any) -> str | None:
 
 def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None = None,
            section: str = "", title: str = "", caption: str = "", select: bool = False,
-           kind: str | None = None) -> Any:
+           kind: str | None = None, more: Callable[[], None] | None = None, narrow: bool = False) -> Any:
     """Show an interactive figure with download (SVG/PDF/PNG/TIFF), appearance and 'add to report' controls.
+    ``more`` draws further controls at the top of the palette menu; ``narrow`` puts the buttons in two rows (plots side by side).
 
     With ``select=True`` points can be picked by click, box or lasso; the selection event is returned
     (see :func:`labseq.plots.selected_gene_ids`).
@@ -357,7 +359,11 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.plotly_chart(fig, key=f"plot_{key}", config=config, theme=None)
     if caption:
         st.caption(caption)
-    cols = st.columns([1.25, 1.2, 1.25, 2.7, 1, 1.8], gap="xsmall")
+    if narrow:
+        a, b = st.columns([1.25, 1.2, 1.25, 1], gap="xsmall"), st.columns([1.5, 1], gap="xsmall")
+        cols = [a[0], a[1], a[2], b[0], a[3], b[1]]
+    else:
+        cols = st.columns([1.25, 1.2, 1.25, 2.7, 1, 1.8], gap="xsmall")
     if static is not None:
         from labseq.static_plots import to_bytes
 
@@ -376,7 +382,9 @@ def figure(ws: Workspace, key: str, fig: Any, static: Callable[[], Any] | None =
         st.rerun()
     if kind:
         with cols[4].popover("", icon=":material/palette:", width="stretch", help="Appearance: colours, sizes, "
-                             "fonts of this kind of plot"):
+                             "fonts of this kind of plot" + (", print size, plot data" if more else "")):
+            if more is not None:
+                more()
             appearance_controls(ws, kind, f"ap_{key}")
     make = st.session_state.get(_CODE_KEY)
     if make is not None:
@@ -630,6 +638,8 @@ def table_download(df: pd.DataFrame, name: str, key: str, index: bool = True) ->
         df.to_excel(buf, index=index, sheet_name=slug(name)[:31])
         return buf.getvalue()
 
+    if len(df) > 1_048_000:  # more rows than an Excel sheet can hold
+        return
     c2.download_button("Excel", data=_xlsx, file_name=f"{slug(name)}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        key=f"xlsx_{key}", icon=":material/download:", width="stretch")
@@ -744,8 +754,9 @@ def upset_controls(key: str, inter: pd.DataFrame, default_top: int = 20) -> pd.D
     return _P.upset_order(inter, int(mn), int(top), order)
 
 
-def gene_set_picker(key: str, ws: Workspace | None = None) -> tuple[str, dict[str, list[str]]] | None:
-    """Pick gene sets: an Enrichr library (downloaded once, then cached), a GMT file, or my saved gene lists."""
+def gene_set_picker(key: str, ws: Workspace | None = None, names: pd.Series | None = None, organism: str = "") -> tuple[str, dict[str, list[str]]] | None:
+    """Pick gene sets: an Enrichr library (downloaded once, then cached), a GMT file, or my saved gene lists. ``names``: gene ID -> name
+    (without it those of the bulk counts); ``organism``: chosen at the start."""
     from labseq.analysis import enrichment as E
     from labseq.core.io import InputError, read_gmt
 
@@ -756,7 +767,8 @@ def gene_set_picker(key: str, ws: Workspace | None = None) -> tuple[str, dict[st
     if src.startswith("My saved"):
         from labseq.analysis.genelists import to_symbols
 
-        names = ws.counts.gene_names if ws.counts is not None else pd.Series(dtype=str)
+        if names is None:
+            names = ws.counts.gene_names if ws.counts is not None else pd.Series(dtype=str)
         store = ws.store("genelists")
         pick = st.multiselect("Saved lists to use as gene sets", list(store), default=list(store), key=f"{key}_my")
         if not pick:
@@ -773,7 +785,7 @@ def gene_set_picker(key: str, ws: Workspace | None = None) -> tuple[str, dict[st
             st.error(str(e))
             return None
     c1, c2 = st.columns([1, 3])
-    organism = c1.selectbox("Organism", E.ORGANISMS, key=f"{key}_org",
+    organism = c1.selectbox("Organism", E.ORGANISMS, index=E.ORGANISMS.index(organism) if organism in E.ORGANISMS else 0, key=f"{key}_org",
                             help="Mouse genes are matched to the (upper-case) symbols Enrichr uses.")
     libs = E.available_libraries("Human" if organism == "Mouse" else organism)
     default = next((x for x in libs if x.startswith("GO_Biological_Process")), libs[0])
@@ -988,8 +1000,9 @@ def _clear_picks(key: str) -> None:
 
 def gene_table(df: pd.DataFrame, key: str, *, title: str = "Table", search_cols: tuple[str, ...] = ("gene_name",),
                column_config: dict | None = None, height: int = 320, show_label: str = "Show the genes I click "
-               "on the plot", download_name: str | None = None, what: str = "genes") -> list[str]:
-    """A searchable table under a plot. Clicking rows picks them (returned as index values).
+               "on the plot", download_name: str | None = None, what: str = "genes", hide_index: bool = False) -> list[str]:
+    """A searchable table under a plot. Clicking rows picks them (returned as index values). ``hide_index``: the IDs are only in
+    the download.
 
     Use :func:`table_picks` with the same ``key`` before drawing the plot to show the picked rows on it.
     """
@@ -1015,7 +1028,7 @@ def gene_table(df: pd.DataFrame, key: str, *, title: str = "Table", search_cols:
         st.session_state[f"{key}__idx"] = list(t.index)
         ver = st.session_state.get(f"{key}_ver", 0)
         ev = st.dataframe(t, key=f"{key}_df{ver}", on_select="rerun", selection_mode="multi-row", height=height,
-                          width="stretch", column_config=column_config)
+                          width="stretch", column_config=column_config, hide_index=hide_index or None)
         try:
             rows = ev.selection.rows
         except AttributeError:
@@ -1267,7 +1280,7 @@ def long_task(label: str, fn: Callable[..., Any], *args, estimate: float = 30.0,
 # --------------------------------------------------------------------------- widget memory
 
 # Selection state of plots and tables is read-only in Streamlit: never remember or restore it.
-_READ_ONLY = re.compile(r"^plot_|_df\d+$|_editor|^gene_card_")
+_READ_ONLY = re.compile(r"^plot_|_df\d+$|_editor|^gene_card_|_visit\d+$")
 _KEEP_TYPES = {"bool_value", "string_value", "double_value", "int_value", "string_array_value",
                "double_array_value", "int_array_value"}
 
@@ -1430,7 +1443,7 @@ METH_WORKFLOW = (("meth_import", "Import", ":material/upload_file:"), ("meth_qc"
 
 SC_WORKFLOW = (("sc_import", "Open", ":material/upload_file:"), ("sc_umap", "UMAP", ":material/scatter_plot:"),
                ("sc_genes", "Genes", ":material/genetics:"), ("sc_composition", "Shares", ":material/stacked_bar_chart:"),
-               ("sc_de", "WT vs KO", ":material/compare_arrows:"), ("sc_scores", "Scores", ":material/speed:"),
+               ("sc_de", "Compare", ":material/compare_arrows:"), ("sc_scores", "Scores", ":material/speed:"),
                ("sc_results", "Findings", ":material/summarize:"))
 
 
@@ -1711,6 +1724,22 @@ def sheet_check(samples, data_samples=None, factors=None, where: str = "") -> li
 
 
 # ------------------------------------------------------------------ path fields with Browse and drag-and-drop
+def drop_limit(key: str) -> int:
+    """The biggest file (MB) that can be dropped now in the box ``key`` of :func:`path_input`: the browser hands it over through the memory,
+    then it is copied to the disk. The value stays while a file lies in the box, because a new limit would empty it."""
+    import shutil
+
+    import psutil
+
+    from labseq import paths
+
+    kept = f"_droplimit_{key}"
+    if kept not in st.session_state or st.session_state.get(f"{key}_drop") is None:
+        free = min(psutil.virtual_memory().available * 0.6, shutil.disk_usage(paths.user_dir()).free * 0.9) / 1e6
+        st.session_state[kept] = int(free // 1000 * 1000) if free >= 1000 else max(int(free // 100 * 100), 50)
+    return st.session_state[kept]
+
+
 def _save_drop(key: str) -> None:
     """file_uploader callback: copy the dropped file to the app's folder and put its path in the text field."""
     from labseq import paths
@@ -1722,17 +1751,23 @@ def _save_drop(key: str) -> None:
     d.mkdir(parents=True, exist_ok=True)
     target = d / Path(up.name).name
     if not (target.exists() and target.stat().st_size == up.size):
-        with open(target, "wb") as fh:
-            for chunk in iter(lambda: up.read(8 << 20), b""):
-                fh.write(chunk)
+        try:
+            with open(target, "wb") as fh:
+                for chunk in iter(lambda: up.read(8 << 20), b""):
+                    fh.write(chunk)
+        except OSError:  # usually a full disk
+            target.unlink(missing_ok=True)
+            st.session_state[f"{key}_dropfail"] = f"{up.name} ({up.size / 1e9:.1f} GB) could not be copied: there is not enough free space on the disk."
+            return
     st.session_state[key] = str(target)
 
 
 def path_input(label: str, key: str, *, kind: str = "file", placeholder: str = "", help: str | None = None,
                value: str | None = None, drop: bool = True, drop_types: list[str] | None = None,
-               prompt: str | None = None) -> str:
+               prompt: str | None = None, max_drop_mb: int | None = None) -> str:
     """A path box with a **Browse…** button (the computer's own file or folder window) and, for files, a drop
     zone. Typing a path or a web address still works. ``kind``: "file", "folder" or "any" (both buttons).
+    ``max_drop_mb``: a dropped file must be smaller than this (see :func:`drop_limit`).
     Returns the stripped path (quotes removed)."""
     from labseq.project import can_pick_folder, pick_file, pick_folder
 
@@ -1762,8 +1797,11 @@ def path_input(label: str, key: str, *, kind: str = "file", placeholder: str = "
         c[-1].button("Folder…" if kind == "any" else "Browse…", key=f"{key}_browse_dir", on_click=_browse,
                      args=(True,), disabled=not ok, width="stretch", help=tip, icon=":material/folder_open:")
     if drop and kind in ("file", "any"):
-        st.file_uploader(f"…or drop a file here ({label.lower()})", key=f"{key}_drop", type=drop_types,
+        st.file_uploader(f"…or drop a file here ({label.lower()})", key=f"{key}_drop", type=drop_types, max_upload_size=max_drop_mb,
                          on_change=_save_drop, args=(key,), label_visibility="collapsed",
                          help="A dropped file is copied into IBlabSeq's own folder (browsers do not pass the "
                               "original location); Browse… uses the file where it is.")
+        fail = st.session_state.pop(f"{key}_dropfail", None)
+        if fail:
+            st.warning(f"{fail} Use **{'File…' if kind == 'any' else 'Browse…'}** instead: it opens the file where it is, without a copy.", icon=":material/hard_drive:")
     return text.strip().strip('"')

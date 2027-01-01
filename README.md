@@ -85,14 +85,14 @@ first time you load it.
 
 ### Single-cell RNA-seq
 
-Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on made-up data and on two published mouse datasets only: please check your results.
+Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on two published mouse datasets only: please check your results.
 
 | Page | What it does |
 |---|---|
-| **Open a file** | Shows what the file holds, confirms the columns for cell type, condition and replicate (or assigns replicates by hand), checks the design. *Load example data* makes a simulated WT / KO embryo dataset. |
-| **UMAP, Cell types, Genes** | Maps from the file side by side per condition, markers, dot plots, violins with replicate dots, two genes together. One cell filter for all plots. |
+| **Open a file** | Shows what the file holds, confirms the columns for cell type, condition and replicate (or assigns replicates by hand), checks the design. Files of any size. *Load example data* opens a published ageing mouse ovary (Isola et al. 2024, doi 10.1038/s43587-023-00552-5, 35 MB download). |
+| **UMAP, Cell types, Genes** | Maps from the file side by side per condition, markers, dot plots, violins with replicate dots, two genes together, a page for one gene, heatmaps per cell or per group. The cell filter (any column, number or gene) holds for plots, markers and comparisons. |
 | **Cell type shares** | Share of each type per replicate; moderated t-test on transformed shares (as propeller). |
-| **WT vs KO** | KO check and pseudobulk DESeq2 per cell type. Needs raw counts and at least 2 replicates per condition. |
+| **Compare groups** | Any two groups of cells (conditions, cell types, clusters), pseudobulk DESeq2 on replicates, per cell type or together, combined with the cell filter. Comparisons are saved with a title. For knockouts also: is the gene lost? Needs raw counts and at least 2 replicates per group. |
 | **Scores** | Cell-cycle phase, ready-made scores with references, own gene lists, genes of a bulk result; tested on replicate means against random gene sets. |
 | **Results** | Main findings, marked strong or weak. |
 

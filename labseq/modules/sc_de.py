@@ -1,6 +1,8 @@
-"""WT vs KO in every cell type: is the gene lost, and which genes change? Tested on replicates (pseudobulk)."""
+"""Any two groups of cells compared: which genes differ? Tested on replicates (pseudobulk). For knockouts also: is the gene lost?"""
 
 from __future__ import annotations
+
+import dataclasses
 
 import numpy as np
 import pandas as pd
@@ -16,37 +18,91 @@ from labseq.analysis.deseq import DESettings
 from labseq.core import singlecell as C
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
-from labseq.modules.sc_import import show_checks
+from labseq.modules import sc_pathways
+from labseq.modules.sc_import import saved_comparisons, show_checks
 
-SECTION = "Single cell: WT vs KO"
+SECTION = "Single cell: groups compared"
 
 
-def run_and_store(ws: Workspace, sd, s: DESettings, types: list[str], min_cells: int) -> str:
-    pb = SU.pseudobulk(ws, sd)
-    per = 4 if s.shrink else 2
-    res, skipped = ui.long_task(f"{s.name} in {len(types)} cell types", A.run_pseudobulk, sd, pb, s, types, min_cells,
-                                estimate=per * len(types) * max(len(sd.gene_names) / 8000, 0.5))
-    name = s.name + (f" (+{', '.join(s.covariates)})" if s.covariates else "") + (" [limma]" if s.engine == "limma" else "")
-    r = A.PseudobulkResult(s, res, skipped, min_cells, name,
-                           [f"Raw counts were added up per cell type and replicate; at least {min_cells} cells per replicate.",
-                            f"{len(res)} cell types tested, {len(skipped)} left out."])
-    ws.put(ws.chrom_kind("scde", SU.dsid(ws)), name, r, settings={"min_cells": min_cells, "celltypes": types})
+def auto_title(s: DESettings, cells: str = "") -> str:
+    return (f"{s.target} vs {s.reference}" + (f", in {cells}" if cells else "") + (f" (+{', '.join(s.covariates)})" if s.covariates else "")
+            + (" [limma]" if s.engine == "limma" else ""))
+
+
+def run_and_store(ws: Workspace, sd, s: DESettings, cmp: A.Comparison, title: str = "", replace: bool = False) -> str:
+    """Run a comparison and keep it under ``title`` (made unique unless ``replace`` or the settings are the same)."""
+    types = [t for t in sd.levels("celltype") if not cmp.celltypes or t in cmp.celltypes] if cmp.per_type else ["all"]
+    s = dataclasses.replace(s, factor=cmp.factor, reference=cmp.reference, target=cmp.target)
+    text = C.filter_cells(sd, cmp.cells)[1]
+    name = title.strip() or auto_title(s, text)
+    store, base, i = SU.store(ws, "scde"), name, 2
+    while not replace and name in store and (store[name].comparison != cmp or store[name].settings != s):
+        name, i = f"{base} ({i})", i + 1
+    r = ui.long_task(name, A.compare_groups, sd, cmp, s, estimate=5 + (4 if s.shrink else 2) * len(types) * max(len(sd.gene_names) / 8000, 0.5))
+    r.label, r.cells_text = name, text
+    what = f"{SU.name_of(cmp.column).lower()} {cmp.target} against {cmp.reference}"
+    r.log = [f"Compared: {what}." + (f" Only these cells: {text}." if text else ""),
+             f"Raw counts were added up per {'cell type and ' if cmp.per_type else ''}replicate; at least {cmp.min_cells} cells each.",
+             f"{len(r.results)} test{'s' * (len(r.results) != 1)} done, {len(r.skipped)} left out."]
+    ws.put(ws.chrom_kind("scde", SU.dsid(ws)), name, r, settings={
+        "title": title.strip(), "compare_by": cmp.column, "group_1": cmp.group1, "group_2": cmp.group2, "each_cell_type": cmp.per_type,
+        "celltypes": cmp.celltypes, "cell_filter": cmp.cells, "min_cells": cmp.min_cells})
     return name
+
+
+def from_params(p: dict, sd) -> tuple[DESettings, A.Comparison]:
+    """The comparison of a history entry; entries of 0.12.0 have no column and compared the conditions in every cell type."""
+    names = {f.name for f in dataclasses.fields(DESettings)}
+    s = DESettings(**{k: v for k, v in p.items() if k in names})
+    known = sd.levels("celltype")
+    types = [t for t in p.get("celltypes") or [] if t in known]
+    old = "compare_by" not in p
+    return s, A.Comparison(p.get("compare_by", "condition"), [s.target] if old else list(p["group_1"]), [s.reference] if old else list(p["group_2"]),
+                           bool(p.get("each_cell_type", True)), [] if len(types) == len(known) else types, p.get("cell_filter") or {},
+                           int(p.get("min_cells", A.MIN_CELLS)))
+
+
+def main_comparison(ws: Workspace, sd) -> A.PseudobulkResult | None:
+    """The saved comparison that fits the main conditions of the file, all cells before a selection, the newest first."""
+    fit = [r for r in SU.store(ws, "scde").values() if r.comparison is None or r.comparison.column == "condition"]
+    fit = [r for r in fit if (r.settings.target, r.settings.reference) == (sd.target, sd.reference)]
+    return next((r for want in (True, False) for r in fit[::-1] if not r.cells_text or not want), None)
+
+
+def table_config(r: A.PseudobulkResult) -> dict:
+    from labseq.modules.rnaseq_de import NUM
+
+    num, s = st.column_config.NumberColumn, r.settings
+    apart = "Every replicate of one group lies above every replicate of the other (pairs: every replicate changes the same way). A gene that is significant without this rests on some of the replicates."
+    return NUM | {"gene_name": "gene", "celltype": "cell type", "pvalue": SU.p_col("p-value", help=ui.HELP["pvalue"]), "padj": SU.p_col("adjusted p", help=ui.HELP["padj"]),
+                  "pct_target": num(f"% cells, {s.target}", format="%.0f", help="Percent of the cells in which the gene was seen"),
+                  "pct_reference": num(f"% cells, {s.reference}", format="%.0f"),
+                  "agree": st.column_config.CheckboxColumn("replicates apart", help=apart), "replicates_agree": st.column_config.CheckboxColumn("replicates apart", help=apart)}
+
+
+def counts_of(ws: Workspace, sd, r: A.PseudobulkResult, t: str) -> pd.DataFrame:
+    """The added-up counts a result was made of (for the code window)."""
+    c = A.add_up(sd, r.comparison).counts[t] if r.comparison is not None else SU.pseudobulk(ws, sd).counts[t]
+    return c[list(r.results[t].samples.index)]
 
 
 class ScDE(Module):
     def render(self, ws: Workspace) -> None:
-        st.title(f"Genes: {SU.versus(SU.data(ws))}")
+        st.title("Compare groups")
         sd = SU.needs(ws)
-        if sd is None or not SU.can_compare(sd):
+        if sd is None:
             return
-        if sd.target != "KO" or sd.reference != "WT":
-            st.caption(f"Compared here: **{sd.target}** against **{sd.reference}** (change this on the Open .h5ad page).")
-        ko, test = ui.tabs(["Is the gene lost?", "Which genes change?"], key="scd_tabs")
-        with ko, ui.guarded("Is the gene lost?"):
-            self._ko(ws, sd)
-        with test, ui.guarded("Which genes change?"):
+        st.write("Which genes differ between two groups of cells? Any two groups of any column: conditions, cell types, clusters, ages.")
+        gene = sd.ko_gene if sd.ko_gene and sd.reference and sd.target and SU.has_samples(sd) else ""
+        if not gene:
             self._test(ws, sd)
+            return
+        names = ["Which genes differ?", f"Is {gene} lost?"]
+        test, ko = ui.tabs(names, key="scd_tabs")
+        with test, ui.guarded(names[0]):
+            self._test(ws, sd)
+        with ko, ui.guarded(names[1]):
+            self._ko(ws, sd)
 
     # ------------------------------------------------------------------ KO check
     def _ko(self, ws: Workspace, sd) -> None:
@@ -71,7 +127,7 @@ class ScDE(Module):
         d = d[d["cells"] >= A.MIN_CELLS].rename(columns={"celltype": "group"}).assign(value=lambda t: t[what])
         a = (d, types, [sd.reference, sd.target], SU.colors(ws, sd, "condition"))
         kw = dict(title=name, notes=notes, ylab="% of cells with it" if what == "pct" else "Counts per million" if cpm else "Mean expression")
-        SU.figure(ws, "ko_check", SP.replicate_dots(*a, **kw), lambda: SP.s_replicate_dots(*a, **kw), section=SECTION, title=f"Is {name} lost?",
+        SU.figure(ws, "ko_check", SP.replicate_dots(*a, **kw), lambda: SP.s_replicate_dots(*a, **kw), lambda: d, section=SECTION, title=f"Is {name} lost?",
                   caption=(f"One dot per replicate. Lost: at most 10 % of {sd.reference} left; reduced: at most half. A knockout often still makes RNA "
                            "(for example when only one exon is missing), so RNA that is 'still there' does not prove that the protein is. Only the "
                            "protein, or reads over the deleted exon, can show that."))
@@ -84,73 +140,159 @@ class ScDE(Module):
             ui.note("This file has no raw counts (whole numbers), and a fair test of single genes needs them. Ask the facility for a file with raw "
                     "counts (a layer called 'counts', or 'raw'). Plots, cell type shares and scores work without them.")
             return
-        checks = [c for c in A.check_design(sd) if c.level != "good"]
-        poor = [c for c in checks if c.level == "poor"]
-        show_checks(checks, link=True)
-        if any("cannot be tested" in c.text or "nothing can be tested" in c.text for c in poor):
+        if not SU.has_samples(sd):
+            ui.note("A test needs replicates: the file does not say which animal or embryo each cell comes from. Cells of one animal are not "
+                    "independent, so testing them against each other, or splitting them into random groups, would call thousands of genes by chance. "
+                    "Pick or make the replicate column on the Open .h5ad page. The Cell types & markers page ranks genes without a test.")
+            if "sc_import" in ui.PAGES:
+                st.page_link(ui.PAGES["sc_import"], label="Samples & conditions", icon=":material/group:")
             return
         if C.decimals(sd.slots, sd.counts_key):
             st.warning(C.decimals(sd.slots, sd.counts_key), icon=":material/warning:")
-        pb = SU.pseudobulk(ws, sd)
-        kind = ws.chrom_kind("scde", SU.dsid(ws))
-        with st.expander("Test settings", expanded=not ws.store(kind), icon=":material/tune:"):
-            st.caption("The cells of each type are added up per replicate, and the replicates are compared with DESeq2, like bulk RNA-seq of sorted "
-                       "cells. Testing single cells against each other would call thousands of genes by chance.")
-            types = sd.levels("celltype")
-            pick = st.multiselect("Cell types", types, key="scd_types", placeholder="All") or types
-            c = st.columns(4)
-            alpha = c[0].number_input("Adjusted p-value below", 0.001, 0.5, 0.05, 0.01, key="scd_alpha", format="%.3f", help=ui.HELP["padj"])
-            lfc = c[1].number_input("|log2 fold change| at least", 0.0, 5.0, 0.5, 0.25, key="scd_lfc", help="0.5 is a change of 1.4 times.")
-            minc = c[2].number_input("Cells per replicate at least", 5, 500, A.MIN_CELLS, 5, key="scd_min",
-                                     help="Replicates with fewer cells of a type are left out for that type.")
-            shrink = c[3].selectbox("Fold-change shrinkage", ["none", "apeglm", "normal"], key="scd_shrink", help=ui.HELP["shrinkage"] + " Slower.")
-            cov = [x for x in sd.samples if x not in ("group", "cells") and 1 < sd.samples[x].astype(str).nunique() < len(sd.samples)]
-            covs = st.multiselect("Account for", cov, key="scd_cov", help="For example the litter: WT and KO are then compared within litters. Each one "
-                                  "costs replicates, so with 3 against 3 only add what matters.") if cov else []
-            if st.button("Run", type="primary", key="scd_run", icon=":material/play_arrow:"):
-                s = DESettings("condition", sd.reference, sd.target, list(covs), alpha=float(alpha), lfc_threshold=float(lfc), shrink=shrink != "none",
-                               shrink_method=shrink)
-                st.session_state["scd_pick"] = run_and_store(ws, sd, s, pick, int(minc))
-                st.rerun()
-        r = ui.pick_result(ws, kind, "Comparison", "scd_pick")
-        if r is not None:
-            self._results(ws, sd, pb, r)
+        store = SU.store(ws, "scde")
+        with st.expander("New comparison", expanded=not store, icon=":material/add:"):
+            self._new(ws, sd)
+        if store:
+            r = self._saved(ws, sd, store)
+            self._results(ws, sd, r)
 
-    def _results(self, ws, sd, pb, r: A.PseudobulkResult) -> None:
+    def _new(self, ws: Workspace, sd) -> None:
+        cols = SU.groupings(sd, 200, 2)
+        if not cols:
+            ui.note("No column of the file has two groups of cells.")
+            return
+        start = "condition" if "condition" in cols else cols[0]
+        c = st.columns(3)
+        by = c[0].selectbox("Compare by", cols, index=cols.index(start), format_func=SU.name_of, key="scd_by", help="Any column of the file with groups.")
+        lv, k = sd.levels(by), ui.slug(by)
+        main = by == "condition" and sd.reference and sd.target
+        ss = st.session_state
+        for w, first in (("g1", [sd.target] if main else lv[:1]), ("g2", [sd.reference] if main else [])):
+            ss[f"scd_{w}_{k}"] = [x for x in ss.get(f"scd_{w}_{k}", first) if x in lv]  # a level may be gone after the conditions were edited
+        g1 = c[1].multiselect("Group 1", lv, key=f"scd_g1_{k}", help="Positive fold changes are higher in this group. "
+                              "Several names are put together.")
+        rest = [x for x in lv if x not in g1]
+        ss[f"scd_g2_{k}"] = [x for x in ss[f"scd_g2_{k}"] if x in rest]
+        g2 = c[2].multiselect("Group 2", rest, key=f"scd_g2_{k}", placeholder="All others",
+                              help="The group it is compared with. Empty: all other cells.")
+        types, each = sd.levels("celltype"), False
+        pick: list[str] = []
+        if by != "celltype" and len(types) > 1:
+            c = st.columns([1, 2])
+            each = (c[0].segmented_control("Test", ["types", "together"], default="types", key="scd_each", format_func=lambda x: "In each cell type" if
+                                          x == "types" else "All cells together", help="Together: a difference can also come from more or fewer cells of a type.") or "types") == "types"
+            pick = c[1].multiselect("Cell types", types, key="scd_types", placeholder="All")
+        mask = SU.filter_bar(ws, sd, "The comparison and the plots")
+        rules = SU.rules(ws)
+        if not g1 or not rest:
+            ui.note("Choose at least one name for group 1 and leave something to compare it with.")
+            return
+        c = st.columns(4)
+        alpha = c[0].number_input("Adjusted p-value below", 0.001, 0.5, 0.05, 0.01, key="scd_alpha", format="%.3f", help=ui.HELP["padj"])
+        lfc = c[1].number_input("|log2 fold change| at least", 0.0, 5.0, 0.5, 0.25, key="scd_lfc", help="0.5 is a change of 1.4 times.")
+        minc = c[2].number_input("Cells per replicate at least", 5, 500, A.MIN_CELLS, 5, key="scd_min", help="Replicates with fewer cells are left out.")
+        shrink = c[3].selectbox("Fold-change shrinkage", ["none", "apeglm", "normal"], key="scd_shrink", help=ui.HELP["shrinkage"] + " Slower.")
+        cmp = A.Comparison(by, list(g1), list(g2), each, list(pick), rules, int(minc))
+        side = np.where(mask, cmp.labels(sd), -1)
+        inside = cmp.within(sd)
+        covs: list[str] = []
+        if inside:
+            st.info(f"{cmp.target} and {cmp.reference} occur in the same animals, so they are compared within each replicate (as pairs).", icon=":material/link:")
+            st.caption("If these groups were made from the gene expression itself (cell types, clusters), the genes that define them always differ and their "
+                       "p-values are too small. Use them to rank genes, not as proof.")
+        else:
+            smp = sd.column("sample").to_numpy()
+            group = {str(s_): cmp.target if v == 1 else cmp.reference for s_, v in zip(smp[side >= 0], side[side >= 0], strict=True)}
+            d = A.regroup(sd, by, group, cmp.reference, cmp.target)
+            checks = A.check_design(d)
+            show_checks([x for x in checks if x.level != "good"], link=True)
+            st.caption(f":material/info: {A.REMINDER}")
+            if any("nothing can be tested" in x.text for x in checks):
+                return
+            cov = [x for x in d.samples if x not in ("group", "cells", "condition" if by == "condition" else "") and 1 < d.samples[x].astype(str).nunique() < len(d.samples)]
+            covs = st.multiselect("Account for", cov, key="scd_cov", help="For example the litter: the groups are then compared within litters. Each one "
+                                  "costs replicates, so with 3 against 3 only add what matters.") if cov else []
+        if rules.get("genes"):
+            st.warning(f"The cells are chosen by {', '.join(str(sd.gene_names[g]) for g in rules['genes'])}. This gene, and genes that go with it, can differ only because of "
+                       "that choice.", icon=":material/warning:")
+        s = DESettings(cmp.factor, cmp.reference, cmp.target, list(covs), alpha=float(alpha), lfc_threshold=float(lfc), shrink=shrink != "none", shrink_method=shrink)
+        c = st.columns([3, 1], vertical_alignment="bottom")
+        title = c[0].text_input("Title (optional)", key="scd_title", placeholder=auto_title(s, C.filter_cells(sd, rules)[1]), help="The name in the list of saved comparisons.")
+        if c[1].button("Run", type="primary", key="scd_run", icon=":material/play_arrow:", width="stretch"):
+            st.session_state["scd_pick"] = run_and_store(ws, sd, s, cmp, title)
+            st.rerun()
+        st.caption("The cells of each group are added up per replicate, and the replicates are compared with DESeq2, like bulk RNA-seq of sorted cells. "
+                   "Testing single cells against each other would call thousands of genes by chance.")
+
+    def _saved(self, ws, sd, store: dict) -> A.PseudobulkResult:
+        names = list(store)
+        if st.session_state.get("scd_pick") not in names:
+            st.session_state["scd_pick"] = names[-1]
+
+        def drop():
+            gone = st.session_state["scd_pick"]
+            store.pop(gone, None)
+            ws.note(f"deleted the comparison {gone}")
+            st.session_state["scd_pick"] = next(reversed(store), None)
+
+        st.subheader("Saved comparisons")
+        if len(names) > 1:
+            st.dataframe(saved_comparisons(ws), hide_index=True, width="stretch")
+        c = st.columns([4, 1], vertical_alignment="bottom")
+        name = c[0].selectbox("Show", names, key="scd_pick")
+        c[1].button("Delete", key="scd_delete", on_click=drop, icon=":material/delete:", width="stretch", help="Takes this comparison out of the list. The "
+                    "History page can run it again.")
+        return store[name]
+
+    def _results(self, ws, sd, r: A.PseudobulkResult) -> None:
         s = r.settings
+        text = f"Group 1 (positive fold change): **{s.target}**. Group 2: **{s.reference}**."
+        if r.cells_text:
+            text += f" Only these cells: {r.cells_text}."
+        st.markdown(text)
         if r.skipped:
             st.info("Not tested: " + "; ".join(f"**{t}** ({w})" for t, w in r.skipped.items()) + ".", icon=":material/info:")
         if not r.results:
             return
+        if len(r.results) == 1:
+            self._one(ws, sd, r)
+            return
         n = r.per_type()
-        SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], title="Significant genes per cell type"), lambda: S.de_summary(n[["up", "down"]][::-1], title="Significant genes per cell type"), section=SECTION,
-                  title="Changed genes per cell type", caption=f"Adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
-                  "with more cells has more power, so more changed genes does not mean a stronger effect.")
-        names = ["One cell type", "Across cell types", "All tables"]
+        kw = dict(title="Significant genes per cell type")
+        SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: S.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: n, section=SECTION,
+                  title="Changed genes per cell type", caption=f"{r.name}. Adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
+                  "with more cells has more power, so more changed genes does not mean a stronger effect: 'All cell types at once' has a fairer measure.")
+        names = ["One cell type", "All cell types at once", "All tables"]
         one, across, tab = ui.tabs(names, key="scd_res")
         with one, ui.guarded(names[0]):
-            self._one(ws, sd, pb, r)
+            self._one(ws, sd, r)
         with across, ui.guarded(names[1]):
             self._across(ws, sd, r)
         with tab:
             t = r.long()
-            st.dataframe(t[(t["padj"] < s.alpha) & (t["log2FoldChange"].abs() >= s.lfc_threshold)].sort_values(["celltype", "pvalue"]), hide_index=True,
-                         width="stretch")
-            st.caption("The significant genes of all cell types; the download has every tested gene.")
+            sig = t[(t["padj"] < s.alpha) & (t["log2FoldChange"].abs() >= s.lfc_threshold)].sort_values(["celltype", "pvalue"])
+            st.dataframe(sig.drop(columns="gene_id"), hide_index=True, width="stretch", column_config=table_config(r))
+            st.caption("The significant genes of all cell types; the download has every tested gene, with its ID.")
             ui.table_download(t, f"{r.name} all cell types", "scd_all", index=False)
 
-    def _one(self, ws, sd, pb, r) -> None:
-        from labseq.modules.rnaseq_de import NUM, de_table
+    def _one(self, ws, sd, r) -> None:
+        from labseq.modules.rnaseq_de import de_table
 
         types = list(r.results)
         best = int(np.argmax([sum(x.summary()[k] for k in ("up", "down")) for x in r.results.values()]))
-        t = st.selectbox("Cell type", types, index=best, key="scd_type")
+        t = st.selectbox("Cell type", types, index=best, key=f"scd_type_{ui.slug(r.name)}") if len(types) > 1 else types[0]
         res = r.results[t]
         s, key = res.settings, ui.slug(f"{r.name}_{t}")
         cells = res.diagnostics.get("cells", {})
-        st.caption(f"{t}: cells per replicate " + ", ".join(f"{a} {b:,}" for a, b in cells.items()) + ".")
+        pairs = (res.diagnostics or {}).get("paired")
+        st.caption(f"{t}: cells added up " + ", ".join(f"{a} {b:,}" for a, b in cells.items()) + "." + (" Compared within each replicate." if pairs else ""))
         trust.badge(res, "genes", key=f"scd_{key}")
-        ui.analysis_code(f"scd_{key}", lambda: codegen.deseq(res, pb.counts[t]))
+        if "sc_pathways" in ui.PAGES:
+            c = st.columns(3)
+            for box, view, icon in zip(c, sc_pathways.VIEWS, (":material/hub:", ":material/stacked_line_chart:"), strict=False):
+                if box.button(view, key=f"scd_go_{ui.slug(view)}", icon=icon, width="stretch", help="Opens the Pathways page with these genes."):
+                    sc_pathways.open_for(r.name, t, view)
+        ui.analysis_code(f"scd_{key}", lambda: codegen.deseq(res, counts_of(ws, sd, r, t)))
         gn = res.table["gene_name"]
         tk = f"scd_tbl_{key}"
         picks = ui.table_picks(tk)
@@ -159,22 +301,21 @@ class ScDE(Module):
         nlab = c[1].number_input("Label top genes", 0, 100, 12, key="scd_nlab")
         shrunk = "log2FoldChange_shrunk" in res.table
         col = "log2FoldChange_shrunk" if shrunk and c[2].toggle("Shrunken fold changes", False, key="scd_useshrunk") else "log2FoldChange"
-        title = f"{t}: {s.target} vs {s.reference}"
+        title = (f"{t}: " if t != A.ALL else "") + f"{s.target} vs {s.reference}"
         kw = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title, n_labels=int(nlab), labels=picks, column=col)
         fi, fs = (P.volcano, S.volcano) if kind == "Volcano" else (P.ma_plot, S.ma_plot)
-        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), section=SECTION, title=f"{kind}: {title}", select=True)
+        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), lambda: res.table, section=SECTION, title=f"{kind}: {title}", select=True)
         ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
-        tb = de_table(res, notes=True).assign(agree=A.agree(res))
-        ui.gene_table(tb, tk, title="Genes", column_config=NUM | {"pvalue": SU.p_col("p-value", help=ui.HELP["pvalue"]), "padj": SU.p_col("adjusted p", help=ui.HELP["padj"]), "agree": st.column_config.CheckboxColumn(
-            "replicates apart", help="Every replicate of one condition lies above every replicate of the other. A gene that is significant without this "
-            "rests on some of the replicates.")}, download_name=title)
+        tb = de_table(res, notes=True)
+        tb = tb.join(res.table[[x for x in ("pct_target", "pct_reference") if x in res.table]]).assign(agree=A.agree(res))
+        ui.gene_table(tb, tk, title="Genes", column_config=table_config(r), download_name=title, hide_index=True)
         show = picks or list(res.significant().sort_values("pvalue").index[:4])
         if show:
             a = (res.normalized, show[:8], gn, res.samples, s.factor)
             kw2 = dict(kind="Mean + points", order=[s.reference, s.target], padj=res.table["padj"].to_dict(), pair=(s.reference, s.target), log=False,
                        ylab="Normalised count")
-            SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), section=SECTION, title=f"Genes in {t}",
-                      caption=f"Added-up counts of the {t} cells of each replicate." + ("" if picks else " The four clearest genes; click others in the table."))
+            SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[show[:8]].T.rename(columns=gn.to_dict()), section=SECTION, title=f"Genes in {t}" if t != A.ALL else "Genes",
+                      caption=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.") + ("" if picks else " The four clearest genes; click others in the table."))
         sig = res.significant()
         if len(sig):
             c = st.columns(2)
@@ -182,7 +323,45 @@ class ScDE(Module):
                 x = sig[(sig["log2FoldChange"] > 0) == up]
                 w = "higher" if up else "lower"
                 if box.button(f"Save the {len(x)} {w} genes as a list", key=f"scd_save_{up}", disabled=not len(x), icon=":material/bookmark_add:", width="stretch"):
-                    st.toast(f"Saved '{ui.save_gene_list(ws, f'{t}: {w} in {s.target}', list(x['gene_name'].astype(str)), r.name)}'")
+                    st.toast(f"Saved '{ui.save_gene_list(ws, f'{title}: {w}', list(x['gene_name'].astype(str)), r.name)}'")
+
+    def _strength(self, ws, sd, r) -> None:
+        """Which cell types change most, measured so that types with few cells are not at a disadvantage."""
+        d, n = SU.calc(ws, f"change_{ui.slug(r.name)}", "Measuring how strongly each cell type changes", A.typical_change, r, sig=(r.name, id(r)))
+        st.markdown("##### Which cell types change most?")
+        if d.empty:
+            ui.note(f"This needs at least {A.MIN_REPS} replicates per group and genes that are on in every cell type. The number of significant genes above "
+                    "depends on how many cells a type has, so don't rank the types by it.")
+            return
+        why = {t: f"tested, but fewer than {A.MIN_REPS} replicates per group" for t in r.results if t not in d.index} | dict.fromkeys(r.skipped, "not tested: too few cells or replicates")
+        kw = dict(title="How strongly each cell type changes", missing=why)
+        col = SU.colors(ws, sd, "celltype")
+        table = d.assign(changed_genes=[len(r.results[t].significant()) for t in d.index]).sort_values("change", ascending=False)
+        SU.figure(ws, "de_strength", SP.type_change(d, col, **kw), lambda: SP.s_type_change(d, col, **kw), lambda: table, section=SECTION, title="How strongly each cell type changes",
+                  caption=f"Typical log2 fold change over the same {n:,} genes in every type, after subtracting what the spread between replicates makes by chance. Unlike "
+                          "the number of significant genes it does not grow with the number of cells. 0: no more than chance. Lines: the range when one replicate is left "
+                          "out; types whose lines overlap should not be ranked. A measure made for this app, for ordering, not a test.")
+
+    @staticmethod
+    def _gene_table(r) -> None:
+        t = A.changed_genes(r)
+        if t.empty:
+            return
+        types = list(r.results)
+        st.markdown("##### Where does each gene change?")
+        p = r.matrix(list(t.index), "padj")
+        show = t[["gene_name", "up", "down", "tested"]].copy()
+        for k in types:
+            show[k] = [("not tested" if np.isnan(q) else f"{v:+.1f}" + (" *" if q < r.settings.alpha and abs(v) >= r.settings.lfc_threshold else ""))
+                       for v, q in zip(t[k], p[k], strict=True)]
+        cfg = {"gene_name": "gene", "up": st.column_config.NumberColumn("up in", help="Cell types in which the gene is significantly higher."),
+               "down": st.column_config.NumberColumn("down in", help="Cell types in which the gene is significantly lower."),
+               "tested": st.column_config.NumberColumn("tested in", help="Cell types with enough reads of the gene to test it.")}
+        st.dataframe(show, hide_index=True, width="stretch", height=380, column_config=cfg)
+        st.caption("log2 fold change per cell type; star: significant. Not tested: too few reads of the gene in that type."
+                   + (f" Whole types not tested: {', '.join(r.skipped)}." if r.skipped else "")
+                   + " A gene that changes the same way in nearly every type can also be RNA leaked from broken cells, or a change of the whole animal.")
+        ui.table_download(t.join(p.add_suffix(" adjusted p")).rename_axis("gene_id").reset_index(), f"{r.name} genes by cell type", "scd_where", index=False)
 
     def _across(self, ws, sd, r) -> None:
         types = list(r.results)
@@ -190,6 +369,7 @@ class ScDE(Module):
             ui.note("Only one cell type was tested, so there is nothing to compare across cell types.")
             return
         s = r.settings
+        self._strength(ws, sd, r)
         sig = {t: x.significant() for t, x in r.results.items()}
         n = pd.Series({t: len(x) for t, x in sig.items()})
         c = st.columns(2)
@@ -209,15 +389,18 @@ class ScDE(Module):
         names = names[~names.index.duplicated()]
         m.index = q.index = [str(names.get(i, i)) for i in ids]
         m = m[m.notna().any(axis=1)]
-        star = q.reindex(m.index).map(lambda v: "*" if v < s.alpha else "")
-        kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m.notna().all().all()) and len(m) > 2)
-        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), section=SECTION, title="Fold changes across cell types",
+        m = m.assign(**{f"{t} (not tested)": np.nan for t in r.skipped})
+        star = q.reindex(index=m.index, columns=m.columns).map(lambda v: "*" if v < s.alpha else "")
+        kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m[types].notna().all().all()) and not r.skipped and len(m) > 2)
+        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, title="Fold changes across cell types",
                   caption=f"Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
                           "have little power.")
+        self._gene_table(r)
         only = [t for t in types if n[t] == 1 and sd.ko_gene and str(sig[t]["gene_name"].iloc[0]).upper() == sd.ko_gene.upper()]
         if only:
             st.caption(f"Only the knocked-out gene itself changes in {', '.join(only)}.")
 
 
-MODULE = ScDE(id="sc_de", name="WT vs KO genes", category="Compare conditions", description="Is the knocked-out gene lost, and which genes change in "
-              "each cell type (pseudobulk DESeq2).", icon=":material/compare_arrows:", requires=("sc",), provides=("scde",), order=60, assays=("scrna",))
+MODULE = ScDE(id="sc_de", name="Compare groups", category="Compare", description="Any two groups of cells compared on replicates (pseudobulk "
+              "DESeq2): conditions, cell types, clusters. Saved with a title.", icon=":material/compare_arrows:", requires=("sc",), provides=("scde",), order=60,
+              assays=("scrna",))

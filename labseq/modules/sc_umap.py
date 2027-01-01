@@ -12,8 +12,6 @@ from labseq import ui
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
-NAMES = {"celltype": "Cell type", "condition": "Condition", "sample": "Replicate"}
-
 
 class ScUmap(Module):
     def render(self, ws: Workspace) -> None:
@@ -27,21 +25,24 @@ class ScUmap(Module):
         mask = SU.filter_bar(ws, sd)
         k = "scu_main"
         plot, box, _side = ui.plot_with_settings(k)
-        used = set(sd.roles.values())
-        roles = [r for r in NAMES if sd.column(r) is not None]
-        groups = [c for c in SU.group_columns(sd) if c not in used and len(sd.levels(c)) <= 60]
-        numbers = [c for c in sd.obs if sd.holds(c) == "number per cell"]
+        numbers = SU.number_columns(sd)
         with box:
-            by = st.selectbox("Colour by", roles + groups + numbers, format_func=lambda x: NAMES.get(x, x), key=f"{k}_by",
+            by = st.selectbox("Colour by", SU.groupings(sd) + numbers, format_func=SU.name_of, key=f"{k}_by",
                               help="Cell type, condition, replicate, or any other column of the file (also its own scores and QC values).")
             m = SU.map_controls(ws, sd, k)
-            pick, names_on = [], False
+            pick, names_on, sc = [], False, {}
+            if by in numbers:
+                sc = SU.scale_controls(k, bool(m["by"]))
             if by not in numbers:
                 pick = st.multiselect("Highlight", sd.levels(by), key=f"{k}_hl_{ui.slug(by)}", placeholder="All in colour",
                                       help="The others turn grey.")
                 names_on = st.toggle("Names on the map", by == "celltype" and not m["by"], key=f"{k}_names_{ui.slug(by)}{'_split' if m['by'] else ''}")
+                with st.expander("Colours", icon=":material/palette:"):
+                    SU.color_editor(ws, sd, by, k)
         ix, xy, extra = SU.map_cells(sd, m, mask)
-        title = NAMES.get(by, by)
+        title = SU.name_of(by)
+        data = lambda: SU.map_data(sd, ix, xy, m, pd.to_numeric(sd.obs[by], errors="coerce").to_numpy()[ix] if by in numbers else sd.column(by).to_numpy()[ix], title, shown)  # noqa: E731
+        shown = dict(extra)
         with plot:
             if by in numbers:
                 v = pd.to_numeric(sd.obs[by], errors="coerce").to_numpy(dtype=float)[ix]
@@ -49,13 +50,13 @@ class ScUmap(Module):
                 if "panel" in extra:
                     extra["panel"] = extra["panel"][ok]
                 a = (xy[ok], v[ok])
-                kw = dict(title=title, bar=by, center=bool((v[ok] < 0).any()), **extra, **m["args"])
-                SU.figure(ws, "umap", SP.umap_values(*a, **kw), lambda: SP.s_umap_values(*a, **kw), title=f"{m['name']}: {title}",
+                kw = dict(title=title, bar=by, center=bool((v[ok] < 0).any()), **extra, **sc, **m["args"])
+                SU.figure(ws, "umap", SP.umap_values(*a, **kw), lambda: SP.s_umap_values(*a, **kw), data, title=f"{m['name']}: {title}",
                           caption=SU.map_caption(m, sd))
             else:
                 a = (xy, sd.column(by).to_numpy()[ix], SU.colors(ws, sd, by))
                 kw = dict(title=title, legend=title, highlight=pick, names_on=names_on, **extra, **m["args"])
-                SU.figure(ws, "umap", SP.umap_groups(*a, **kw), lambda: SP.s_umap_groups(*a, **kw), title=f"{m['name']}: {title}",
+                SU.figure(ws, "umap", SP.umap_groups(*a, **kw), lambda: SP.s_umap_groups(*a, **kw), data, title=f"{m['name']}: {title}",
                           caption=SU.map_caption(m, sd, "Cells are drawn in mixed order, so no group hides another."))
         if by not in numbers:
             with st.expander("Cells per group", icon=":material/table_rows:"):

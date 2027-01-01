@@ -39,7 +39,7 @@ class ScComposition(Module):
         col = SU.colors(ws, sd, "celltype")
         a = (share.loc[rows], col)
         kw = dict(groups=g if conds else None, title="Cell types per replicate", legend="Cell type")
-        SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), title="Cell types per replicate",
+        SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), lambda: a[0], title="Cell types per replicate",
                   caption="Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
                           "was dissected and dissociated also changes shares.")
         if test is None or not SU.can_compare(sd, "The test"):
@@ -57,7 +57,7 @@ class ScComposition(Module):
             d = d[d["value"] > 0]
         b = (d, show, two, SU.colors(ws, sd, "condition"))
         kw2 = dict(title="Share of each cell type", ylab="% of all cells", notes=SU.test_notes(test, show, "no test"), log=log)
-        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), title="Share of each cell type",
+        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, title="Share of each cell type",
                   caption="One dot per animal or embryo, line = mean. q: adjusted p-value of a moderated t-test on the shares of the replicates "
                           "(arcsine square root, as propeller).")
         t = test.copy()
@@ -73,5 +73,5 @@ class ScComposition(Module):
             st.info(f"Fewer than 10 cells in a replicate: {', '.join(rare)}. Their shares jump by chance.", icon=":material/info:")
 
 
-MODULE = ScComposition(id="sc_composition", name="Cell type shares", category="Compare conditions", description="Share of every cell type per replicate, "
-                       "WT vs KO.", icon=":material/stacked_bar_chart:", requires=("sc",), order=50, assays=("scrna",))
+MODULE = ScComposition(id="sc_composition", name="Cell type shares", category="Compare", description="Share of every cell type per replicate, "
+                       "compared between two conditions.", icon=":material/stacked_bar_chart:", requires=("sc",), order=50, assays=("scrna",))

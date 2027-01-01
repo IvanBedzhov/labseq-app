@@ -8,37 +8,62 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from labseq import autosave, suggest, ui
 from labseq import scui as SU
-from labseq import ui
 from labseq.analysis import singlecell as A
 from labseq.core import singlecell as C
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
 
-EXAMPLE = ("**Made-up data, not an experiment:** about 9,000 cells of mouse gastrula-stage embryos, 3 WT and 3 *Eomes* KO, in 3 litters. The "
-           "gene names are real, the numbers are invented, with known changes built in (fewer nascent mesoderm cells, a weaker Wnt response "
-           "and fewer cycling cells in the primitive streak). It is made on this computer; nothing is downloaded.")
 ICON = {"good": ":material/check_circle:", "care": ":material/warning:", "poor": ":material/error:"}
 FROM_NAMES = "sample_from_cell_names"
 
 
-def load_example(ws: Workspace, progress=None) -> str:
-    from labseq.analysis.sc_example import KO_GENE, example_file
+EXAMPLE = ("**Real, published data:** 14,349 cells of the ovaries of 4 young (3 months) and 4 old (9 months) mice, 10 cell types. Isola et al. 2024, *Nature "
+         "Aging*, [doi:10.1038/s43587-023-00552-5](https://doi.org/10.1038/s43587-023-00552-5), licence CC BY 4.0, from CZ CELLxGENE. Every cell of all 8 mice is "
+         "in it. To make the file smaller only the raw counts are kept, for the genes seen in at least 10 cells; the app normalises them for the plots.")
 
-    p = example_file(progress)
-    sd = C.load(C.scan(p), project="embryo", progress=progress)
-    sd.label, sd.source, sd.ko_gene = "Embryos, made-up", "Example: made-up mouse embryos, WT and Eomes KO", KO_GENE
+
+def load_example(ws: Workspace, progress=None) -> str:
+    from labseq.analysis import sc_ovary as O
+
+    sd = C.load(C.scan(O.example_file(progress)), progress=progress)
+    sd.label, sd.source = O.LABEL, O.SOURCE
     return ws.place(sd, True)[0]
 
 
 def show_checks(checks: list[A.Check], link: bool = False) -> None:
     """``link``: a way to the sample table, for the other pages, when a check asks to add something there."""
-    for level, fn in (("poor", st.error), ("care", st.warning), ("good", st.success)):
+    for level, fn in (("poor", st.error), ("care", st.warning), ("note", st.info), ("good", st.success)):
         t = [c.text for c in checks if c.level == level]
         if t:
             fn("\n".join(f"- {x}" for x in t) if len(t) > 1 else t[0], icon=ICON[level])
     if link and "sc_import" in ui.PAGES and any("'Samples & conditions'" in c.text for c in checks):
         st.page_link(ui.PAGES["sc_import"], label="Samples & conditions", icon=":material/group:")
+
+
+def design_line(sd: C.SCData) -> None:
+    """One short line for the pages that don't test genes: the full text is on the Open page."""
+    n = sum(c.level in ("care", "poor") for c in A.check_design(sd))
+    if n:
+        c = st.columns([4, 1], vertical_alignment="center")
+        c[0].caption(f":material/warning: {n} thing{'s' * (n != 1)} about the design to keep in mind when you read this page.")
+        if "sc_import" in ui.PAGES:
+            c[1].page_link(ui.PAGES["sc_import"], label="Read them", icon=":material/group:")
+
+
+def saved_comparisons(ws: Workspace) -> pd.DataFrame:
+    """One row per comparison of genes that was run."""
+    rows = []
+    for n, r in SU.store(ws, "scde").items():
+        c, s = r.comparison, r.summary()
+        rows.append({"Title": n, "Compared": f"{r.settings.target} vs {r.settings.reference}", "By": SU.name_of(c.column) if c else "Condition",
+                     "Cells": (r.cells_text or "all") if c else "all", "Tests": len(r.results), "Up": s["up"], "Down": s["down"]})
+    return pd.DataFrame(rows)
+
+
+NEXT = {"sc_umap": "Look at the UMAP", "sc_genes": "See where your gene is on", "sc_composition": "Compare how many cells of each type there are",
+        "sc_de": "Test which genes differ between two groups", "sc_scores": "Look at the cell cycle and at gene scores", "sc_results": "Read the main findings"}
 
 
 class ScImport(Module):
@@ -49,6 +74,8 @@ class ScImport(Module):
         st.info(SU.NEW, icon=":material/new_releases:")
         sd = SU.data(ws)
         if sd is None:
+            SU.gone_note(ws)
+            autosave.start_panel(ws)
             t_file, t_ex = ui.tabs(["Your .h5ad", "Example data"], key="sci_tabs")
         else:  # a new key after every opening, so that the file just opened is in front
             t_open, t_file, t_ex = ui.tabs(["Open now", "Another .h5ad", "Example data"], key=f"sci_tabs_{st.session_state.get('_sci_n', 0)}")
@@ -57,10 +84,17 @@ class ScImport(Module):
         with t_file:
             self._file(ws)
         with t_ex:
-            st.markdown(EXAMPLE)
-            if st.button("Load example data", key="sci_ex", icon=":material/play_arrow:", type="primary"):
-                ui.long_task("Making the single-cell example", load_example, ws, estimate=12)
-                self._opened()
+            with st.container(border=True):
+                st.markdown("##### Ageing mouse ovary")
+                st.markdown(EXAMPLE)
+                st.caption("The first time 35 MB are downloaded from the app's page on GitHub; afterwards it opens from this computer.")
+                if st.button("Load example data", key="sci_ex", icon=":material/play_arrow:", type="primary"):
+                    try:
+                        ui.long_task("Opening the ovary example", load_example, ws, estimate=40)
+                    except FileNotFoundError as e:
+                        ui.problem(str(e), what="The example could not be opened")
+                    else:
+                        self._opened()
 
     @staticmethod
     def _opened() -> None:
@@ -69,8 +103,13 @@ class ScImport(Module):
 
     # ----------------------------------------------------------------- a new file
     def _file(self, ws: Workspace) -> None:
-        path = ui.path_input("Single-cell file (.h5ad)", "sci_path", placeholder="/data/embryos.h5ad", drop_types=["h5ad"],
-                             help="Browse uses the file where it is; that is best for large files.")
+        most = ui.drop_limit("sci_path")
+        st.markdown("**Browse…** opens a file of any size where it is, without copying it. Use it for single-cell files.")
+        path = ui.path_input("Single-cell file (.h5ad)", "sci_path", placeholder="/data/embryos.h5ad", drop_types=["h5ad"], max_drop_mb=most,
+                             help="Browse… or a typed path uses the file where it is.")
+        st.caption(f"Dropping a file copies it first, so it is slower and needs free memory and disk space. Right now there is room for a dropped file of up "
+                   f"to about {most / 1000:,.0f} GB." if most >= 1000 else "Dropping a file copies it first, so it is slower and needs free memory and disk "
+                   f"space. Right now there is only room for a dropped file of up to about {most} MB.")
         if not path:
             return
         try:
@@ -106,14 +145,13 @@ class ScImport(Module):
             st.warning(f"One value of **{roles['sample']}** occurs in several values of **{roles['condition']}**. A replicate is one animal or "
                        "embryo and has one condition, so this is probably not the replicate column.", icon=":material/warning:")
         if not roles["sample"]:
-            st.info("Without a replicate column all plots work, but WT vs KO cannot be tested. Ask which cells come from which animal or embryo.",
+            st.info("Without a replicate column all plots work, but groups cannot be tested against each other. Ask which cells come from which animal or embryo.",
                     icon=":material/info:")
-        c = st.columns(2)
-        proj = c[0].segmented_control("What is this project about?", list(C.PROJECTS), format_func=C.PROJECTS.get, default=C.guess_project(sc.obs, roles["condition"]),
-                                      key=f"{k}_project", help="Decides which checks and which scores come first. You can change it later.")
         kc = C.guess_ko(C.text(sc.obs[roles["condition"]]).unique(), sc.slots[sc.values].genes) if roles["condition"] else ""
-        ko = c[1].text_input("Which gene is knocked out? (optional)", kc, key=f"{k}_ko", placeholder="e.g. Eomes",
-                             help="The app then checks first whether its RNA is really lost.")
+        box = st.columns(2)[0]
+        ko = box.text_input("Is a gene knocked out? (optional)", kc, key=f"{k}_ko", placeholder="e.g. Eomes",
+                            help="Only for knockouts: the Compare groups page then also checks whether its RNA is really lost.")
+        suggest.genes(f"{k}_ko", sc.slots[sc.values].genes, box=box)
         with st.expander("More: values and species", icon=":material/tune:"):
             ok = [s for s in sc.slots.values() if s.kind != "scaled" and s.maximum > 0]
             vals = st.selectbox("Values shown on the plots", [s.key for s in ok], index=[s.key for s in ok].index(sc.values),
@@ -126,7 +164,7 @@ class ScImport(Module):
             if roles["sample"] == FROM_NAMES:
                 sc.obs[FROM_NAMES] = names.to_numpy()
             try:
-                sd = ui.long_task("Opening the single-cell file", C.load, sc, roles, vals, proj or "other",
+                sd = ui.long_task("Opening the single-cell file", C.load, sc, roles, vals,
                                   estimate=5 + sum(s.shape[0] for s in sc.slots.values()) / 4000)
             except C.SingleCellError as e:
                 ui.problem(str(e), what="This file could not be opened")
@@ -142,14 +180,14 @@ class ScImport(Module):
             c[0].metric("Cells", f"{len(sc.obs):,}")
             c[1].metric("Genes", f"{len(sc.slots[sc.values].genes):,}")
             c[2].metric("Maps", len(sc.embeddings), help="UMAP, t-SNE, PCA stored in the file")
-            c[3].metric("Raw counts", "yes" if sc.counts_key else "no", help="Whole-number counts, needed for testing genes between conditions")
+            c[3].metric("Raw counts", "yes" if sc.counts_key else "no", help="Whole-number counts, needed for testing genes between groups")
             st.markdown("\n".join(f"- {s.label}" for s in sc.slots.values()))
             if sc.embeddings:
                 st.markdown("- maps: " + ", ".join(SU.map_name(k) for k in sc.embeddings))
             st.markdown("**Earlier corrections seen in the file:** " + (" ".join(sc.notes) if sc.notes else "none recorded. That does not mean "
                         "none were made; ask the facility what 'corrected' covers."))
             if not sc.counts_key:
-                st.warning("There are no raw counts in this file. Plots, cell type shares and scores work; the test of single genes (WT vs KO) "
+                st.warning("There are no raw counts in this file. Plots, cell type shares and scores work; the test of single genes between groups "
                            "does not. Ask for a file with raw counts, in a layer called 'counts' or in 'raw'.", icon=":material/warning:")
             if C.decimals(sc.slots, sc.counts_key):
                 st.warning(C.decimals(sc.slots, sc.counts_key), icon=":material/warning:")
@@ -160,20 +198,32 @@ class ScImport(Module):
 
     # ----------------------------------------------------------------- the open file
     def _loaded(self, ws: Workspace, sd: C.SCData) -> None:
-        if SU.needs(ws, new=False) is None:
+        if SU.needs(ws) is None:
             return
         st.subheader(sd.label or "The open file")
-        c = st.columns(5)
+        todo = [k for k, v in ui.workflow_done(ws).items() if not v and k in ui.PAGES and k in NEXT]
+        if todo:
+            c = st.columns([4, 1], vertical_alignment="center")
+            c[0].info(f"**Next step:** {NEXT[todo[0]]}.", icon=":material/assistant_navigation:")
+            c[1].page_link(ui.PAGES[todo[0]], label="Go", icon=":material/arrow_forward:")
+        c = st.columns(6)
         c[0].metric("Cells", f"{sd.n_cells:,}")
         c[1].metric("Genes", f"{len(sd.gene_names):,}")
         c[2].metric("Cell types", len(sd.levels("celltype")))
         c[3].metric("Replicates", len(sd.samples) or "unknown")
         c[4].metric("Raw counts", "yes" if sd.counts_key else "no")
-        if "sc_umap" in ui.PAGES:
-            st.page_link(ui.PAGES["sc_umap"], label="Next: look at the UMAP", icon=":material/arrow_forward:")
+        c[5].metric("Figures in report", len(ws.report))
+        st.caption(f"Data: {sd.source}")
         st.markdown("#### Can the conditions be compared?")
         show_checks(A.check_design(sd))
+        st.caption(f":material/info: {A.REMINDER}")
         self._samples(ws, sd)
+        t = saved_comparisons(ws)
+        if len(t):
+            st.markdown("#### Saved comparisons")
+            st.dataframe(t, hide_index=True, width="stretch")
+            if "sc_de" in ui.PAGES:
+                st.page_link(ui.PAGES["sc_de"], label="Compare groups", icon=":material/compare_arrows:")
         self._types(ws, sd)
         with st.expander("Leaked RNA (a light check)", icon=":material/water_drop:"):
             if len(sd.levels("celltype")) >= 4:
@@ -235,11 +285,12 @@ class ScImport(Module):
             C.set_samples(sd, new)
             st.toast("Saved. Results made before are kept; run them again to use the new table.")
             st.rerun()
-        c = st.columns(2)
-        pr = c[0].segmented_control("Project", list(C.PROJECTS), format_func=C.PROJECTS.get, default=sd.project, key=f"{k}_project")
-        ko = c[1].text_input("Knocked-out gene", sd.ko_gene, key=f"{k}_ko", placeholder="e.g. Eomes")
-        if (pr or sd.project, ko.strip()) != (sd.project, sd.ko_gene):
-            sd.project, sd.ko_gene = pr or sd.project, ko.strip()
+        box = st.columns(2)[0]
+        ko = box.text_input("Knocked-out gene (optional)", sd.ko_gene, key=f"{k}_ko", placeholder="e.g. Eomes", help="Only for knockouts: adds the "
+                            "check whether its RNA is lost to the Compare groups page.")
+        suggest.genes(f"{k}_ko", sd.gene_names, box=box)
+        if ko.strip() != sd.ko_gene:
+            sd.ko_gene = ko.strip()
             st.rerun()
 
     @staticmethod
@@ -248,7 +299,6 @@ class ScImport(Module):
         with st.expander("Order and colours of the cell types", icon=":material/palette:"):
             st.caption("Used in every plot and figure. Colours come from the file when it has them.")
             k = f"sci_t_{SU.dsid(ws)}_{sd.version}"
-            col = SU.colors(ws, sd, "celltype")
             n = sd.column("celltype").value_counts()
             ed = st.data_editor(pd.DataFrame({"Position": range(1, len(lv) + 1), "Cell type": lv, "Cells": [int(n[x]) for x in lv]}),
                                 key=f"{k}_order_editor", hide_index=True, disabled=["Cell type", "Cells"], width="stretch")
@@ -257,11 +307,7 @@ class ScImport(Module):
                 sd.order["celltype"] = want
                 sd.version += 1
                 st.rerun()
-            cols = st.columns(4)
-            for i, v in enumerate(lv):
-                new = cols[i % 4].color_picker(v, col[v], key=f"{k}_c{i}")
-                if new.lower() != col[v].lower():
-                    sd.colors[sd.roles["celltype"]] = {**col, v: new}
+            SU.color_editor(ws, sd, "celltype", k, 4)
 
 
 MODULE = ScImport(id="sc_import", name="Open .h5ad", category="Data", description="Open a processed single-cell file, confirm its columns and "
