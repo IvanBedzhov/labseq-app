@@ -1,6 +1,6 @@
 # What's new
 
-## Next version (in preparation)
+## 0.13.0 (January 2027)
 **Single cell, first round of improvements**
 - **Open .h5ad**: the file you opened comes first, in its own tab; another file or the example is one tab away. Before, everything about the file was shown twice.
 - The **knocked-out gene** is filled in when a condition is named after it (for example *Eomes_KO*). You can still change it.
