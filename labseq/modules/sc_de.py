@@ -127,8 +127,8 @@ class ScDE(Module):
         d = d[d["cells"] >= A.MIN_CELLS].rename(columns={"celltype": "group"}).assign(value=lambda t: t[what])
         a = (d, types, [sd.reference, sd.target], SU.colors(ws, sd, "condition"))
         kw = dict(title=name, notes=notes, ylab="% of cells with it" if what == "pct" else "Counts per million" if cpm else "Mean expression")
-        SU.figure(ws, "ko_check", SP.replicate_dots(*a, **kw), lambda: SP.s_replicate_dots(*a, **kw), lambda: d, section=SECTION, title=f"Is {name} lost?",
-                  caption=(f"One dot per replicate. Lost: at most 10 % of {sd.reference} left; reduced: at most half. A knockout often still makes RNA "
+        SU.figure(ws, "ko_check", SP.replicate_dots(*a, **kw), lambda: SP.s_replicate_dots(*a, **kw), lambda: d, section=SECTION, marks="dot = one replicate, line = mean", title=f"Is {name} lost?",
+                  how=(f"One dot per replicate. Lost: at most 10 % of {sd.reference} left; reduced: at most half. A knockout often still makes RNA "
                            "(for example when only one exon is missing), so RNA that is 'still there' does not prove that the protein is. Only the "
                            "protein, or reads over the deleted exon, can show that."))
         st.dataframe(v, hide_index=True, width="stretch", column_config={x: st.column_config.NumberColumn(format="%.2f") for x in (sd.reference, sd.target)}
@@ -260,7 +260,7 @@ class ScDE(Module):
         n = r.per_type()
         kw = dict(title="Significant genes per cell type")
         SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: S.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: n, section=SECTION,
-                  title="Changed genes per cell type", caption=f"{r.name}. Adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
+                  marks=f"bar = number of significant genes; red: higher in {s.target}, blue: lower in {s.target}", title="Changed genes per cell type", how=f"One row per cell type. Bars to the right: genes higher in {s.target}, to the left: lower. Counted are genes with adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
                   "with more cells has more power, so more changed genes does not mean a stronger effect: 'All cell types at once' has a fairer measure.")
         names = ["One cell type", "All cell types at once", "All tables"]
         one, across, tab = ui.tabs(names, key="scd_res")
@@ -304,7 +304,10 @@ class ScDE(Module):
         title = (f"{t}: " if t != A.ALL else "") + f"{s.target} vs {s.reference}"
         kw = dict(alpha=s.alpha, lfc=s.lfc_threshold, title=title, n_labels=int(nlab), labels=picks, column=col)
         fi, fs = (P.volcano, S.volcano) if kind == "Volcano" else (P.ma_plot, S.ma_plot)
-        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), lambda: res.table, section=SECTION, title=f"{kind}: {title}", select=True)
+        ev = SU.figure(ws, "de_scatter", fi(res.table, **kw), lambda: fs(res.table, **kw), lambda: res.table, section=SECTION, marks=f"dot = one gene; red: higher in {s.target}, blue: lower in {s.target}, grey: not significant; dotted lines = cut-offs", title=f"{kind}: {title}", select=True,
+                       how=("One dot per gene. The further from the middle, the bigger the change; the higher up, the clearer. " if kind == "Volcano" else
+                            "One dot per gene. Above 0: higher, below 0: lower; the further right, the more RNA. ")
+                       + f"Red: higher in {s.target}, blue: lower, both with adjusted p < {s.alpha:g} and |log2 fold change| of at least {s.lfc_threshold:g}. Click a gene to label it.")
         ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
         tb = de_table(res, notes=True)
         tb = tb.join(res.table[[x for x in ("pct_target", "pct_reference") if x in res.table]]).assign(agree=A.agree(res))
@@ -314,8 +317,8 @@ class ScDE(Module):
             a = (res.normalized, show[:8], gn, res.samples, s.factor)
             kw2 = dict(kind="Mean + points", order=[s.reference, s.target], padj=res.table["padj"].to_dict(), pair=(s.reference, s.target), log=False,
                        ylab="Normalised count")
-            SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[show[:8]].T.rename(columns=gn.to_dict()), section=SECTION, title=f"Genes in {t}" if t != A.ALL else "Genes",
-                      caption=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.") + ("" if picks else " The four clearest genes; click others in the table."))
+            SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[show[:8]].T.rename(columns=gn.to_dict()), section=SECTION, marks="dot = one replicate, line = mean, whiskers = standard error", title=f"Genes in {t}" if t != A.ALL else "Genes",
+                      how=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.") + ("" if picks else " The four clearest genes; click others in the table."))
         sig = res.significant()
         if len(sig):
             c = st.columns(2)
@@ -337,8 +340,8 @@ class ScDE(Module):
         kw = dict(title="How strongly each cell type changes", missing=why)
         col = SU.colors(ws, sd, "celltype")
         table = d.assign(changed_genes=[len(r.results[t].significant()) for t in d.index]).sort_values("change", ascending=False)
-        SU.figure(ws, "de_strength", SP.type_change(d, col, **kw), lambda: SP.s_type_change(d, col, **kw), lambda: table, section=SECTION, title="How strongly each cell type changes",
-                  caption=f"Typical log2 fold change over the same {n:,} genes in every type, after subtracting what the spread between replicates makes by chance. Unlike "
+        SU.figure(ws, "de_strength", SP.type_change(d, col, **kw), lambda: SP.s_type_change(d, col, **kw), lambda: table, section=SECTION, marks="dot = typical change of the cell type, grey line = range when one replicate is left out", title="How strongly each cell type changes",
+                  how=f"The further right, the more this cell type changes. Typical log2 fold change over the same {n:,} genes in every type, after subtracting what the spread between replicates makes by chance. Unlike "
                           "the number of significant genes it does not grow with the number of cells. 0: no more than chance. Lines: the range when one replicate is left "
                           "out; types whose lines overlap should not be ranked. A measure made for this app, for ordering, not a test.")
 
@@ -392,8 +395,8 @@ class ScDE(Module):
         m = m.assign(**{f"{t} (not tested)": np.nan for t in r.skipped})
         star = q.reindex(index=m.index, columns=m.columns).map(lambda v: "*" if v < s.alpha else "")
         kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m[types].notna().all().all()) and not r.skipped and len(m) > 2)
-        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, title="Fold changes across cell types",
-                  caption=f"Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
+        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, marks=f"red: higher in {s.target}, blue: lower; * adjusted p < {s.alpha:g}; empty = too few reads to test", title="Fold changes across cell types",
+                  how=f"One row per gene, one column per cell type. Red: higher in {s.target}, blue: lower. Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
                           "have little power.")
         self._gene_table(r)
         only = [t for t in types if n[t] == 1 and sd.ko_gene and str(sig[t]["gene_name"].iloc[0]).upper() == sd.ko_gene.upper()]

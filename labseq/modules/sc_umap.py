@@ -52,12 +52,12 @@ class ScUmap(Module):
                 a = (xy[ok], v[ok])
                 kw = dict(title=title, bar=by, center=bool((v[ok] < 0).any()), **extra, **sc, **m["args"])
                 SU.figure(ws, "umap", SP.umap_values(*a, **kw), lambda: SP.s_umap_values(*a, **kw), data, title=f"{m['name']}: {title}",
-                          caption=SU.map_caption(m, sd))
+                          how=SU.map_how(m, sd, f"the value of {title}"))
             else:
                 a = (xy, sd.column(by).to_numpy()[ix], SU.colors(ws, sd, by))
                 kw = dict(title=title, legend=title, highlight=pick, names_on=names_on, **extra, **m["args"])
                 SU.figure(ws, "umap", SP.umap_groups(*a, **kw), lambda: SP.s_umap_groups(*a, **kw), data, title=f"{m['name']}: {title}",
-                          caption=SU.map_caption(m, sd, "Cells are drawn in mixed order, so no group hides another."))
+                          how=SU.map_how(m, sd, f"its {title[:1].lower() + title[1:]}", "Cells are drawn in mixed order, so no group hides another."))
         if by not in numbers:
             with st.expander("Cells per group", icon=":material/table_rows:"):
                 col = sd.column(by)[mask]

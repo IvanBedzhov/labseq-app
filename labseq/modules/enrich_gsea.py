@@ -14,7 +14,7 @@ from labseq.analysis.enrichment import gsea_prerank
 from labseq.analysis.genelists import match_genes
 from labseq.core.registry import Module
 from labseq.core.workspace import Workspace
-from labseq.modules.enrich_ora import fold_changes, gene_key
+from labseq.modules.enrich_ora import fold_changes, gene_key, words
 
 SECTION = "Gene sets & pathways"
 GSEA_PLOTS = ["Bar plot (NES)", "Dot plot", "Enrichment plot", "Ridge plot", "Enrichment map (network)",
@@ -96,7 +96,9 @@ class EnrichGSEA(Module):
                 n = len(r.ranking)
                 ui.figure(ws, f"{p}_pick_{k}_{ui.slug('_'.join(avail))[:40]}",
                           P.gsea_curves(curves, n, stats, r.ranking), lambda: S.gsea_curves(curves, n, stats, r.ranking),
-                          section=SECTION, title=f"GSEA: {', '.join(avail)[:80]}")
+                          section=SECTION, title=f"GSEA: {', '.join(avail)[:80]}",
+                          **words(kind, "All tested genes are sorted from higher to lower. The line climbs at every gene of the set (small ticks) and falls in between: a "
+                                "peak at the left means the set is up as a whole, a valley at the right that it is down."))
             ui.term_genes_editor(ws, f"{p}_te_{k}", [x for x in picks if x in sets], sets, res.table["gene_name"])
         tbl = t.set_index("term")
         cols = [c for c in ("NES", "fdr", "pvalue", "size", "tag_pct", "leading_edge") if c in tbl.columns]
@@ -111,11 +113,14 @@ class EnrichGSEA(Module):
         if plot.startswith("Bar"):
             ui.figure(ws, f"{p}_{k}", P.gsea_bar(t, top, name, fdr=cut),
                       lambda: S.gsea_bar(t, top, name, fdr=cut),
-                      section=SECTION, title=f"GSEA: {name}")
+                      section=SECTION, title=f"GSEA: {name}",
+                      **words(kind, f"One bar per gene set. To the right: the set is higher in {res.settings.target} as a whole, to the left: lower. The length is the "
+                                    "strength, comparable between sets of different size. Pale bars are not significant."))
         elif plot == "Dot plot":
             ui.figure(ws, f"{p}_dot_{k}", P.gsea_dotplot(t, top, name), lambda: S.gsea_dotplot(t, top, name),
                       section=SECTION, title=f"GSEA dot plot: {name}",
-                      caption="Dot size = leading-edge genes; colour = FDR.")
+                      **words(kind, f"One dot per gene set. To the right: higher in {res.settings.target} as a whole, to the left: lower. The bigger the dot, the more genes "
+                                    "drive it (leading edge); the colour shows how clear it is (FDR).", "Dot size = leading-edge genes; colour = FDR."))
         elif plot == "Enrichment plot":
             avail = [x for x in t["term"] if x in r.curves]
             terms = st.multiselect("Gene sets (several are overlaid)", avail, default=avail[:1],
@@ -130,7 +135,9 @@ class EnrichGSEA(Module):
             n = len(r.ranking)
             ui.figure(ws, f"{p}_curve_{k}_{ui.slug('_'.join(terms))[:50]}",
                       P.gsea_curves(curves, n, stats, ranking), lambda: S.gsea_curves(curves, n, stats, ranking),
-                      section=SECTION, title=f"GSEA: {', '.join(terms)[:80]}")
+                      section=SECTION, title=f"GSEA: {', '.join(terms)[:80]}",
+                      **words(kind, "All tested genes are sorted from higher to lower. The line climbs at every gene of the set (small ticks) and falls in between: a "
+                                "peak at the left means the set is up as a whole, a valley at the right that it is down."))
         elif plot.startswith("Ridge"):
             c = st.columns(2)
             what = c[0].segmented_control("Values", ["log2 fold change", "Ranking metric"],
@@ -144,8 +151,8 @@ class EnrichGSEA(Module):
             ui.figure(ws, f"{p}_ridge_{k}", P.gsea_ridge(t, vals, top, core_only=core, sets=sets, xlabel=xl),
                       lambda: S.gsea_ridge(t, vals, top, core_only=core, sets=sets, xlabel=xl),
                       section=SECTION, title=f"GSEA ridge plot: {name}",
-                      caption="Distribution of the fold changes (or ranking metric) of each gene set's genes: a "
-                              "set shifted to the right goes up as a whole.")
+                      **words(kind, *["Distribution of the fold changes (or ranking metric) of each gene set's genes: a "
+                                      "set shifted to the right goes up as a whole."] * 2))
         elif plot == "Leading-edge overlap":
             sig = t.sort_values("fdr").head(max(top * 2, 4))
             genes = T.term_genes(sig)
@@ -161,9 +168,9 @@ class EnrichGSEA(Module):
                       lambda: S.module_heatmap(lab, "Leading-edge overlap", False, "Jaccard", text=shared,
                                                cluster_rows=True, cluster_cols=True),
                       section=SECTION, title=f"Leading-edge overlap: {name}",
-                      caption="How much the leading edges (core genes) of the top gene sets overlap. Colour: "
-                              "Jaccard index (0-1); numbers in the cells: shared genes. Sets driven by the same "
-                              "genes form blocks.")
+                      **words(kind, *["How much the leading edges (core genes) of the top gene sets overlap. Colour: "
+                                      "Jaccard index (0-1); numbers in the cells: shared genes. Sets driven by the same "
+                                      "genes form blocks."] * 2))
         elif plot.startswith("Compare"):
             lib = name.split(" · ", 1)[1] if " · " in name else ""
             others = {n.split(" · ")[0]: x.table for n, x in ws.store(kind).items()
@@ -177,8 +184,7 @@ class EnrichGSEA(Module):
             if len(tabs_) >= 1:
                 ui.figure(ws, f"{p}_cmp_{k}_{len(tabs_)}", P.nes_compare(tabs_, top, fdr=cut),
                           lambda: S.nes_compare(tabs_, top, fdr=cut), section=SECTION, title=f"NES across comparisons: {lib}",
-                          caption="Gene sets among the top up / down of any chosen comparison. Colour: NES; size: "
-                                  "-log10 FDR.")
+                          **words(kind, *["Gene sets among the top up / down of any chosen comparison. Colour: NES; size: -log10 FDR."] * 2))
         elif plot.startswith("Enrichment map"):
             thr = st.slider("Link terms sharing at least (Jaccard)", 0.05, 0.8, 0.2, 0.05, key=f"{p}_thr_{k}")
             sig = t[t["fdr"] < cut].sort_values("fdr").head(top * 3)
@@ -198,8 +204,8 @@ class EnrichGSEA(Module):
             ui.figure(ws, f"{p}_emap_{k}", P.term_network(sig, sim, pos, thr, "NES", name),
                       lambda: S.term_network(sig, sim, pos, thr, "NES", name), section=SECTION,
                       title=f"GSEA enrichment map: {name}",
-                      caption="Colour = NES (up red, down blue with the default colours); size = gene set size; "
-                              "lines join sets with shared leading-edge genes.")
+                      **words(kind, *["Colour = NES (up red, down blue with the default colours); size = gene set size; "
+                                      "lines join sets with shared leading-edge genes."] * 2))
         elif plot == "Leading-edge heatmap":
             term = st.selectbox("Gene set", list(t["term"]), key=f"{p}_le_{k}")
             row = t[t["term"] == term].iloc[0]
@@ -218,7 +224,8 @@ class EnrichGSEA(Module):
             ann = [res.settings.factor]
             title = f"Leading edge: {P._short(term, 60)}"
             ui.figure(ws, f"{p}_leheat_{k}_{ui.slug(term)[:40]}", P.heatmap(hm, res.samples, ann, title),
-                      lambda: S.heatmap(hm, res.samples, ann, title), section=SECTION, title=title)
+                      lambda: S.heatmap(hm, res.samples, ann, title), section=SECTION, title=title,
+                      **words(kind, "One row per core gene of the set, one column per replicate. Colour: above or below the gene's own average."))
             if st.button("Save leading-edge genes as a gene list", key=f"{p}_le_save_{k}",
                          icon=":material/bookmark_add:"):
                 used = ui.save_gene_list(ws, f"Leading edge {term[:40]}", ids, "GSEA")
@@ -231,7 +238,7 @@ class EnrichGSEA(Module):
             m = m.rename(columns=lambda g: case.get(str(g).upper(), g))
             ui.figure(ws, f"{p}_heat_{k}", P.gene_concept_heatmap(m, name), lambda: S.gene_concept_heatmap(m, name),
                       section=SECTION, title=f"GSEA genes in terms: {name}",
-                      caption="Leading-edge genes of the top gene sets, coloured by log2 fold change.")
+                      **words(kind, *["Leading-edge genes of the top gene sets, coloured by log2 fold change."] * 2))
 
 
 MODULE = EnrichGSEA(

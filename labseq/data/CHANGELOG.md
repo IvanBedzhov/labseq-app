@@ -12,6 +12,10 @@
 
 **Single cell, general functions**
 - **Compare groups** replaces *WT vs KO*: any two groups of any column (conditions, cell types, clusters, ages), in all cells or in the ones you choose. Comparisons are kept in a list with your titles. Groups of cells from the same animals are compared within each animal. *Is the gene lost?* appears only when you name a knocked-out gene.
+- **All cell types at once**: the same comparison in every cell type, in one ranking, one heatmap and one table. The ranking uses a measure that does not grow with the number of cells; types with too few animals or cells are shown as *not tested*.
+- **Pathways**: GO and GSEA in one click from a finished comparison. The background is the genes tested there.
+- **Type a few letters and pick the gene from a list**, in every box for a gene. Case does not matter; names that start with the letters come first.
+- **How to read this**: a line under every plot says what each dot, bar, line, size and colour means. The short version is written into the plot, also in the download.
 - **Choose cells** works with every column, with numbers and with several genes at once, and now also holds for the markers and the comparisons.
 - **Genes**: one page for one gene (maps, cells that have it, violins), and a new **heatmap** per cell, as average or as percent of cells.
 - **Cell types & markers**: markers of any column, cut-offs, a heatmap, and the full ranked list as a download.
@@ -19,6 +23,8 @@
 - Fixed: with a separate colour scale for each map the **colour bars overlapped** and numbers were cut off. Each bar now stands beside its own map, and one scale for all maps is the normal setting.
 - The **example is now real, published data**: ageing mouse ovary, 14,349 cells of 4 young and 4 old mice (Isola et al. 2024, Nature Aging), 35 MB to download. The simulated embryos are gone; a session saved with them still opens and says so.
 - **No limit on the file size.** *File…* opens a file of any size where it is. Dropping it copies it first, which needs free memory and disk space; the page says so.
+- Fixed: the gene box could look empty after a change of page although its gene was still shown.
+- Downloaded GO and GSEA dot plots and enrichment maps (bulk too) now have a legend for the dot size.
 - Tidier: the overview is part of the *Open* page; *Transposable elements* and *Integrate* are only in the bulk menu; notes appear once; the *Project* choice is gone; gene IDs are only in the downloads; *Preview at print size* is in the palette menu of each plot.
 
 **Single cell, tried on two published mouse datasets** (ageing ovary, 4 young and 4 old mice; *Col7a1* knockout skin, 2 WT and 2 KO)

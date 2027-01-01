@@ -40,7 +40,7 @@ class ScComposition(Module):
         a = (share.loc[rows], col)
         kw = dict(groups=g if conds else None, title="Cell types per replicate", legend="Cell type")
         SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), lambda: a[0], title="Cell types per replicate",
-                  caption="Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
+                  how="One bar per replicate, all its cells = 100 %. The height of a colour is the share of that cell type. Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
                           "was dissected and dissociated also changes shares.")
         if test is None or not SU.can_compare(sd, "The test"):
             return
@@ -57,8 +57,8 @@ class ScComposition(Module):
             d = d[d["value"] > 0]
         b = (d, show, two, SU.colors(ws, sd, "condition"))
         kw2 = dict(title="Share of each cell type", ylab="% of all cells", notes=SU.test_notes(test, show, "no test"), log=log)
-        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, title="Share of each cell type",
-                  caption="One dot per animal or embryo, line = mean. q: adjusted p-value of a moderated t-test on the shares of the replicates "
+        SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, marks="dot = one replicate, line = mean, q = adjusted p-value", title="Share of each cell type",
+                  how="One dot per animal or embryo, line = mean. Small q: the share differs between the conditions. q: adjusted p-value of a moderated t-test on the shares of the replicates "
                           "(arcsine square root, as propeller).")
         t = test.copy()
         t.insert(0, "cells", cells.loc[[s for s in cells.index if g[s] in two]].sum())

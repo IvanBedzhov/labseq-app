@@ -27,6 +27,30 @@ SCALES = {"purple": ["#dcdfe3", "#c9b8dc", "#9e6fbf", "#6a2c91", "#2d0a4e"], "re
           "blue": ["#dcdfe3", "#a9cbe3", "#4a90c4", "#0b559f", "#052b5c"]}
 
 
+def note(fig: go.Figure, text: str, narrow: bool = False) -> go.Figure:
+    """One small line under the title that says what the marks of a plot mean (dots, lines, stars), where no legend can."""
+    import textwrap
+
+    lines = textwrap.wrap(text, 62 if narrow else 140)
+    t = fig.layout.title.text or ""
+    fig.update_layout(title=dict(text=t or " ", x=0, xanchor="left", subtitle=dict(text="<br>".join(lines), font=dict(size=ST.get().font_size * 0.9, color="#808080"))),
+                      margin_t=(fig.layout.margin.t or 50) + 16 * len(lines) + (0 if t else 14))
+    if fig.layout.height:
+        fig.update_layout(height=fig.layout.height + 16 * len(lines))
+    return fig
+
+
+def s_note(fig, text: str):
+    """The same line in the exported figure, below everything else."""
+    import textwrap
+
+    box, (w, h) = fig.get_tightbbox(fig.canvas.get_renderer()), fig.get_size_inches()
+    size = S._label_fs() * 0.9
+    fig.text(box.x0 / w, (box.y0 - 0.08) / h, "\n".join(textwrap.wrap(text, max(30, int((box.x1 - box.x0) * 72 / (size * 0.5))))), fontsize=size, color="#666666",
+             ha="left", va="top")
+    return fig
+
+
 def cell_colors(levels: list[str], have: dict[str, str] | None = None) -> dict[str, str]:
     """A colour for each level: the given ones (from the file or picked), the others from :data:`CELL_COLORS`."""
     have = have or {}
@@ -230,10 +254,10 @@ def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str 
         x=x.ravel(), y=y.ravel(), mode="markers", showlegend=False,
         customdata=np.column_stack([np.tile(g, len(t)), np.repeat(t, len(g)), v.round(2).astype(str), p.round(1).astype(str)]),
         hovertemplate="%{customdata[0]} in %{customdata[1]}<br>mean %{customdata[2]}<br>%{customdata[3]} % of cells<extra></extra>",
-        marker=dict(size=_dot_px(p), color=v, cmin=lo, cmax=hi, colorscale=_colorscale(scale, center),
+        marker=dict(size=_dot_px(p, LEGEND_PX), color=v, cmin=lo, cmax=hi, colorscale=_colorscale(scale, center),
                     line=dict(width=0.5, color=ST.faint()), colorbar=dict(title=bar, thickness=14, len=0.55, y=1, yanchor="top"))))
     for q in (20, 50, 100):
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{q} %", marker=dict(size=float(_dot_px(np.array([q]))[0]),
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{q} %", marker=dict(size=float(_dot_px(np.array([q]), LEGEND_PX)[0]),
                                                                                               color="#8a8f98")))
     across, down = (t, g) if tall else (g, t)
     fig = _layout(fig, title, height=max(330, (24 if tall else 34) * len(down) + 170))
@@ -248,6 +272,9 @@ def dotplot(mean: pd.DataFrame, pct: pd.DataFrame, *, title: str = "", bar: str 
 def _genes_on_rows(mean: pd.DataFrame) -> bool:
     """More than 16 genes would crowd the x axis."""
     return mean.shape[1] > max(16, mean.shape[0])
+
+
+LEGEND_PX = 16.0  # plotly draws no legend dot larger than this, so a larger 100 % dot would make the legend wrong
 
 
 def _dot_px(p: np.ndarray, full: float = 22.0) -> np.ndarray:
@@ -301,8 +328,6 @@ def violin(cells: pd.DataFrame, reps: pd.DataFrame, groups: list[str], conds: li
     fig.update_xaxes(tickvals=list(range(len(groups))), ticktext=groups, range=[-0.6, len(groups) - 0.4],
                      tickangle=-50 if len(groups) > 10 else -35 if len(groups) > 5 else 0, ticklabeloverflow="allow")
     fig.update_yaxes(title=ylab, rangemode="tozero")
-    fig.add_annotation(text="dot = mean of one replicate", x=1, y=1.0, xref="paper", yref="paper", showarrow=False, xanchor="right",
-                       yanchor="bottom", font=dict(size=ST.get().font_size * 0.8, color=ST.faint()))
     return fig
 
 
@@ -479,7 +504,7 @@ def _s_axes(panels, xy, title, axes, numbers):
         if k >= len(panels):
             a.axis("off")
             continue
-        a.set(xlim=(lo[0], hi[0]), ylim=(lo[1], hi[1]), xlabel=axes[0])
+        a.set(xlim=(lo[0], hi[0]), ylim=(lo[1], hi[1]), xlabel=axes[0] if k + nc >= len(panels) else "")
         a.set_aspect("equal", adjustable="box")
         if k % nc == 0:
             a.set_ylabel(axes[1])
