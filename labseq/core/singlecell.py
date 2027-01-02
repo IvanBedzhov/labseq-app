@@ -103,6 +103,7 @@ class SCData:
     barcodes: pd.Series | None = None
     variance: np.ndarray | None = None  # share of variance of each PC, when the file has it
     ko_gene: str = ""  # the gene that is knocked out, if the user named it
+    own_groups: bool = False  # no condition in the file: every sample is its own group
     version: int = 0  # counts up when samples, roles or conditions change (saved calculations are then done again)
 
     # ----------------------------------------------------------------- cells
@@ -128,6 +129,8 @@ class SCData:
     def column(self, role: str) -> pd.Series | None:
         """Text values of a role (celltype, condition, sample) or of any obs column, one per cell ('' = missing)."""
         if role == "condition" and "sample" in self.roles and self.roles.get("sample") and "group" in self.samples:
+            if not self.groups().ne("").any():
+                return None  # the sample table has no condition yet: the same as a file without one
             s = self.column("sample")
             return s.map(self.samples["group"].astype(str)).fillna("")
         col = self.roles.get(role, role) if role in ROLES else role
@@ -665,7 +668,7 @@ def restore(sd: SCData) -> None:
     p = Path(sd.path)
     if not p.exists():
         raise SingleCellError(f"The .h5ad file is no longer at {p}. Projects keep the results, but the cells are read from your "
-                              "file: put it back there, or open it again on the Open .h5ad page.")
+                              "file: put it back there, or open it again on the Open data page.")
     import h5py
 
     with h5py.File(p, "r") as f:
@@ -734,12 +737,33 @@ def sample_table(sd: SCData) -> pd.DataFrame:
         t = pd.DataFrame({"s": s, "v": text(sd.obs[c]).reindex(s.index)}).drop_duplicates()
         if not t["s"].duplicated().any():
             cols[c] = t.set_index("s")["v"].reindex(order)
-    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
+    if ccol is not None and ccol == sd.roles.get("sample"):  # one sample per condition, told apart by the same column
+        out["group"] = order
+    else:
+        out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
     out["cells"] = s.value_counts().reindex(order).to_numpy()
     for c, v in cols.items():
         if c not in out:
             out[c] = v.to_numpy()
     return out
+
+
+def samples_as_groups(sd: SCData) -> None:
+    """Every sample becomes its own group, to compare samples with each other when the file has no condition."""
+    t = sd.samples.copy()
+    t["group"] = list(t.index.astype(str))
+    set_samples(sd, t)
+
+
+WHOLE = "sample_from_groups"
+
+
+def groups_as_samples(sd: SCData) -> None:
+    """A file without a replicate column: the cells of each condition (or all cells) count as one sample."""
+    c = sd.column("condition")
+    sd.obs[WHOLE] = c.replace("", pd.NA).to_numpy() if c is not None else "all cells"
+    sd.roles["sample"] = WHOLE
+    set_samples(sd)
 
 
 def is_code(c: str) -> bool:
@@ -789,6 +813,10 @@ def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
     """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     sd.version += 1
     sd.samples = sample_table(sd) if table is None else table
+    if table is None and len(sd.samples) == 2 and not (sd.samples["group"].astype(str) != "").any():
+        sd.samples["group"] = list(sd.samples.index.astype(str))  # two samples and no condition: the samples are what there is to compare
+    g = sd.samples["group"].astype(str) if "group" in sd.samples else pd.Series(dtype=str)
+    sd.own_groups = len(g) > 1 and (g == g.index.astype(str)).all()
     if "group" in sd.samples:
         lv = [x for x in dict.fromkeys(sd.samples["group"].astype(str)) if x]
     else:

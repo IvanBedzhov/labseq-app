@@ -306,7 +306,7 @@ div.st-key-assay_pick button { flex: 1 1 8.5rem; }
                             format_func=lambda k: ":material/science: Bulk" if k == "bulk" else
                             ":material/scatter_plot: Single cell",
                             on_change=_on_kind, help="Bulk: RNA-seq, ChIP-seq, CUT&RUN, ATAC-seq, DNA methylation. Single "
-                            "cell: scRNA-seq from a processed .h5ad (scATAC-seq and multiome are planned).")
+                            "cell: scRNA-seq from an analysed .h5ad or Seurat file, or 10x and BD Rhapsody counts (scATAC-seq and multiome are planned).")
     with r0[1]:
         appearance()
     changed = assay_switch(ws)

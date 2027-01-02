@@ -59,7 +59,7 @@ class ScComposition(Module):
         kw2 = dict(title="Share of each cell type", ylab="% of all cells", notes=SU.test_notes(test, show, "no test"), log=log)
         SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, marks="dot = one replicate, line = mean, q = adjusted p-value", title="Share of each cell type",
                   how="One dot per animal or embryo, line = mean. Small q: the share differs between the conditions. q: adjusted p-value of a moderated t-test on the shares of the replicates "
-                          "(arcsine square root, as propeller).")
+                          "(arcsine square root, as propeller). 'not tested': one sample in a group; a share can then differ only because of how that tissue was dissected.")
         t = test.copy()
         t.insert(0, "cells", cells.loc[[s for s in cells.index if g[s] in two]].sum())
         st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {

@@ -10,6 +10,7 @@ import streamlit as st
 
 from labseq import codegen, trust, ui
 from labseq import plots as P
+from labseq import sc_compare_plots as CP
 from labseq import sc_plots as SP
 from labseq import scui as SU
 from labseq import static_plots as S
@@ -43,7 +44,7 @@ def run_and_store(ws: Workspace, sd, s: DESettings, cmp: A.Comparison, title: st
     what = f"{SU.name_of(cmp.column).lower()} {cmp.target} against {cmp.reference}"
     r.log = [f"Compared: {what}." + (f" Only these cells: {text}." if text else ""),
              f"Raw counts were added up per {'cell type and ' if cmp.per_type else ''}replicate; at least {cmp.min_cells} cells each.",
-             f"{len(r.results)} test{'s' * (len(r.results) != 1)} done, {len(r.skipped)} left out."]
+             f"{len(r.results)} " + ("without a test (one sample in a group)" if r.untested else f"test{'s' * (len(r.results) != 1)} done") + f", {len(r.skipped)} left out."]
     ws.put(ws.chrom_kind("scde", SU.dsid(ws)), name, r, settings={
         "title": title.strip(), "compare_by": cmp.column, "group_1": cmp.group1, "group_2": cmp.group2, "each_cell_type": cmp.per_type,
         "celltypes": cmp.celltypes, "cell_filter": cmp.cells, "min_cells": cmp.min_cells})
@@ -80,13 +81,17 @@ def table_config(r: A.PseudobulkResult) -> dict:
                   "agree": st.column_config.CheckboxColumn("replicates apart", help=apart), "replicates_agree": st.column_config.CheckboxColumn("replicates apart", help=apart)}
 
 
+UNTESTED_DROP = ("pvalue", "padj", "lfcSE", "stat", "agree", "replicates_agree", "log2FoldChange_shrunk", "note")
+
+
 def counts_of(ws: Workspace, sd, r: A.PseudobulkResult, t: str) -> pd.DataFrame:
     """The added-up counts a result was made of (for the code window)."""
     c = A.add_up(sd, r.comparison).counts[t] if r.comparison is not None else SU.pseudobulk(ws, sd).counts[t]
     return c[list(r.results[t].samples.index)]
 
 
-VIEWS = ["Volcano", "MA plot", "Heatmap", "Genes"]
+VIEWS = ["Volcano", "MA plot", "Heatmap", "Genes", "Diagnostics"]
+VIEWS_ONE = ["Fold changes", "Percent of cells", "Ranked genes", "Genes"]  # one sample in a group
 
 
 class ScDE(Module):
@@ -144,11 +149,17 @@ class ScDE(Module):
                     "counts (a layer called 'counts', or 'raw'). Plots, cell type shares and scores work without them.")
             return
         if not SU.has_samples(sd):
-            ui.note("A test needs replicates: the file does not say which animal or embryo each cell comes from. Cells of one animal are not "
-                    "independent, so testing them against each other, or splitting them into random groups, would call thousands of genes by chance. "
-                    "Pick or make the replicate column on the Open .h5ad page. The Cell types & markers page ranks genes without a test.")
+            ui.note("The file does not say which animal or embryo each cell comes from. Cells of one animal are not independent, so testing them against "
+                    "each other, or splitting them into random groups, would call thousands of genes by chance. Pick or make the replicate column on the "
+                    "Open data page. The Cell types & markers page ranks genes without a test.")
             if "sc_import" in ui.PAGES:
                 st.page_link(ui.PAGES["sc_import"], label="Samples & conditions", icon=":material/group:")
+            c = st.columns([3, 1], vertical_alignment="center")
+            one = "each condition" if sd.column("condition") is not None else "the whole file"
+            c[0].write(f"Is {one} a single sample? Then groups can be compared by fold changes, without p-values.")
+            if c[1].button("Use as one sample", key="scd_whole", width="stretch", icon=":material/group:"):
+                C.groups_as_samples(sd)
+                st.rerun()
             return
         if C.decimals(sd.slots, sd.counts_key):
             st.warning(C.decimals(sd.slots, sd.counts_key), icon=":material/warning:")
@@ -199,7 +210,10 @@ class ScDE(Module):
         side = np.where(mask, cmp.labels(sd), -1)
         inside = cmp.within(sd)
         covs: list[str] = []
-        if inside:
+        both = pd.Series(side[side >= 0]).groupby(sd.column("sample").to_numpy()[side >= 0]).nunique().gt(1).sum() if inside else 0
+        if inside and both < 2:
+            st.warning(f"{cmp.target} and {cmp.reference} are cells of one sample. {A.ONE_SAMPLE}", icon=":material/warning:")
+        elif inside:
             st.info(f"{cmp.target} and {cmp.reference} occur in the same animals, so they are compared within each replicate (as pairs).", icon=":material/link:")
             st.caption("If these groups were made from the gene expression itself (cell types, clusters), the genes that define them always differ and their "
                        "p-values are too small. Use them to rank genes, not as proof.")
@@ -210,9 +224,8 @@ class ScDE(Module):
             checks = A.check_design(d)
             show_checks([x for x in checks if x.level != "good"], link=True)
             st.caption(f":material/info: {A.REMINDER}")
-            if any("nothing can be tested" in x.text for x in checks):
-                return
-            cov = [x for x in d.samples if x not in ("group", "cells", "condition" if by == "condition" else "") and 1 < d.samples[x].astype(str).nunique() < len(d.samples)]
+            alone = d.samples["group"].astype(str).value_counts().reindex([cmp.target, cmp.reference]).fillna(0).min() < 2
+            cov = [] if alone else [x for x in d.samples if x not in ("group", "cells", "condition" if by == "condition" else "") and 1 < d.samples[x].astype(str).nunique() < len(d.samples)]
             covs = st.multiselect("Account for", cov, key="scd_cov", help="For example the litter: the groups are then compared within litters. Each one "
                                   "costs replicates, so with 3 against 3 only add what matters.") if cov else []
         if rules.get("genes"):
@@ -249,6 +262,8 @@ class ScDE(Module):
 
     def _results(self, ws, sd, r: A.PseudobulkResult) -> None:
         s = r.settings
+        if r.untested:
+            st.warning(f"**Not tested: one sample in a group.** {A.ONE_SAMPLE}", icon=":material/looks_one:")
         text = f"Group 1 (positive fold change): **{s.target}**. Group 2: **{s.reference}**."
         if r.cells_text:
             text += f" Only these cells: {r.cells_text}."
@@ -262,7 +277,8 @@ class ScDE(Module):
             return
         n = r.per_type()
         kw = dict(title="Significant genes per cell type")
-        SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: S.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: n, section=SECTION,
+        if not r.untested:
+            SU.figure(ws, "de_n", P.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: S.de_summary(n[["up", "down"]][::-1], untested=list(r.skipped), **kw), lambda: n, section=SECTION,
                   marks=f"bar = number of significant genes; red: higher in {s.target}, blue: lower in {s.target}", title="Changed genes per cell type", how=f"One row per cell type. Bars to the right: genes higher in {s.target}, to the left: lower. Counted are genes with adjusted p < {s.alpha:g} and |log2 fold change| at least {s.lfc_threshold:g}. A type "
                   "with more cells has more power, so more changed genes does not mean a stronger effect: 'All cell types at once' has a fairer measure.")
         names = ["One cell type", "All cell types at once", "All tables"]
@@ -273,16 +289,23 @@ class ScDE(Module):
             self._across(ws, sd, r)
         with tab:
             t = r.long()
-            sig = t[(t["padj"] < s.alpha) & (t["log2FoldChange"].abs() >= s.lfc_threshold)].sort_values(["celltype", "pvalue"])
-            st.dataframe(sig.drop(columns="gene_id"), hide_index=True, width="stretch", column_config=table_config(r))
-            st.caption("The significant genes of all cell types; the download has every tested gene, with its ID.")
+            if r.untested:
+                sig = pd.concat([A.largest(x).assign(celltype=k) for k, x in r.results.items()])[["celltype", "gene_name", "log2FoldChange", "baseMean", "pct_target", "pct_reference"]]
+                st.dataframe(sig, hide_index=True, width="stretch", column_config=table_config(r))
+                st.caption(f"Not tested. The genes with |log2 fold change| of at least {s.lfc_threshold:g}, seen in at least {A.MIN_PCT:g} % of the cells of one group; the download has every gene, with its ID.")
+                t = t.drop(columns=[x for x in UNTESTED_DROP if x in t])
+            else:
+                sig = t[(t["padj"] < s.alpha) & (t["log2FoldChange"].abs() >= s.lfc_threshold)].sort_values(["celltype", "pvalue"])
+                st.dataframe(sig.drop(columns="gene_id"), hide_index=True, width="stretch", column_config=table_config(r))
+                st.caption("The significant genes of all cell types; the download has every tested gene, with its ID.")
             ui.table_download(t, f"{r.name} all cell types", "scd_all", index=False)
 
     def _one(self, ws, sd, r) -> None:
-        from labseq.modules.rnaseq_de import de_table
-
         types = list(r.results)
-        best = int(np.argmax([sum(x.summary()[k] for k in ("up", "down")) for x in r.results.values()]))
+        if r.untested:
+            best = int(np.argmax([sum((x.diagnostics or {}).get("cells", {}).values()) for x in r.results.values()]))
+        else:
+            best = int(np.argmax([sum(x.summary()[k] for k in ("up", "down")) for x in r.results.values()]))
         t = st.selectbox("Cell type", types, index=best, key=f"scd_type_{ui.slug(r.name)}") if len(types) > 1 else types[0]
         res = r.results[t]
         s, key = res.settings, ui.slug(f"{r.name}_{t}")
@@ -295,20 +318,62 @@ class ScDE(Module):
             for box, view, icon in zip(c, sc_pathways.VIEWS, (":material/hub:", ":material/stacked_line_chart:"), strict=False):
                 if box.button(view, key=f"scd_go_{ui.slug(view)}", icon=icon, width="stretch", help="Opens the Pathways page with these genes."):
                     sc_pathways.open_for(r.name, t, view)
-        ui.analysis_code(f"scd_{key}", lambda: codegen.deseq(res, counts_of(ws, sd, r, t)))
+        ui.analysis_code(f"scd_{key}", lambda: (codegen.fold_changes if r.untested else codegen.deseq)(res, counts_of(ws, sd, r, t)))
         tk = f"scd_tbl_{key}"
         picks = ui.table_picks(tk)
-        view = st.segmented_control("Show", VIEWS, default=VIEWS[0], key="scd_view") or VIEWS[0]
+        views = VIEWS_ONE if r.untested else VIEWS
+        view = st.segmented_control("Show", views, default=views[0], key="scd_view_one" if r.untested else "scd_view") or views[0]
         title = (f"{t}: " if t != A.ALL else "") + f"{s.target} vs {s.reference}"
         if view in ("Volcano", "MA plot"):
             self._scatter(ws, res, view, title, picks, tk)
+        elif view in VIEWS_ONE[:3]:
+            self._untested(ws, res, view, title, picks)
         elif view == "Heatmap":
             self._heat(ws, res, t, title, picks)
+        elif view == "Diagnostics":
+            self._diagnostics(ws, res, title)
         else:
             self._genes(ws, sd, r, t, picks)
+        self._table(ws, r, t, title, tk, key)
+
+    @staticmethod
+    def _table(ws, r, t, title, tk, key) -> None:
+        """The genes of one test: filters, downloads, saving as gene lists."""
+        from labseq.modules.rnaseq_de import de_table
+
+        res = r.results[t]
+        s = res.settings
         tb = de_table(res, notes=True)
         tb = tb.join(res.table[[x for x in ("pct_target", "pct_reference") if x in res.table]]).assign(agree=A.agree(res))
-        ui.gene_table(tb, tk, title="Genes (click to label, add to the heatmap or plot them)", column_config=table_config(r), download_name=title, hide_index=True)
+        if r.untested:
+            tb = tb.drop(columns=[x for x in UNTESTED_DROP if x in tb])
+        full = tb
+        pct = "pct_target" in tb
+        with st.container(border=True):
+            c = st.columns(5 if pct else 4)
+            pmax = None if r.untested else c[0].number_input("Adjusted p below", 0.0, 1.0, float(s.alpha), 0.01, format="%.3f", key=f"scd_f_p_{key}")
+            lmin = c[1].number_input("|log2FC| at least", 0.0, 20.0, float(s.lfc_threshold), 0.25, key=f"scd_f_l_{key}")
+            way = c[2].selectbox("Direction", ["Up and down", "Up", "Down"], key=f"scd_f_d_{key}", help=f"Up: higher in {s.target}.")
+            bmin = c[3].number_input("Mean count at least", 0.0, 1e7, 0.0, 10.0, key=f"scd_f_b_{key}")
+            pmin = c[4].number_input("% of cells at least", 0.0, 100.0, A.MIN_PCT if r.untested else 0.0, 5.0, key=f"scd_f_c_{key}",
+                                     help="Percent of cells with the gene, in the group that has more of them.") if pct else 0.0
+            only = st.toggle("Apply these filters", True, key=f"scd_sig_{key}", help="Off: every gene of this comparison.")
+        if only:
+            keep = (tb["log2FoldChange"].abs() >= lmin) & (tb["baseMean"] >= bmin)
+            if pmax is not None:
+                keep &= tb["padj"] < pmax
+            if pct:
+                keep &= tb[["pct_target", "pct_reference"]].max(axis=1) >= pmin
+            if way != "Up and down":
+                keep &= (tb["log2FoldChange"] > 0) == (way == "Up")
+            tb = tb[keep]
+        ui.gene_table(tb, tk, title=f"{len(tb):,} of {len(full):,} genes (click to label, add to the heatmap or plot them)", column_config=table_config(r), download_name=title, hide_index=True)
+        c = st.columns([1.2, 3], vertical_alignment="center")
+        if c[0].button(f"Save these {len(tb):,} genes as a list", key=f"scd_saveshown_{key}", icon=":material/bookmark_add:", disabled=not len(tb) or len(tb) == len(full), width="stretch"):
+            st.toast(f"Saved '{ui.save_gene_list(ws, f'{title} filtered', list(tb['gene_name'].astype(str)), r.name)}'")
+        with c[1]:
+            st.caption("The buttons in the table download what it shows. Every gene of this comparison:")
+            ui.table_download(full, f"{title} all genes", f"scd_full_{key}")
         sig = res.significant()
         if len(sig):
             c = st.columns(2)
@@ -344,6 +409,68 @@ class ScDE(Module):
                        + ("Your genes are marked with their own colour (see the legend). " if hl else "")
                        + "Click a gene to label it.")
         ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
+
+    @staticmethod
+    def _untested(ws, res, view, title, picks) -> None:
+        """One sample in a group: what changes most, without calling anything significant."""
+        s, gn = res.settings, res.table["gene_name"]
+        c = st.columns([1, 1, 1, 1])
+        cut = c[0].number_input("|log2FC| at least", 0.0, 10.0, float(s.lfc_threshold) if s.lfc_threshold >= 1 else 1.0, 0.25, key="scd_one_lfc", help="1 = twice as much. Without a test, a cut-off "
+                                "of 1 or more keeps small, random differences out.")
+        pct = c[1].number_input("% of cells at least", 0.0, 100.0, A.MIN_PCT, 5.0, key="scd_one_pct", help="Seen in at least this percent of the cells of one group. Genes seen "
+                                "in few cells get large fold changes by chance.")
+        big = A.largest(res, cut, pct)
+        words = f"Coloured: |log2 fold change| of at least {cut:g} and seen in at least {pct:g} % of the cells of one group."
+        caveat = " Nothing here is tested: with one sample per group, a difference can also come from the animal, the dissection or the batch."
+        if view == "Ranked genes":
+            n = c[2].number_input("Genes each way", 5, 50, 15, key="scd_one_n")
+            if big.empty:
+                ui.note("No gene passes these cut-offs. Lower them.")
+                return
+            a = (big, int(n), s.target, s.reference)
+            kw = dict(title=f"Largest changes: {title}")
+            SU.figure(ws, "de_ranked", CP.ranked_bars(*a, **kw), lambda: CP.s_ranked_bars(*a, **kw), lambda: big, section=SECTION,
+                      marks=f"bar = log2 fold change; numbers = % of cells with the gene, {s.target} / {s.reference}; not tested", title=f"Largest changes: {title}",
+                      how=f"The {n} genes with the largest change each way. Right, red: higher in {s.target}; left, blue: lower. The numbers are the percent of cells with the gene in "
+                          f"{s.target} / {s.reference}: a change in many cells is easier to believe than one in a few.{caveat}")
+            return
+        nlab = c[2].number_input("Label the largest", 0, 100, 12, key="scd_one_lab")
+        hl = {k_: v for k_, v in ui.gene_list_input(ws, "scd_hl", gn, "Highlight", allow_sets=False).items() if v}
+        if picks:
+            hl["Picked in the table"] = picks
+        kind = "change" if view == "Fold changes" else "pct"
+        a = (res.table, kind, big.index, s.target, s.reference)
+        kw = dict(title=f"{view}: {title}", n_labels=int(nlab), highlight=hl or None)
+        ev = SU.figure(ws, f"de_one_{kind}", CP.fold_scatter(*a, **kw), lambda: CP.s_fold_scatter(*a, **kw), lambda: res.table, section=SECTION, select=True,
+                       marks="dot = one gene; not tested" + ("; dotted line = the same share of cells in both groups" if kind == "pct" else ""), title=f"{view}: {title}",
+                       how=("One dot per gene. Above 0: higher, below 0: lower; the further right, the more RNA. " if kind == "change" else
+                            f"One dot per gene: in how many of the cells it is seen, in {s.reference} (across) and {s.target} (up). On the dotted line: the same in both. The sample with more "
+                            "reads per cell sees every gene in more cells, so look for genes that stand apart from the cloud. ") + words + caveat)
+        ui.selection_actions(ws, P.selected_gene_ids(ev), "scd_sel", gn)
+
+    @staticmethod
+    def _diagnostics(ws, res, title) -> None:
+        """Did the test behave? p-values, and replicates that pull many genes on their own."""
+        d, t = res.diagnostics or {}, res.table
+        c = st.columns(4)
+        c[0].metric("Genes in the model", f"{len(t):,}")
+        c[1].metric("Tested", f"{int(t['padj'].notna().sum()):,}", help="Genes with an adjusted p-value.")
+        c[2].metric("Left out, too few reads", f"{d.get('n_independent_filtered', 0):,}", help="Genes that could not reach significance; leaving them out makes the "
+                    "correction for many tests milder (DESeq2's independent filtering).")
+        c[3].metric("Genes with an outlier", f"{d.get('n_cooks_outliers', 0):,}", help="One replicate has an extreme count (Cook's distance); DESeq2 replaces it or gives no p-value.")
+        SU.figure(ws, "de_phist", P.pvalue_hist(t, f"p-values: {title}"), lambda: S.pvalue_hist(t, f"p-values: {title}"), lambda: t[["gene_name", "pvalue"]], section=SECTION,
+                  title=f"p-value histogram: {title}", marks="bar = number of genes with a p-value in that range (before the correction for many tests)",
+                  how="Healthy: flat, with a peak at the left (near 0) when genes change. Only flat: no clear change. A hill in the middle or at the right: something else differs "
+                      "between the replicates (litter, batch), or one is odd; then the p-values are not reliable.")
+        if "cooks_per_sample" in d:
+            v = pd.Series(d["cooks_per_sample"], dtype=float)
+            a, kw = (v, res.samples[res.settings.factor].astype(str)), dict(ylab="Median Cook's distance", title=f"Influence of each replicate: {title}")
+            SU.figure(ws, "de_cooks", CP.sample_bars(*a, **kw), lambda: CP.s_sample_bars(*a, **kw), lambda: v.rename("median Cook's distance").to_frame(), section=SECTION,
+                      title=f"Cook's distance per replicate: {title}", marks="bar = median over all genes",
+                      how="One bar per replicate: how much it moves the results on its own (median Cook's distance over all genes). A replicate well above the others pulls many genes: "
+                          "check its number of cells, its quality and whether it was mixed up. Replicates with few cells are often higher.")
+        else:
+            st.caption("Cook's distances are only worked out by DESeq2, not by limma.")
 
     @staticmethod
     def _heat(ws, res, t, title, picks) -> None:
@@ -409,25 +536,25 @@ class ScDE(Module):
             a = (norm, list(rows), pd.Series({k_: k_ for k_ in rows}), smp, s.factor)
             kw2 = dict(a2, padj={k_: (None if np.isnan(v) else v) for k_, v in padj.items()}, ncols=4)
             SU.figure(ws, "de_gene_every", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: norm.T, section=SECTION,
-                      marks=f"{name} in each cell type: dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of the comparison in that cell type",
+                      marks=f"{name} in each cell type: " + ("dot = one sample; not tested" if r.untested else "dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of the comparison in that cell type"),
                       title=f"{name} in every cell type",
-                      how=f"One panel per cell type: {name}, counts of that type's cells added up per replicate and normalised. The p-value is the one "
-                          "of this comparison in that cell type. Types left out: too few reads of the gene to test it."
+                      how=f"One panel per cell type: {name}, counts of that type's cells added up per replicate and normalised. " + ("Not tested: one sample in a group. " if r.untested else "The p-value is the one "
+                          "of this comparison in that cell type. ") + "Types left out: too few reads of the gene to test it."
                       + (f" Not tested at all: {', '.join(r.skipped)}." if r.skipped else ""))
             return
         lists = ui.gene_list_input(ws, "scd_gl", gn, "Genes", allow_sets=False)
-        ids = list(dict.fromkeys([*(x for v in lists.values() for x in v), *picks])) or list(res.significant().sort_values("pvalue").index[:4])
+        ids = list(dict.fromkeys([*(x for v in lists.values() for x in v), *picks])) or list(A.largest(res, 1.0).index[:4] if r.untested else res.significant().sort_values("pvalue").index[:4])
         ids = [x for x in ids if x in res.normalized.index][:24]
         if not ids:
             ui.note("Paste genes, pick a saved list or click genes in the table below.")
             return
         ncols = st.slider("Plots per row", 1, 8, 4, key="scd_g_cols")
         a = (res.normalized, ids, gn, res.samples, s.factor)
-        kw2 = dict(a2, padj=res.table["padj"].to_dict(), ncols=ncols)
+        kw2 = dict(a2, padj=None if r.untested else res.table["padj"].to_dict(), ncols=ncols)
         SU.figure(ws, "de_genes", P.gene_panel(*a, **kw2), lambda: S.gene_panel(*a, **kw2), lambda: res.normalized.loc[ids].T.rename(columns=gn.to_dict()), section=SECTION,
-                  marks="dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of this comparison", title=f"Genes in {t}" if t != A.ALL else "Genes",
+                  marks="dot = one sample; not tested" if r.untested else "dot = one replicate, line = mean, whiskers = standard error; p = adjusted p-value of this comparison", title=f"Genes in {t}" if t != A.ALL else "Genes",
                   how=(f"{t}: added-up counts, one dot per replicate." if t != A.ALL else "Added-up counts of the chosen cells, one dot per replicate.")
-                  + " The p-value is the adjusted one of this comparison." + ("" if picks or any(lists.values()) else " The four clearest genes; choose others above or click them in the table."))
+                  + (" Not tested: one sample in a group." if r.untested else " The p-value is the adjusted one of this comparison.") + ("" if picks or any(lists.values()) else f" The four {'largest changes' if r.untested else 'clearest genes'}; choose others above or click them in the table."))
 
     def _strength(self, ws, sd, r) -> None:
         """Which cell types change most, measured so that types with few cells are not at a disadvantage."""
@@ -470,11 +597,12 @@ class ScDE(Module):
     def _across(self, ws, sd, r) -> None:
         types = list(r.results)
         if len(types) < 2:
-            ui.note("Only one cell type was tested, so there is nothing to compare across cell types.")
+            ui.note("Only one cell type was compared, so there is nothing to compare across cell types.")
             return
-        s = r.settings
-        self._strength(ws, sd, r)
-        sig = {t: x.significant() for t, x in r.results.items()}
+        s, one = r.settings, r.untested
+        if not one:
+            self._strength(ws, sd, r)
+        sig = {t: A.largest(x, max(s.lfc_threshold, 1.0)) if one else x.significant() for t, x in r.results.items()}
         n = pd.Series({t: len(x) for t, x in sig.items()})
         c = st.columns(2)
         top = c[0].slider("Genes per cell type", 1, 20, 6, key="scd_ax_n")
@@ -483,9 +611,9 @@ class ScDE(Module):
             lists = ui.gene_list_input(ws, "scd_ax", next(iter(r.results.values())).table["gene_name"], "Genes")
             ids = list(dict.fromkeys(g for v in lists.values() for g in v))[:80]
         else:
-            ids = list(dict.fromkeys(g for x in sig.values() for g in x.sort_values("pvalue").index[:top]))
+            ids = list(dict.fromkeys(g for x in sig.values() for g in (x if one else x.sort_values("pvalue")).index[:top]))
         if not ids:
-            ui.note("No genes to show: none is significant with these settings." if lists is None else "Paste or pick some genes.")
+            ui.note(("No genes to show: none " + ("changes enough." if one else "is significant with these settings.")) if lists is None else "Paste or pick some genes.")
             return
         m = r.matrix(ids)
         q = r.matrix(ids, "padj")
@@ -496,9 +624,13 @@ class ScDE(Module):
         m = m.assign(**{f"{t} (not tested)": np.nan for t in r.skipped})
         star = q.reindex(index=m.index, columns=m.columns).map(lambda v: "*" if v < s.alpha else "")
         kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m[types].notna().all().all()) and not r.skipped and len(m) > 2)
-        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, marks=f"red: higher in {s.target}, blue: lower; * adjusted p < {s.alpha:g}; empty = too few reads to test", title="Fold changes across cell types",
-                  how=f"One row per gene, one column per cell type. Red: higher in {s.target}, blue: lower. Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
-                          "have little power.")
+        SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, marks=f"red: higher in {s.target}, blue: lower; " + ("not tested" if one else f"* adjusted p < {s.alpha:g}") + "; empty = too few reads", title="Fold changes across cell types",
+                  how=f"One row per gene, one column per cell type. Red: higher in {s.target}, blue: lower. " + (f"The genes with the largest change in each type, seen in at least {A.MIN_PCT:g} % of the cells of one group. Not tested: "
+                      "one sample per group. Empty: too few reads of the gene in that type." if one else f"Star: adjusted p < {s.alpha:g}. Empty: too few reads in that type to test the gene. No star does not mean 'no change': rare types "
+                          "have little power."))
+        if one:
+            ui.table_download(r.matrix(list(names.index)).set_axis([str(x) for x in names], axis=0).rename_axis("gene_name"), f"{r.name} fold changes by cell type", "scd_where")
+            return
         self._gene_table(r)
         only = [t for t in types if n[t] == 1 and sd.ko_gene and str(sig[t]["gene_name"].iloc[0]).upper() == sd.ko_gene.upper()]
         if only:

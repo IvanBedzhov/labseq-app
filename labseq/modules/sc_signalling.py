@@ -107,7 +107,7 @@ class ScSignalling(Module):
 
     def compare(self, ws, sd, sig: P.Signals, mask, keep) -> None:
         if not SU.has_samples(sd):
-            ui.note("Comparing groups needs to know which animal each cell comes from. Set the replicates on the Open page.")
+            ui.note("Comparing groups needs to know which animal each cell comes from. Set the replicates on the Open data page.")
             return
         st.caption("Each signal's strength is worked out in every animal separately, and the two groups are compared across animals "
                    "(moderated t-test), so that one animal with many cells can't decide the result.")

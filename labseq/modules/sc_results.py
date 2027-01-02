@@ -59,6 +59,14 @@ class ScResults(Module):
             c[0].info(f"{sd.target} and {sd.reference} have not been compared on the Compare groups page yet, so changed genes are missing here.", icon=":material/info:")
             if "sc_de" in ui.PAGES:
                 c[1].page_link(ui.PAGES["sc_de"], label="Compare", icon=":material/arrow_forward:")
+        n = sd.groups().value_counts().reindex([sd.reference, sd.target]).fillna(0)
+        if n.min() < 2:
+            st.warning("With one sample in a group nothing can be tested, so there are no findings to list for genes, cell type shares and scores. The differences "
+                       "themselves are on the pages Compare groups, Cell type shares and Cell cycle & scores.", icon=":material/looks_one:")
+            if "sc_de" in ui.PAGES:
+                st.page_link(ui.PAGES["sc_de"], label="Compare groups", icon=":material/compare_arrows:")
+            if not f:
+                return
         strong, weak = ([x for x in f if x.strength == s] for s in ("strong", "weak"))
         used = f" Genes: from the saved comparison *{de.name}*" + (f" (only {de.cells_text})" if de.cells_text else "") + "." if de is not None else ""
         st.markdown(f"Compared: **{sd.target}** against **{sd.reference}**.{used}")

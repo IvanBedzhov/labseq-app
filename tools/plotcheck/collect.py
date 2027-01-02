@@ -288,7 +288,7 @@ def main() -> None:
         at = page(ws, "sc_de", "scrna").run()
         at.selectbox(key="scd_shrink").set_value("apeglm").run()
         at.button(key="scd_run").click().run()
-        for view in ("MA plot", "Heatmap", "Genes"):
+        for view in ("MA plot", "Heatmap", "Diagnostics", "Genes"):
             at.segmented_control(key="scd_view").set_value(view).run()
         at.toggle(key="scd_g_every").set_value(True).run()
 
@@ -366,6 +366,55 @@ def main() -> None:
             ws.chrom.update(chrom)
             ws.results.update(results)
 
+    def borrowed(sd, fn):
+        """Run ``fn`` with another single-cell dataset open, then put the example back."""
+        chrom, results = dict(ws.chrom), {k: v for k, v in ws.results.items() if k.endswith("@scrna")}
+        for k in results:
+            ws.results.pop(k)
+        ws.set_chrom("scrna", sd)
+        try:
+            return fn()
+        finally:
+            ws.chrom.clear()
+            ws.chrom.update(chrom)
+            for k in [k for k in ws.results if k.endswith("@scrna")]:
+                ws.results.pop(k)
+            ws.results.update(results)
+
+    def sc_one():
+        """A file with two samples and no condition (one sample per group): every page, and the comparison without a test."""
+        import anndata as ad
+
+        from labseq.analysis import sc_ovary as O
+        from labseq.core import singlecell as C
+
+        a = ad.read_h5ad(O.example_file())
+        a = a[a.obs["donor_id"].isin(["mouse_1", "mouse_5"])].copy()
+        a.obs = pd.DataFrame({"cell_type": a.obs["cell_type"].astype(str), "orig.ident": a.obs["donor_id"].astype(str).map({"mouse_1": "E45", "mouse_5": "Imp"})}, index=a.obs_names)
+        a.write_h5ad(OUT / "one.h5ad")
+        sd = C.load(C.scan(OUT / "one.h5ad"))
+        sd.label = "Two samples"
+
+        def walk():
+            for m in mods:
+                if "scrna" in m.assays and m.id not in SKIP and m.id != "sc_import" and m.category != "Shared":
+                    mod = m.__module__.split(".")[-1]
+                    if mod.startswith("sc_"):
+                        log(f"run/sc_one/{m.id}", page(ws, mod, "scrna").run())
+            at = page(ws, "sc_de", "scrna").run()
+            at.button(key="scd_run").click().run()
+            for view in ("Percent of cells", "Ranked genes", "Genes"):
+                at.segmented_control(key="scd_view_one").set_value(view).run()
+            at.toggle(key="scd_g_every").set_value(True).run()
+            if at.exception:
+                return at
+            at = page(ws, "sc_scores", "scrna").run()
+            at.toggle(key="scs_all").set_value(True).run()
+            log("run/sc_one/scores", at)
+            log("run/sc_one/results", page(ws, "sc_results", "scrna").run())
+            return page(ws, "sc_pathways", "scrna").run()
+        return borrowed(sd, lambda: tagged("one", walk))
+
     def sc_heat():
         """Split violins, and the heatmaps of cells, means and percent."""
         at = page(ws, "sc_genes", "scrna").run()
@@ -381,7 +430,7 @@ def main() -> None:
         k = next(b.key for b in at.segmented_control if str(b.key).endswith("_kind"))
         return tagged("heat", lambda: at.segmented_control(key=k).set_value("Heatmap").run())
 
-    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

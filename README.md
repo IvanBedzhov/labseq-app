@@ -85,7 +85,7 @@ first time you load it.
 
 ### Single-cell RNA-seq
 
-Switch **Bulk / Single cell** at the top. The app opens the processed **.h5ad** of a facility and uses its cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on two published mouse datasets only: please check your results.
+Switch **Bulk / Single cell** at the top. The app opens the analysed file of a facility (**.h5ad**, Seurat **.rds**, .h5mu, .loom) or raw counts (10x, BD Rhapsody). Of an analysed file it uses the cell types, UMAP, samples and values as they are (no filtering, clustering or correction; the file is never changed). This part is new and was tested on two published mouse datasets only: please check your results.
 
 | Page | What it does |
 |---|---|

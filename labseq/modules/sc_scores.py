@@ -135,7 +135,7 @@ class ScScores(Module):
         sets = A.ready_sets()
         themes = sorted(dict.fromkeys(s["theme"] for s in sets), key=lambda t: t == "Negative control")  # always the same order
         if sd.reference and sd.target and SU.has_samples(sd) and st.toggle("All scores at once", False, key="scs_all", help="Every ready-made score in every "
-                                                                          "cell type, tested on replicates."):
+                                                                          "cell type, tested on replicates (with one sample per group: shown without a test)."):
             self._overview(ws, sd)
         c = st.columns(2)
         th = c[0].selectbox("Theme", themes, key="scs_theme")
@@ -154,9 +154,13 @@ class ScScores(Module):
         t = t[[x for x in _shown(sd.levels("celltype")) if x in t]].dropna(axis=1, how="all")
         star = q[t.columns].map(lambda v: "*" if v < 0.05 else "")
         if t.empty:
-            ui.note("No cell type has enough cells in two replicates per condition.")
+            ui.note("No cell type has enough cells in both conditions.")
             return
-        every = st.toggle("Colour the changes that are not significant too", False, key="scs_all_ns", help="They can look strong and still come from "
+        one = not q.notna().to_numpy().any() and sd.groups().value_counts().reindex([sd.reference, sd.target]).fillna(0).min() < 2
+        if one:
+            st.warning("One sample in a group, so nothing is tested. The colours only say how unusual a difference is compared with random gene sets in these same "
+                       "samples; it can still come from the animal or the batch.", icon=":material/looks_one:")
+        every = one or st.toggle("Colour the changes that are not significant too", False, key="scs_all_ns", help="They can look strong and still come from "
                           "one unusual replicate.")
         sig = star.eq("*")
         if not every and not sig.to_numpy().any():
@@ -168,10 +172,10 @@ class ScScores(Module):
             keep = sig.loc[t.index].any(axis=1)
             t, star = t.where(sig.loc[t.index])[keep], star[keep]
         kw = dict(title=f"Scores, {sd.target} against {sd.reference}", cbar="times chance", text=star, cluster_rows=False)
-        SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, marks=f"red: higher in {sd.target}, blue: lower; 1 = the usual difference of random gene sets; * significant", title="All ready-made scores",
+        SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, marks=f"red: higher in {sd.target}, blue: lower; 1 = the usual difference of random gene sets; " + ("not tested" if one else "* significant"), title="All ready-made scores",
                   how="One row per score, one column per cell type. Colour: difference between the conditions, in units of what random gene sets of the same size and expression show (about -2 to 2 is "
                           "chance). " + ("" if every else f"White: not significant; {n_all - len(t)} of the {n_all} scores tested are significant in no cell type and "
-                          "are left out. ") + "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. The liver genes are a "
+                          "are left out. ") + ("Not tested: one sample in a group. " if one else "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. ") + "The liver genes are a "
                           "control and should show nothing.")
 
     # ------------------------------------------------------------------ own genes

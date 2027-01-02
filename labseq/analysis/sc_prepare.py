@@ -10,6 +10,7 @@ columns (``<view> clusters r1.0``) next to the file's own, with the cells outsid
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -906,6 +907,59 @@ class Pseudotime:
     start: str
     groups: list[str]
     note: str = ""
+    links: pd.DataFrame | None = None  # groups x groups: how strongly their cells touch (1 = as much as if mixed), see group_links
+    by: str = ""  # the column of the groups
+    name: str = ""
+
+    @property
+    def title(self) -> str:
+        n = getattr(self, "name", "") or re.sub(r" pseudotime( \(\d+\))?$", "", self.column)
+        return "Pseudotime along the path" if n in ("", "Path") else f"Pseudotime: {n}"
+
+
+LINKED = 0.05  # groups whose cells touch less than this (share of what chance mixing would give) are not connected
+
+
+def group_links(graph: sp.spmatrix, labels: np.ndarray, groups: list[str]) -> pd.DataFrame:
+    """How strongly the cells of each two groups are neighbours of each other: links in the neighbour graph, divided by the number expected if
+    links were drawn at random between the cells of the two groups and all others (the idea of PAGA, Wolf et al. 2019, Genome Biol 20:59)."""
+    code = pd.Categorical(labels, categories=groups).codes
+    g = sp.coo_matrix(graph)
+    k, n = len(groups), len(labels)
+    e = np.zeros((k, k))
+    np.add.at(e, (code[g.row], code[g.col]), 1)
+    size, out = np.bincount(code, minlength=k), e.sum(axis=1)
+    want = (out[:, None] * size[None, :] + out[None, :] * size[:, None]) / max(n - 1, 1)
+    w = np.minimum(np.divide(e + e.T, want, out=np.zeros_like(e), where=want > 0), 1.0)
+    np.fill_diagonal(w, 0)
+    return pd.DataFrame(w, index=groups, columns=groups)
+
+
+def islands(links: pd.DataFrame, cut: float = LINKED) -> list[list[str]]:
+    """Sets of groups that are connected with each other, directly or through others."""
+    from scipy.sparse.csgraph import connected_components
+
+    _, c = connected_components(links.to_numpy() >= cut, directed=False)
+    return [list(links.index[c == i]) for i in dict.fromkeys(c)]
+
+
+def main_path(pt: Pseudotime, labels: np.ndarray, cut: float = LINKED) -> list[tuple[str, str]]:
+    """Arrows between groups: each group is reached from the earlier group (smaller median pseudotime) its cells touch most. Only groups connected
+    to the start get one; the direction comes from the chosen start, not from the data."""
+    links = getattr(pt, "links", None)
+    if links is None:
+        return []
+    ok = np.isfinite(pt.values)
+    med = pd.Series(pt.values[ok]).groupby(labels[ok]).median().reindex(links.index)
+    med[pt.start] = -1.0
+    todo = [g for g in med.sort_values().index if np.isfinite(med[g]) and g != pt.start]
+    reached, out = [pt.start], []
+    for g in todo:
+        w = links.loc[g, reached]
+        if len(w) and w.max() >= cut:
+            out.append((str(w.idxmax()), g))
+            reached.append(g)
+    return out
 
 
 def pseudotime(sd: SCData, rep_key: str, column: str, groups: list[str], start: str, name: str, n_neighbors: int = 15,
@@ -926,6 +980,7 @@ def pseudotime(sd: SCData, rep_key: str, column: str, groups: list[str], start: 
     a = ad.AnnData(np.zeros((len(ix), 1), dtype=np.float32))
     a.obsm["X_rep"] = sd.embeddings[rep_key][ix]
     sc.pp.neighbors(a, n_neighbors=n_neighbors, use_rep="X_rep", random_state=seed)
+    links = group_links(a.obsp["connectivities"], lab[ix], list(groups))
     _tell(progress, 0.4, "diffusion map")
     sc.tl.diffmap(a, n_comps=15)
     dc = a.obsm["X_diffmap"][:, 1]
@@ -947,7 +1002,7 @@ def pseudotime(sd: SCData, rep_key: str, column: str, groups: list[str], start: 
     col = free_name(sd, f"{name} pseudotime")
     sd.obs[col] = out
     _tell(progress, 1.0, "done")
-    return Pseudotime(out, col, start, list(groups), note)
+    return Pseudotime(out, col, start, list(groups), note, links, column, name)
 
 
 def largest_gap(pt: np.ndarray) -> float:

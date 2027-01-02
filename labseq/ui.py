@@ -46,7 +46,7 @@ def open_page(module_id: str, **state: Any) -> None:
 # Pages a message can point to: words in the message -> page. "Import page" means the current assay's.
 _POINTERS = (
     (r"chromatin Import page|Import peaks|Load a ChIP-seq", "chrom_import"),
-    (r"Open \.h5ad", "sc_import"),
+    (r"Open data page|Open \.h5ad", "sc_import"),
     (r"Import data|Load RNA-seq|RNA-seq counts", "import"),
     (r"Import methylation|Load DNA methylation|methylation calls first", "meth_import"),
     (r"Import page", ""),
@@ -56,7 +56,7 @@ _POINTERS = (
     (r"Motifs page", "chrom_motifs"),
     (r"Gene lists page|\(Gene lists", "gene_lists"),
 )
-_GO_LABEL = {"sc_import": "Open a .h5ad file", "import": "Import RNA-seq data", "chrom_import": "Import peaks & signal", "meth_import": "Import methylation",
+_GO_LABEL = {"sc_import": "Open single-cell data", "import": "Import RNA-seq data", "chrom_import": "Import peaks & signal", "meth_import": "Import methylation",
              "rnaseq_de": "Differential expression", "chrom_diff": "Differential peaks",
              "meth_diff": "Differential methylation", "chrom_motifs": "Motifs", "gene_lists": "Gene lists"}
 _GO_ASSAY = {"sc_import": "scrna", "import": "rna", "rnaseq_de": "rna", "meth_import": "meth", "meth_diff": "meth"}

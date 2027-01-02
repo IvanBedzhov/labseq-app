@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import streamlit as st
+from scipy import stats
 
 from labseq import sc_plots as SP
 from labseq import sc_prep_plots as PP
@@ -67,7 +68,13 @@ class ScPseudotime(Module):
         show = st.selectbox("Path shown", list(keep), index=list(keep).index(st.session_state.get("scpt_show")) if st.session_state.get("scpt_show") in keep else len(keep) - 1,
                             key="scpt_pick")
         pt: P.Pseudotime = keep[show]
-        gap = P.largest_gap(pt.values)
+        sets = P.islands(pt.links) if getattr(pt, "links", None) is not None else []
+        apart = [s for s in sets if pt.start not in s]
+        if apart:
+            st.warning(f"**The chosen cells form {len(sets)} separate islands.** Hardly any cells connect {pt.start} with " + "; ".join(", ".join(s) for s in apart)
+                       + ". The order of cells across islands means nothing: they may be different cell types, or the steps in between were not "
+                       "captured. Order each island on its own.", icon=":material/scatter_plot:")
+        gap = 0.0 if apart else P.largest_gap(pt.values)
         if gap > 0.25:
             st.warning(f"The cells jump over {gap:.0%} of the path with almost no cells in between. The chosen groups may not lie on one path of "
                        "change (for example separate cell types); check on the map that they touch.", icon=":material/warning:")
@@ -87,14 +94,40 @@ class ScPseudotime(Module):
         if m is None:
             st.caption("No map to show the path on.")
         else:
+            c = st.columns(2)
+            groups = sd.column(getattr(pt, "by", "") or "celltype")
+            can = groups is not None and getattr(pt, "links", None) is not None
+            arrows = c[0].toggle("Arrows along the main path", True, key="scpt_arrows", disabled=not can, help="From group to group, earlier to later. "
+                                 "Order the cells again if this is an older path." if not can else "From group to group, earlier to later.") and can
+            even = c[1].toggle("Spread the colours evenly", False, key="scpt_even", help="Colours the cells by their rank on the path. Shows the order better when most "
+                               "cells sit close together.")
             ok = np.isfinite(pt.values)
             ix, xy, _ = SU.map_cells(sd, m, ok)
             v = pt.values[ix]
-            kw = dict(title=f"Pseudotime: {pt.column}", bar="Pseudotime", limits=(0.0, 1.0), scale="purple", on_top=True, **m["args"])
-            SU.figure(ws, "pt_map", SP.umap_values(xy, v, **kw), lambda: SP.s_umap_values(xy, v, **kw),
-                      lambda: pd.DataFrame({"cell": sd.obs.index[ix], "pseudotime": v}), title="Pseudotime on the map",
-                      how=PU.view_how(vw, "its place along the path, from the start cells (0, light) to the furthest cells (1, dark). Cells not on "
-                                      "the path are left out") if vw is not None else SU.map_how(m, sd, "its place along the path (0 = start, light; 1 = furthest, dark). Cells not on the path are left out"))
+            top = 1.0
+            if even:
+                v = 100 * stats.rankdata(v) / len(v)
+                kw = dict(bar="Cells in order (%)", limits=(0.0, 100.0))
+                what = "its rank along the path: 0 % = first cell (light), 100 % = last cell (dark)"
+            else:
+                top = color_top(v)
+                kw = dict(bar="Pseudotime" + (f" ({top:.2f} and more: darkest)" if top < 1 else ""), limits=(0.0, top))
+                what = "its place along the path, from the start cells (0, light) to the furthest cells (1, dark)"
+                if top < 1:
+                    what += f"; the few cells beyond {top:.2f} all get the darkest colour, so that they don't stretch the scale"
+            kw |= dict(title=pt.title, scale="purple", on_top=True, **m["args"])
+            what += ". Cells not on the path are left out"
+            at, way, more = {}, [], ""
+            if arrows:
+                lab = groups.to_numpy()
+                at = {g: tuple(float(z) for z in SP._middle(xy[lab[ix] == g])) for g in pt.groups if (lab[ix] == g).any()}
+                way = [(a, b) for a, b in P.main_path(pt, lab) if a in at and b in at]
+                more = (f". Arrows: the main path between groups whose cells touch, from earlier to later; star = start. The direction comes from the start you chose ({pt.start}), "
+                        "not from the data: with another start the arrows turn around. No arrow = not connected to the start")
+            SU.figure(ws, "pt_map", _with(SP.umap_values(xy, v, **kw), at, way, pt.start, SP.path_arrows), lambda: _with(SP.s_umap_values(xy, v, **kw), at, way, pt.start, SP.s_path_arrows),
+                      lambda: pd.DataFrame({"cell": sd.obs.index[ix], "pseudotime": pt.values[ix]}), title="Pseudotime on the map",
+                      marks="arrow = from earlier to later groups; star = chosen start" if at else "",
+                      how=(PU.view_how(vw, what + more) if vw is not None else SU.map_how(m, sd, what + more)))
             st.caption(f"{int(ok.sum()):,} cells on the path, starting in {pt.start}. Saved as the column '{pt.column}'.")
         by = "condition" if sd.column("condition") is not None and len(sd.levels("condition")) > 1 else None
         order = sd.levels("condition") if by else ["All cells"]
@@ -103,7 +136,7 @@ class ScPseudotime(Module):
         SU.figure(ws, "pt_along", PP.along_path(pt.values, labels, order, colors, legend="Condition" if by else ""),
                   lambda: PP.s_along_path(pt.values, labels, order, colors, legend="Condition" if by else ""),
                   lambda: pd.DataFrame({"pseudotime": pt.values, "group": labels}).dropna(), title="Where the cells sit along the path",
-                  how="One line per condition: high where many of its cells sit (each line's area is 1, so conditions with different cell numbers "
+                  how="High where many cells sit (the area under the line is 1)." if not by else "One line per condition: high where many of its cells sit (each line's area is 1, so conditions with different cell numbers "
                       "can be compared). A condition with fewer cells at the end may be delayed or blocked; test it on animals in Compare groups.")
 
     def genes(self, ws, sd, pt) -> None:
@@ -115,7 +148,8 @@ class ScPseudotime(Module):
             ids, missing = A.find_genes(sd.gene_names, names) if names else ([], [])
             if missing:
                 st.caption(":material/search_off: Not in this file: " + ", ".join(missing))
-            split = st.toggle("One line per condition", sd.column("condition") is not None, key="scpt_gsplit", disabled=sd.column("condition") is None)
+            conds = sd.levels("condition")
+            split = st.toggle("One line per condition", True, key="scpt_gsplit", help="Without conditions in the file: one line for all cells.") if len(conds) > 1 else False
             bins = st.slider("Steps along the path", 8, 40, 20, key="scpt_bins")
         with plot:
             if not ids:
@@ -126,6 +160,9 @@ class ScPseudotime(Module):
             groups = sd.levels("condition") if split else ["All cells"]
             groups = [g for g in groups if (t["group"] == g).any()]
             nm = {g: str(sd.gene_names[g]) for g in ids}
+            if not groups:
+                ui.note("No step of the path has 10 cells" + (" of one condition" if split else "") + ". Use fewer steps" + (" or switch off 'One line per condition'." if split else "."))
+                return
             SU.figure(ws, "pt_genes", PP.trend_lines(t, ids, nm, groups), lambda: PP.s_trend_lines(t, ids, nm, groups),
                       lambda: t.assign(gene=t["gene"].map(nm)), title="Genes along the path",
                       how="Each panel is one gene: the line is its mean expression in the cells at each step of the path (left = start), the band ± 1 "
@@ -134,9 +171,12 @@ class ScPseudotime(Module):
 
     def compare(self, ws, sd, pt) -> None:
         if not SU.has_samples(sd):
-            ui.note("Comparing groups needs to know which animal each cell comes from. Set the replicates on the Open page.")
+            ui.note("Comparing groups needs to know which animal each cell comes from. Set the replicates on the Open data page.")
             return
-        cols = [c for c in SU.groupings(sd, 20, 2) if c != sd.roles.get("sample")]
+        cols = [c for c in SU.groupings(sd, 20, 2) if c not in ("sample", sd.roles.get("sample"))]
+        if not cols:
+            ui.note("There are no two groups of animals to compare: fill in the condition of each sample on the Open data page.")
+            return
         c = st.columns(3)
         gc = c[0].selectbox("Compare the groups of", cols, index=cols.index("condition") if "condition" in cols else 0, key="scpt_cc", format_func=SU.name_of)
         lv = sd.levels(gc)
@@ -151,7 +191,7 @@ class ScPseudotime(Module):
         d["group"] = d["group"].map({"median": "Median pseudotime", "late": "Share of cells in the later half"})
         colors = {x: ws.style.color_for(x) for x in (a, b)}
         gr = ["Median pseudotime", "Share of cells in the later half"]
-        notes = {gr[0]: f"p = {test.loc['median', 'pvalue']:.3g}", gr[1]: f"p = {test.loc['late', 'pvalue']:.3g}"}
+        notes = {g: f"p = {test.loc[k, 'pvalue']:.3g}" if np.isfinite(test.loc[k, "pvalue"]) else "not tested" for g, k in zip(gr, ("median", "late"), strict=True)}
         SU.figure(ws, "pt_cmp", SP.replicate_dots(d, gr, [b, a], colors, ylab="Value (0 to 1)", notes=notes),
                   lambda: SP.s_replicate_dots(d.assign(group=d["group"].map(TWO_LINES)), list(TWO_LINES.values()), [b, a], colors,
                                               ylab="Value (0 to 1)", notes={TWO_LINES[k]: v for k, v in notes.items()}), lambda: per, title=f"Along the path: {a} vs {b}",
@@ -163,6 +203,16 @@ class ScPseudotime(Module):
         few = per.groupby("group").size()
         if (few < 3).any():
             st.caption(":material/info: With fewer than 3 animals in a group, a difference can't be told from chance reliably.")
+
+
+def color_top(v: np.ndarray) -> float:
+    """Where the colours end: at the 98th percentile when the last 2 % of the cells would take up more than a fifth of the scale."""
+    q = float(np.percentile(v, 98)) if len(v) else 1.0
+    return round(q, 2) if 0 < q < 0.8 else 1.0
+
+
+def _with(fig, at, way, start, draw):
+    return draw(fig, at, way, start) if at else fig
 
 
 TWO_LINES = {"Median pseudotime": "Median\npseudotime", "Share of cells in the later half": "Share of cells\nin the later half"}

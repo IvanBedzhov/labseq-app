@@ -115,6 +115,10 @@ class DEResult:
         p-value is that of the plain test, or the order of those genes would be arbitrary."""
         from scipy.stats import norm
 
+        if (self.diagnostics or {}).get("untested"):  # no p-values: by the fold change (weakly seen genes are pulled towards 0)
+            d = self.table.dropna(subset=["log2FoldChange"])
+            s = pd.Series(d["log2FoldChange"].to_numpy(), index=d.index.values if by == "gene_id" else d[by].values)
+            return s[~s.index.duplicated()].sort_values(ascending=False, kind="stable")
         d = self.table.dropna(subset=["pvalue"])
         d = d.sort_values("log2FoldChange", ascending=False, kind="stable")
         p = d["pvalue"]

@@ -1,4 +1,4 @@
-"""Open a processed single-cell file (.h5ad), confirm its columns, and check whether the design allows a comparison."""
+"""Open a single-cell file (.h5ad, 10x, BD Rhapsody, Seurat .rds, .h5mu, .loom), confirm its columns, and check whether the design allows a comparison."""
 
 from __future__ import annotations
 
@@ -58,8 +58,10 @@ def saved_comparisons(ws: Workspace) -> pd.DataFrame:
     rows = []
     for n, r in SU.store(ws, "scde").items():
         c, s = r.comparison, r.summary()
+        one = r.untested
         rows.append({"Title": n, "Compared": f"{r.settings.target} vs {r.settings.reference}", "By": SU.name_of(c.column) if c else "Condition",
-                     "Cells": (r.cells_text or "all") if c else "all", "Tests": len(r.results), "Up": s["up"], "Down": s["down"]})
+                     "Cells": (r.cells_text or "all") if c else "all", "Cell types": len(r.results), "Up": None if one else s["up"], "Down": None if one else s["down"],
+                     "Tested": "no, one sample" if one else "yes"})
     return pd.DataFrame(rows)
 
 
@@ -283,6 +285,15 @@ class ScImport(Module):
         ed = st.data_editor(base.reset_index(), key=f"{k}_editor_{len(extra)}", hide_index=True, width="stretch",
                             disabled=["sample", "cells", "counts per cell"],
                             column_config={"counts per cell": st.column_config.NumberColumn(format="%d", help="Median raw counts per cell")})
+        if sd.own_groups:
+            st.info("The file does not say which condition each sample has, so each sample is its own group for now. If several samples belong to one condition, write "
+                    "that name next to each of them.", icon=":material/info:")
+        elif len(sd.samples) > 1 and sd.groups().nunique() < 2:
+            b = st.columns([3, 1], vertical_alignment="center")
+            b[0].write("No two conditions yet. Type them into the table, or compare the samples themselves:")
+            if b[1].button("Use each sample as its own group", key=f"{k}_own", icon=":material/group:", width="stretch"):
+                C.samples_as_groups(sd)
+                st.rerun()
         lv = [x for x in dict.fromkeys(ed["condition"].fillna("").astype(str)) if x]
         c = st.columns([2, 2, 1], vertical_alignment="bottom")
         ref = c[0].selectbox("Control", lv, index=lv.index(sd.reference) if sd.reference in lv else 0, key=f"{k}_ref") if lv else ""
@@ -321,5 +332,5 @@ class ScImport(Module):
             SU.color_editor(ws, sd, "celltype", k, 4)
 
 
-MODULE = ScImport(id="sc_import", name="Open .h5ad", category="Data", description="Open a processed single-cell file, confirm its columns and "
-                  "check the design.", icon=":material/upload_file:", provides=("sc",), order=10, assays=("scrna",))
+MODULE = ScImport(id="sc_import", name="Open data", category="Data", description="Open a single-cell file (.h5ad, 10x, BD Rhapsody, Seurat .rds, .h5mu, .loom), confirm its columns "
+                  "and check the design.", icon=":material/upload_file:", provides=("sc",), order=10, assays=("scrna",))

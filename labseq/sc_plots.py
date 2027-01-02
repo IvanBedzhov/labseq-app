@@ -212,12 +212,13 @@ def _bar_at(fig, k: int, title: str, xy: np.ndarray) -> dict:
 def umap_values(xy: np.ndarray, values: np.ndarray, *, panel=None, panel_order=None, title: str = "", bar: str = "Expression",
                 axes=("UMAP 1", "UMAP 2"), numbers: bool = False, same_scale: bool = True, on_top: bool = False, center: bool = False,
                 scale: str = "purple", limits: tuple[float, float] | None = None, size: float = 1.0, below: bool = False) -> go.Figure:
-    """Cells coloured by a number (a gene, a score). Panels share one colour scale unless ``same_scale`` is off. ``below``: colour bar
-    under a single map."""
+    """Cells coloured by a number (a gene, a score). Panels share one colour scale unless ``same_scale`` is off. The colour bar of a single
+    map is right under it, however wide the page; ``below``: a lower map for a narrow column."""
     values = np.asarray(values, dtype=float)
     panels = _panels(panel, len(values), panel_order)
     own = not same_scale and len(panels) > 1 and limits is None
-    fig, nc = _umap_frame(panels, xy, title, axes, numbers, 20 if below else 90, 0.05 if not own else 0.13 if _grid(len(panels))[1] > 2 else 0.16, 330 if below else 430)
+    under = below or len(panels) == 1
+    fig, nc = _umap_frame(panels, xy, title, axes, numbers, 20 if under else 90, 0.05 if not own else 0.13 if _grid(len(panels))[1] > 2 else 0.16, 330 if below else 430)
     shown = np.concatenate([i for _, i in panels])
     lim_all = limits or _limits(values[shown], center)
     n = max(len(i) for _, i in panels)
@@ -231,11 +232,44 @@ def umap_values(xy: np.ndarray, values: np.ndarray, *, panel=None, panel_order=N
             hovertemplate="%{customdata:.2f}<extra></extra>",
             marker=dict(size=_ps(_size(n) * size), color=values[d], cmin=lo, cmax=hi, colorscale=_colorscale(scale, center),
                         opacity=_op(0.9), line=_outline(), showscale=own or k == 0,
-                        colorbar=_bar_at(fig, k, bar, xy) if own else dict(title=dict(text=bar, side="bottom"), thickness=12, len=0.8, orientation="h", x=0.5, yref="container", y=0.02, yanchor="bottom")
-                        if below else dict(title=dict(text=bar), thickness=14, len=0.6, y=0.5, x=1.01))),
+                        colorbar=_bar_at(fig, k, bar, xy) if own else dict(title=dict(text=bar, side="bottom"), thickness=12, lenmode="fraction" if below else "pixels", len=0.8 if below else 260, orientation="h", x=0.5, yref="container",
+                                      y=0.02, yanchor="bottom")
+                        if under else dict(title=dict(text=bar), thickness=14, len=0.6, y=0.5, x=1.01))),
             row=k // nc + 1, col=k % nc + 1)
-    if below:
+    if under:
         fig.update_layout(height=fig.layout.height + 78, margin_b=128)
+    return fig
+
+
+def path_arrows(fig: go.Figure, at: dict[str, tuple[float, float]], arrows: list[tuple[str, str]], start: str) -> go.Figure:
+    """Draw the main path of a pseudotime on a map: a dot and name per group, arrows from earlier to later, the start as a star."""
+    ink = "#111111"
+    for color, wide in (("white", 5.5), (ink, 2.2)):
+        for a, b in arrows:
+            (x0, y0), (x1, y1) = at[a], at[b]
+            fig.add_annotation(x=x1, y=y1, ax=x0, ay=y0, xref="x", yref="y", axref="x", ayref="y", text="", showarrow=True, arrowhead=2, arrowsize=1.0 if color == ink else 0.8,
+                               arrowwidth=wide, arrowcolor=color, standoff=9, startstandoff=8)
+    for g, (x, y) in at.items():
+        first = g == start
+        fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", showlegend=False, hovertemplate=f"{g}<extra></extra>",
+                                 marker=dict(size=19 if first else 11, symbol="star" if first else "circle", color="#ffd43b" if first else "white", line=dict(color=ink, width=1.5))))
+        fig.add_annotation(x=x, y=y, text=f"<b>{g}</b>" + (" (start)" if first else ""), showarrow=False, yshift=18, bgcolor=ST.label_bg(), font=dict(size=ST.get().font_size * 0.85, color=ST.ink()))
+    return fig
+
+
+def s_path_arrows(fig, at, arrows, start):
+    """The same on the exported map."""
+    import matplotlib.patheffects as pe
+
+    ax = fig.axes[0]
+    halo = [pe.withStroke(linewidth=2.2, foreground="white")]
+    for a, b in arrows:
+        ax.annotate("", xy=at[b], xytext=at[a], zorder=5, arrowprops=dict(arrowstyle="-|>", color="#111", lw=1.1, shrinkA=4, shrinkB=5, path_effects=[pe.withStroke(linewidth=2.8, foreground="white")]))
+    for g, (x, y) in at.items():
+        first = g == start
+        ax.scatter([x], [y], s=70 if first else 16, marker="*" if first else "o", color="#ffd43b" if first else "white", edgecolor="#111", linewidth=0.7, zorder=6)
+        ax.annotate(g + (" (start)" if first else ""), (x, y), xytext=(0, 6), textcoords="offset points", ha="center", va="bottom", fontsize=S._label_fs() * 0.9, fontweight="bold", zorder=7,
+                    path_effects=halo)
     return fig
 
 
