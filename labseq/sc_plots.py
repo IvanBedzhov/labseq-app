@@ -584,7 +584,7 @@ def _s_axes(panels, xy, title, axes, numbers):
         if len(panels) > 1:
             a.set_title(_panel_name(panels[k][0], len(panels[k][1]), nc, "\n"), fontsize=S._label_fs() * 1.1)
     if title:
-        fig.suptitle(title, x=0.02, ha="left", fontsize=S._label_fs() * 1.3)
+        fig.suptitle(title, x=0.02, ha="left", fontsize=S._label_fs() * 1.3, **(dict(y=1.02, va="bottom") if nc > 1 else {}))  # above the two-line panel names
     return fig, ax.ravel()
 
 
