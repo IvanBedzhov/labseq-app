@@ -690,7 +690,7 @@ def _p_text(p: float | None) -> str:
 def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mapping[str, str] | pd.Series,
                samples: pd.DataFrame, group_by: str, kind: str = "Box + points", log: bool = True,
                padj: Mapping[str, float] | None = None, pair: tuple[str, str] | None = None,
-               ncols: int = 4, order: list[str] | None = None, ylab: str = "Normalised count") -> go.Figure:
+               ncols: int = 4, order: list[str] | None = None, ylab: str = "Normalised count", zero: bool = False) -> go.Figure:
     """One small plot per gene, groups on the x axis. ``padj`` + ``pair`` add a bracket with the DE padj
     between the two compared groups."""
     ids = [g for g in gene_ids if g in normalized.index]
@@ -741,6 +741,8 @@ def gene_panel(normalized: pd.DataFrame, gene_ids: list[str], gene_names: Mappin
                                          text=vals.index, hovertemplate="%{text}<br>%{y:.1f}<extra></extra>",
                                          showlegend=False, legendgroup=lvl), row=r, col=c)
         fig.update_yaxes(type="log" if log else "linear", row=r, col=c)
+        if zero and not log:  # one dot per group: without a 0 every difference looks the same size
+            fig.update_yaxes(range=[-0.03 * float(v.max() or 1), 1.1 * float(v.max() or 1)], row=r, col=c)
     fig.update_yaxes(title=ylab, col=1)
     if kind.startswith("Bar"):
         fig.update_layout(barmode="overlay")

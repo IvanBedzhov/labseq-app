@@ -917,22 +917,43 @@ class Pseudotime:
         return "Pseudotime along the path" if n in ("", "Path") else f"Pseudotime: {n}"
 
 
-LINKED = 0.05  # groups whose cells touch less than this (share of what chance mixing would give) are not connected
+LINKED = 0.03  # groups with fewer border cells than this (share of the smaller group) are not connected
 
 
 def group_links(graph: sp.spmatrix, labels: np.ndarray, groups: list[str]) -> pd.DataFrame:
-    """How strongly the cells of each two groups are neighbours of each other: links in the neighbour graph, divided by the number expected if
-    links were drawn at random between the cells of the two groups and all others (the idea of PAGA, Wolf et al. 2019, Genome Biol 20:59)."""
+    """How strongly each two groups touch: the number of their cells on the border (at least 20 % of the nearest neighbours in the one and at least
+    20 % in the other group), as a share of the smaller group. 0 = separate. On the ovary example, types that merge on the map reach 4 % and more,
+    separate types (T cells and phagocytes) stay below 3 %, where single doublets make the link."""
     code = pd.Categorical(labels, categories=groups).codes
-    g = sp.coo_matrix(graph)
-    k, n = len(groups), len(labels)
-    e = np.zeros((k, k))
-    np.add.at(e, (code[g.row], code[g.col]), 1)
-    size, out = np.bincount(code, minlength=k), e.sum(axis=1)
-    want = (out[:, None] * size[None, :] + out[None, :] * size[:, None]) / max(n - 1, 1)
-    w = np.minimum(np.divide(e + e.T, want, out=np.zeros_like(e), where=want > 0), 1.0)
-    np.fill_diagonal(w, 0)
+    g = sp.csr_matrix(graph)
+    k = len(groups)
+    one = sp.csr_matrix((np.ones(g.nnz), g.indices, g.indptr), shape=g.shape)
+    share = np.column_stack([np.asarray(one[:, np.flatnonzero(code == i)].sum(axis=1)).ravel() for i in range(k)])
+    share = share / np.maximum(share.sum(axis=1, keepdims=True), 1)
+    size = np.maximum(np.bincount(code, minlength=k), 1)
+    w = np.zeros((k, k))
+    for i in range(k):
+        for j in range(i):
+            n = ((share[:, i] >= 0.2) & (share[:, j] >= 0.2) & np.isin(code, [i, j])).sum()
+            w[i, j] = w[j, i] = min(n / min(size[i], size[j]), 1.0)
     return pd.DataFrame(w, index=groups, columns=groups)
+
+
+def start_cell(dc: np.ndarray, labels: np.ndarray, start: str, graph: sp.spmatrix) -> int:
+    """The cell the path starts from: the outermost cell of the start group when the group lies at an end of the path, its middle cell when other
+    groups lie on both sides. Cells sitting among other groups (fewer than half of the neighbours from the start group) are not used."""
+    st = labels == start
+    g = sp.csr_matrix(graph)
+    own = np.asarray(sp.csr_matrix((np.ones(g.nnz), g.indices, g.indptr), shape=g.shape)[:, np.flatnonzero(st)].sum(axis=1)).ravel()
+    pure = np.flatnonzero(st & (own >= 0.5 * np.maximum(np.diff(g.indptr), 1)))
+    cand = pure if len(pure) >= 5 else np.flatnonzero(st)
+    here = np.median(dc[cand])
+    others = np.array([np.median(dc[labels == x]) for x in pd.unique(labels[~st])])
+    if len(others) and (others < here).any() and (others > here).any():
+        return int(cand[np.argmin(np.abs(dc[cand] - here))])
+    up = here >= (np.median(others) if len(others) else np.mean(dc))
+    lim = np.quantile(dc[cand], 0.99 if up else 0.01)  # not a single stray cell
+    return int(cand[np.argmin(np.abs(dc[cand] - lim))])
 
 
 def islands(links: pd.DataFrame, cut: float = LINKED) -> list[list[str]]:
@@ -980,14 +1001,11 @@ def pseudotime(sd: SCData, rep_key: str, column: str, groups: list[str], start: 
     a = ad.AnnData(np.zeros((len(ix), 1), dtype=np.float32))
     a.obsm["X_rep"] = sd.embeddings[rep_key][ix]
     sc.pp.neighbors(a, n_neighbors=n_neighbors, use_rep="X_rep", random_state=seed)
-    links = group_links(a.obsp["connectivities"], lab[ix], list(groups))
+    links = group_links(a.obsp["distances"], lab[ix], list(groups))
     _tell(progress, 0.4, "diffusion map")
     sc.tl.diffmap(a, n_comps=15)
     dc = a.obsm["X_diffmap"][:, 1]
-    st = lab[ix] == start
-    direction = np.sign(np.mean(dc[st]) - np.mean(dc)) or 1.0
-    cand = np.flatnonzero(st)
-    a.uns["iroot"] = int(cand[np.argmax(direction * dc[cand])])
+    a.uns["iroot"] = start_cell(dc, lab[ix], start, a.obsp["distances"])
     _tell(progress, 0.7, "pseudotime")
     sc.tl.dpt(a, n_dcs=10)
     pt = a.obs["dpt_pseudotime"].to_numpy(dtype=float)
@@ -1084,6 +1102,9 @@ class Signals:
     groups: list[str]
     settings: dict
     missing_pairs: int = 0
+    means: pd.DataFrame | None = None  # genes of the resource x groups: mean expression (log, normalised)
+    pct: pd.DataFrame | None = None  # the same: % of cells with the gene
+    cells: dict[str, int] | None = None  # cells per group
 
 
 def _lr_index(sd: SCData, lr: pd.DataFrame) -> tuple[list[list[int]], list[list[int]], np.ndarray, pd.DataFrame]:
@@ -1174,7 +1195,9 @@ def signalling(sd: SCData, column: str, mask: np.ndarray | None = None, min_pct:
     t["kind"] = np.where(t["sender"] == t["receiver"], "within one cell type (autocrine)", "between cell types")
     t = t.sort_values(["padj", "strength"], ascending=[True, False]).reset_index(drop=True)
     _tell(progress, 1.0, "done")
-    return Signals(t, column, levels, {"min_pct": min_pct, "perms": perms, "which": which, "min_cells": min_cells}, len(lr0) - len(lr))
+    names = sd.gene_names.astype(str).to_numpy()[genes]
+    return Signals(t, column, levels, {"min_pct": min_pct, "perms": perms, "which": which, "min_cells": min_cells}, len(lr0) - len(lr),
+                   pd.DataFrame(mean, index=names, columns=levels), pd.DataFrame(100 * frac, index=names, columns=levels), {v: int(counts[v]) for v in levels})
 
 
 def summary(sig: Signals, q: float = 0.05) -> tuple[pd.DataFrame, pd.DataFrame]:

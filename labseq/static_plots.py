@@ -521,7 +521,7 @@ def expression_heatmap(values, gene_names, samples=None, group_by=None, title=""
 
 @ST.styled("gene", after=_finish)
 def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + points", log=True, padj=None,
-               pair=None, ncols=4, order=None, ylab="Normalised count"):
+               pair=None, ncols=4, order=None, ylab="Normalised count", zero=False):
     ids = [g for g in gene_ids if g in normalized.index]
     n = max(len(ids), 1)
     nc = min(ncols, n)
@@ -568,6 +568,8 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
         ax.set_xticks(list(xs), levels, rotation=45, ha="right")
         if log:
             ax.set_yscale("log")
+        elif zero:
+            ax.set_ylim(-0.03 * float(v.max() or 1), 1.1 * float(v.max() or 1))
         if k % nc == 0:
             ax.set_ylabel(ylab)
         name = str(gene_names.get(gid, gid))

@@ -251,7 +251,7 @@ def path_arrows(fig: go.Figure, at: dict[str, tuple[float, float]], arrows: list
                                arrowwidth=wide, arrowcolor=color, standoff=9, startstandoff=8)
     for g, (x, y) in at.items():
         first = g == start
-        fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", showlegend=False, hovertemplate=f"{g}<extra></extra>",
+        fig.add_trace(go.Scattergl(x=[x], y=[y], mode="markers", showlegend=False, hovertemplate=f"{g}<extra></extra>",  # gl like the cells, or it would be drawn below them
                                  marker=dict(size=19 if first else 11, symbol="star" if first else "circle", color="#ffd43b" if first else "white", line=dict(color=ink, width=1.5))))
         fig.add_annotation(x=x, y=y, text=f"<b>{g}</b>" + (" (start)" if first else ""), showarrow=False, yshift=18, bgcolor=ST.label_bg(), font=dict(size=ST.get().font_size * 0.85, color=ST.ink()))
     return fig

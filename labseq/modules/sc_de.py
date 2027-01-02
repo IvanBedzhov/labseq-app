@@ -515,7 +515,7 @@ class ScDE(Module):
         gn = res.table["gene_name"]
         every = len(r.results) > 1 and st.toggle("One gene in every cell type", False, key="scd_g_every",
                                                   help="Off: your genes in the cell type chosen above.")
-        a2 = dict(kind="Mean + points", order=[s.reference, s.target], pair=(s.reference, s.target), log=False, ylab="Normalised count")
+        a2 = dict(kind="Mean + points", order=[s.reference, s.target], pair=(s.reference, s.target), log=False, ylab="Normalised count", zero=r.untested)
         if every:
             g = SU.gene_box(ws, sd, "Gene")
             if g is None:
@@ -621,7 +621,7 @@ class ScDE(Module):
         names = names[~names.index.duplicated()]
         m.index = q.index = [str(names.get(i, i)) for i in ids]
         m = m[m.notna().any(axis=1)]
-        m = m.assign(**{f"{t} (not tested)": np.nan for t in r.skipped})
+        m = m.assign(**{f"{t} ({'too few cells' if one else 'not tested'})": np.nan for t in r.skipped})
         star = q.reindex(index=m.index, columns=m.columns).map(lambda v: "*" if v < s.alpha else "")
         kw = dict(title=f"{s.target} vs {s.reference}", cbar="log2FC", text=star, cluster_rows=bool(m[types].notna().all().all()) and not r.skipped and len(m) > 2)
         SU.figure(ws, "de_across", P.matrix_heatmap(m, **kw), lambda: S.matrix_heatmap(m, **kw), lambda: m, section=SECTION, marks=f"red: higher in {s.target}, blue: lower; " + ("not tested" if one else f"* adjusted p < {s.alpha:g}") + "; empty = too few reads", title="Fold changes across cell types",

@@ -38,7 +38,7 @@ class ScComposition(Module):
         rows = [s for c in (conds or [""]) for s in share.index if g.get(s, "") == c]
         col = SU.colors(ws, sd, "celltype")
         a = (share.loc[rows], col)
-        kw = dict(groups=g if conds else None, title="Cell types per replicate", legend="Cell type")
+        kw = dict(groups=g if conds and not sd.own_groups else None, title="Cell types per replicate", legend="Cell type")
         SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), lambda: a[0], title="Cell types per replicate",
                   how="One bar per replicate, all its cells = 100 %. The height of a colour is the share of that cell type. Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
                           "was dissected and dissociated also changes shares.")
