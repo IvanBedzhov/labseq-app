@@ -119,8 +119,9 @@ def _num(v: float) -> str:
     return f"{v:,.0f}" if v >= 10 or float(v).is_integer() else f"{v:.2g}"
 
 
-def _width(v: float, top: float) -> float:
-    return 0.8 + 8.2 * abs(v) / top
+def _width(v: float, top: float, low: float = 0.0) -> float:
+    """From 1.2 px for the weakest link that is drawn to 9 px for the strongest."""
+    return 1.2 + 7.8 * (max(abs(v) - low, 0) / (top - low) if top > low else 1.0)
 
 
 def _radius(v: float, top: float) -> float:
@@ -192,7 +193,7 @@ def network_scene(panels: dict[str, pd.DataFrame], colors: dict[str, str], *, lo
                 continue  # the other direction of the chosen type: left out, not only faded
             c = (UP if v > 0 else DOWN) if change else colors.get(a, "#555555")
             what = f"{a} → {b}: " + (f"{v:+,.0f}" if change and unit == "pairs" else f"{v:+.2f}" if change else f"{v:,.0f}" if unit == "pairs" else f"{v:.1f}") + f" {unit}"
-            _arrow(sc, at[a], at[b], size[a], size[b], _width(v, top), c if touch else FADED, 0.75 if touch else 0.25, what, away)
+            _arrow(sc, at[a], at[b], size[a], size[b], _width(v, top, lowest), c if touch else FADED, 0.75 if touch else 0.25, what, away)
         for k in range(len(sc.lines) - 1, -1, -1):  # from the circle's own coordinates to the panel
             if "done" in sc.lines[k]:
                 break
@@ -227,12 +228,16 @@ def _wrap(g: str, n: int = 16) -> str:
 
 def _network_legend(sc: Scene, x: float, top: float, dtop: float, lowest: float, unit: str, dot_name: str, change, missing: bool, focus: bool) -> None:
     y = -0.35
-    sc.text(x, y, "Line width" + ("\n(difference)" if change else ""), bold=True, size=0.95, va="middle")
-    y -= 0.3 if change else 0.24
-    marks = [v for v in dict.fromkeys([_nice(top / 6), _nice(top / 2), top if unit == "pairs" else _nice(top)]) if v >= lowest * 0.999] or [top]
-    for v in marks:
-        sc.line([x, x + 0.4], [y, y], GREY, _width(v, top), 0.9)
-        sc.text(x + 0.48, y, f"{_num(v)} {unit}", size=0.9)
+    sc.text(x, y, "Line width:", bold=True, size=0.95, va="middle")
+    what = {"pairs": "number of pairs", "strength": "summed strength"}.get(unit, unit)
+    sc.text(x, y - 0.17, ("difference in " if change else "") + what, size=0.9)
+    y -= 0.4
+    whole = unit == "pairs"
+    first = max(lowest, 1.0 if whole else top / 20)
+    mid = (first + top) / 2
+    for v in dict.fromkeys([first, round(mid) if whole else mid, top]):
+        sc.line([x, x + 0.4], [y, y], GREY, _width(v, top, lowest), 0.9)
+        sc.text(x + 0.48, y, _num(round(v, 0 if v >= 10 else 2)), size=0.9)
         y -= 0.2
     y -= 0.14
     sc.text(x, y, "Line colour", bold=True, size=0.95)
@@ -387,7 +392,7 @@ def heatmaps(panels, *, bar: str, xlab: str = "", ylab: str = "", center: bool =
         r, c = k // nc + 1, k % nc + 1
         z, tx = h["z"][k], h["text"][k]
         fig.add_trace(go.Heatmap(z=z, x=[str(v) for v in p.columns], y=[str(v) for v in p.index], zmin=h["lo"], zmax=h["hi"], colorscale=h["scale"], showscale=k == 0, xgap=1, ygap=1,
-                                 colorbar=_cbar(bar, len=1.0) | dict(len=min(260, nr * body + 30), lenmode="pixels"), customdata=p.to_numpy(dtype=float), hovertemplate=(f"{name}<br>" if name else "") + (
+                                 colorbar=_cbar(bar) | dict(len=min(260, nr * body + 30), lenmode="pixels"), customdata=p.to_numpy(dtype=float), hovertemplate=(f"{name}<br>" if name else "") + (
                                      "%{y} → %{x}" if ylab == "Sender" else "%{y}, %{x}") + ": %{customdata:.3g}<extra></extra>"), row=r, col=c)
         if tx is not None:
             for i in range(z.shape[0]):

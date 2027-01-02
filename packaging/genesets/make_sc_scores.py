@@ -1,6 +1,7 @@
 """Build labseq/data/sc_scores.json.gz: the ready-made scores of the single-cell pages.
 
     uv run --with rdata python packaging/genesets/make_sc_scores.py MSIGDBR_DIR PROGENY_DIR
+    uv run --with rdata python packaging/genesets/make_sc_scores.py MSIGDBR_DIR   (only the metabolic pathways, the other sets stay)
 
 MSIGDBR_DIR: unpacked conda-forge package r-msigdbr 7.5.1 (MSigDB 7.5.1, human symbols);
 PROGENY_DIR: unpacked bioconda package bioconductor-progeny 1.24.0 (Apache 2.0).
@@ -66,6 +67,33 @@ HALLMARK = {  # set -> (theme, name, what a high score means)
                                    "pathway members, inhibitors included: for activity prefer the Wnt response"),
     "ESTROGEN_RESPONSE_EARLY": ("Hormones", "Oestrogen response, early (Hallmark)", "genes up early after oestradiol"),
 }
+# Reactome pathways (CC0) from MSigDB, for the Metabolism tab: id -> (Reactome set, name, what the genes do)
+METABOLISM = {
+    "tca": ("CITRIC_ACID_CYCLE_TCA_CYCLE", "TCA cycle", "enzymes of the citric acid cycle in the mitochondria"),
+    "pdh": ("REGULATION_OF_PYRUVATE_DEHYDROGENASE_PDH_COMPLEX", "Pyruvate dehydrogenase", "lets pyruvate from glycolysis into the TCA cycle, with its regulators"),
+    "ppp": ("PENTOSE_PHOSPHATE_PATHWAY", "Pentose phosphate pathway", "makes NADPH and ribose from glucose"),
+    "glycogen": ("GLYCOGEN_METABOLISM", "Glycogen metabolism", "stores glucose as glycogen and releases it"),
+    "fao": ("MITOCHONDRIAL_FATTY_ACID_BETA_OXIDATION", "Fatty acid oxidation", "burns fatty acids in the mitochondria"),
+    "fas": ("FATTY_ACYL_COA_BIOSYNTHESIS", "Fatty acid synthesis", "makes and lengthens fatty acids"),
+    "triglyceride": ("TRIGLYCERIDE_METABOLISM", "Triglyceride metabolism", "stores fat and breaks it down"),
+    "sphingolipid": ("SPHINGOLIPID_DE_NOVO_BIOSYNTHESIS", "Sphingolipid synthesis", "makes ceramides and sphingolipids"),
+    "cholesterol": ("CHOLESTEROL_BIOSYNTHESIS", "Cholesterol synthesis", "makes cholesterol"),
+    "steroid": ("METABOLISM_OF_STEROID_HORMONES", "Steroid hormone metabolism", "makes and converts steroid hormones"),
+    "prostaglandin": ("SYNTHESIS_OF_PROSTAGLANDINS_PG_AND_THROMBOXANES_TX", "Prostaglandin synthesis", "makes prostaglandins and thromboxanes"),
+    "ketone": ("KETONE_BODY_METABOLISM", "Ketone body metabolism", "makes and uses ketone bodies"),
+    "glutamine": ("GLUTAMATE_AND_GLUTAMINE_METABOLISM", "Glutamine & glutamate", "makes and uses glutamine and glutamate"),
+    "serine": ("SERINE_BIOSYNTHESIS", "Serine synthesis", "makes serine from glucose"),
+    "folate": ("METABOLISM_OF_FOLATE_AND_PTERINES", "Folate (one-carbon) metabolism", "one-carbon units for nucleotides and methylation"),
+    "bcaa": ("BRANCHED_CHAIN_AMINO_ACID_CATABOLISM", "Branched-chain amino acid breakdown", "breaks down leucine, isoleucine and valine"),
+    "tryptophan": ("TRYPTOPHAN_CATABOLISM", "Tryptophan breakdown", "the kynurenine pathway with IDO1 and TDO2, also important for immune tolerance"),
+    "purine": ("PURINE_RIBONUCLEOSIDE_MONOPHOSPHATE_BIOSYNTHESIS", "Purine synthesis", "makes purines from scratch"),
+    "salvage": ("PURINE_SALVAGE", "Purine salvage", "recycles purines"),
+    "glutathione": ("GLUTATHIONE_SYNTHESIS_AND_RECYCLING", "Glutathione synthesis", "makes and recycles the antioxidant glutathione"),
+    "heme": ("HEME_BIOSYNTHESIS", "Heme synthesis", "makes heme"),
+    "iron": ("IRON_UPTAKE_AND_TRANSPORT", "Iron uptake & transport", "iron import, storage and export; includes the proton pump of acid vesicles"),
+    "retinoic": ("RA_BIOSYNTHESIS_PATHWAY", "Retinoic acid synthesis", "makes and breaks down retinoic acid"),
+    "hyaluronan": ("HYALURONAN_METABOLISM", "Hyaluronan metabolism", "makes, takes up and breaks down hyaluronan"),
+}
 PROGENY = {"WNT": ("Signalling (response genes)", "Wnt response"), "TGFb": ("Signalling (response genes)", "TGF-beta response"),
            "MAPK": ("Signalling (response genes)", "MAPK / ERK response"),
            "PI3K": ("Signalling (response genes)", "PI3K response"),
@@ -82,7 +110,7 @@ def to_mouse(human: list[str]) -> list[str]:
     return [g for g in dict.fromkeys(t["ortholog"]) if g]
 
 
-def main(msig: str, prog: str) -> None:
+def main(msig: str, prog: str = "") -> None:
     out = []
 
     def add(id_, theme, name, what, ref, version, human, mouse=None, down_h=(), down_m=None, origin="human", context="",
@@ -95,11 +123,15 @@ def main(msig: str, prog: str) -> None:
                         conversion=conversion, lost=lost, up=dict(human=list(human), mouse=list(mouse)),
                         down=dict(human=list(down_h), mouse=list(down_m or []))))
 
+    target = ROOT / "labseq" / "data" / "sc_scores.json.gz"
+    if not prog:
+        out.extend(s for s in json.loads(gzip.decompress(target.read_bytes()))["sets"] if not s["id"].startswith("m_"))
     cc = "human melanoma, single cells"
-    add("tirosh_s", "Cell cycle & growth", "S phase", "cells copying their DNA", "tirosh", "43 genes, current symbols", S,
-        context=cc)
-    add("tirosh_g2m", "Cell cycle & growth", "G2/M phase", "cells about to divide or dividing", "tirosh",
-        "54 genes, current symbols", G2M, context=cc)
+    if prog:
+        add("tirosh_s", "Cell cycle & growth", "S phase", "cells copying their DNA", "tirosh", "43 genes, current symbols", S,
+            context=cc)
+        add("tirosh_g2m", "Cell cycle & growth", "G2/M phase", "cells about to divide or dividing", "tirosh",
+            "54 genes, current symbols", G2M, context=cc)
     stem = Path(msig) / "lib/R/library/msigdbr/R/sysdata"
     sets, members, genes = (rdb.load(stem, n) for n in ("msigdbr_genesets", "msigdbr_geneset_genes", "msigdbr_genes"))
     sym = genes.drop_duplicates("gene_id").set_index("gene_id")["human_gene_symbol"]
@@ -109,6 +141,23 @@ def main(msig: str, prog: str) -> None:
         ids = members.loc[members["gs_id"] == gid, "gene_id"]
         return sorted(set(sym.reindex(ids).dropna())), str(gid)
 
+    def metabolism() -> None:
+        for k, (src, name, what) in METABOLISM.items():
+            g, gid = get(f"REACTOME_{src}")
+            add(f"m_{k}", "Metabolism", name, what, "reactome", f"Reactome, from MSigDB 7.5.1, {gid}", g, context="human pathway map, curated by experts; genes of the enzymes and transporters")
+
+    def save() -> None:
+        blob = json.dumps({"aliases": ALIASES, "sets": out}, indent=0).encode()
+        with open(target, "wb") as fh, gzip.GzipFile(fileobj=fh, mode="wb", mtime=0, filename="") as z:
+            z.write(blob)
+        for s in out:
+            print(f"{s['id']:40} human {len(s['up']['human'])}+{len(s['down']['human'])}  mouse {len(s['up']['mouse'])}+"
+                  f"{len(s['down']['mouse'])}  lost {s['lost']}")
+
+    if not prog:
+        metabolism()
+        save()
+        return
     for k, (theme, name, what) in HALLMARK.items():
         g, gid = get(f"HALLMARK_{k}")
         add(f"h_{k.lower()}", theme, name, what, "msigdb", f"MSigDB 7.5.1, {gid}", g,
@@ -134,13 +183,8 @@ def main(msig: str, prog: str) -> None:
     add("control_liver", "Negative control", "Liver genes (should show nothing)",
         "adult liver genes: outside liver, yolk sac or gut endoderm no real change is expected", "hsiao",
         f"MSigDB 7.5.1, {gid}", g, context="human adult liver, bulk tissue")
-    blob = json.dumps({"aliases": ALIASES, "sets": out}, indent=0).encode()
-    with open(ROOT / "labseq" / "data" / "sc_scores.json.gz", "wb") as fh, gzip.GzipFile(fileobj=fh, mode="wb", mtime=0,
-                                                                                     filename="") as z:
-        z.write(blob)
-    for s in out:
-        print(f"{s['id']:40} human {len(s['up']['human'])}+{len(s['down']['human'])}  mouse {len(s['up']['mouse'])}+"
-              f"{len(s['down']['mouse'])}  lost {s['lost']}")
+    metabolism()
+    save()
 
 
 if __name__ == "__main__":
