@@ -521,7 +521,7 @@ def expression_heatmap(values, gene_names, samples=None, group_by=None, title=""
 
 @ST.styled("gene", after=_finish)
 def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + points", log=True, padj=None,
-               pair=None, ncols=4, order=None, ylab="Normalised count"):
+               pair=None, ncols=4, order=None, ylab="Normalised count", zero=False):
     ids = [g for g in gene_ids if g in normalized.index]
     n = max(len(ids), 1)
     nc = min(ncols, n)
@@ -568,6 +568,8 @@ def gene_panel(normalized, gene_ids, gene_names, samples, group_by, kind="Box + 
         ax.set_xticks(list(xs), levels, rotation=45, ha="right")
         if log:
             ax.set_yscale("log")
+        elif zero:
+            ax.set_ylim(-0.03 * float(v.max() or 1), 1.1 * float(v.max() or 1))
         if k % nc == 0:
             ax.set_ylabel(ylab)
         name = str(gene_names.get(gid, gid))
@@ -1444,8 +1446,8 @@ def network(edges, nodes, pos, values, degree, hubs, title="", cbar="kME", label
                     linewidth=[1.4 if n in hub else 0.3 for n in nodes], zorder=2, **kw)
     for i, n in enumerate(nodes):
         if n in hub or len(nodes) <= 60:
-            ax.text(pos[i, 0], pos[i, 1], labels.get(n, n), fontsize=_label_fs() * (1 if n in hub else 0.75),
-                    ha="center", va="bottom", style="italic", zorder=3)
+            ax.annotate(labels.get(n, n), pos[i], xytext=(0, ((12 + rel[i] * 70) * ST.get().point_size) ** 0.5 / 2 + 0.5), textcoords="offset points",
+                        fontsize=_label_fs() * (1 if n in hub else 0.75), ha="center", va="bottom", style="italic", zorder=3)
     if not colors:
         fig.colorbar(sc, ax=ax, label=cbar, shrink=0.6)
     ax.axis("off")

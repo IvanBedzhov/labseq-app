@@ -44,6 +44,9 @@ _NAME = {
     "sample": (r"^sample", r"^replicate", r"^embryo", r"^mouse", r"^animal", r"^donor", r"^orig\.?ident", r"^rep$",
                r"^library", r"sample", r"^batch"),
 }
+IDENTS = "active_ident"  # the active identities of a Seurat object, when its table does not have them (sc_readers)
+_NUMBERED = re.compile(r"(?:clusters?|c)?[\s_.-]*\d+(?:[._]\d+)*", re.I)
+_CLUSTERS = re.compile(r"leiden|louvain|cluster|_res\.\d", re.I)
 SYMBOL_COLS = ("gene_symbols", "gene_symbol", "symbol", "gene_name", "gene_names", "feature_name", "gene_short_name",
                "Symbol", "SYMBOL", "features")
 
@@ -100,6 +103,7 @@ class SCData:
     barcodes: pd.Series | None = None
     variance: np.ndarray | None = None  # share of variance of each PC, when the file has it
     ko_gene: str = ""  # the gene that is knocked out, if the user named it
+    own_groups: bool = False  # no condition in the file: every sample is its own group
     version: int = 0  # counts up when samples, roles or conditions change (saved calculations are then done again)
 
     # ----------------------------------------------------------------- cells
@@ -125,6 +129,8 @@ class SCData:
     def column(self, role: str) -> pd.Series | None:
         """Text values of a role (celltype, condition, sample) or of any obs column, one per cell ('' = missing)."""
         if role == "condition" and "sample" in self.roles and self.roles.get("sample") and "group" in self.samples:
+            if not self.groups().ne("").any():
+                return None  # the sample table has no condition yet: the same as a file without one
             s = self.column("sample")
             return s.map(self.samples["group"].astype(str)).fillna("")
         col = self.roles.get(role, role) if role in ROLES else role
@@ -489,6 +495,8 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
     # scores such as 'cell_type_whole_Keratinocyte' are numbers; only clusters may be numbered
     named = {c for c in cat if not pd.api.types.is_float_dtype(obs[c]) and not pd.api.types.is_bool_dtype(obs[c])}
 
+    words = {c for c in named if size[c] >= 2 and has_names(obs[c])}
+
     def pick(role: str, ok) -> str | None:
         for pat in _NAME[role]:
             for c in obs:
@@ -497,7 +505,11 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
         return None
 
     out: dict[str, str | None] = {}
-    out["celltype"] = pick("celltype", lambda c: size[c] >= 2 and (c in named or bool(re.search(r"leiden|louvain|cluster", c, re.I))))
+    # a column with names goes before one with cluster numbers, whatever the columns are called
+    out["celltype"] = pick("celltype", lambda c: c in words) or (IDENTS if IDENTS in words else None)
+    if not out["celltype"]:
+        out["celltype"] = names_of_clusters(obs, [c for c in obs if c in words], [c for c in obs if c in cat and c not in words]) or pick(
+            "celltype", lambda c: size[c] >= 2 and (c in named or bool(_CLUSTERS.search(c))))
     out["condition"] = pick("condition", lambda c: 2 <= size[c] <= 12 and c != out["celltype"])
     cond = out["condition"]
 
@@ -508,6 +520,23 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
 
     out["sample"] = pick("sample", rep)
     return out
+
+
+def has_names(v: pd.Series) -> bool:
+    """Some of the values are names, not only cluster numbers (0, 1, 2 or c1, cluster 2)."""
+    t = pd.Series(text(v).unique())
+    return not t[t != ""].map(lambda x: bool(_NUMBERED.fullmatch(x.strip()))).all()
+
+
+def names_of_clusters(obs: pd.DataFrame, words: list[str], numbered: list[str]) -> str | None:
+    """The column that gives every cluster number one name, when its own name does not say that it holds cell types."""
+    other = re.compile("|".join(_NAME["condition"] + _NAME["sample"]), re.I)
+    for k in numbered:
+        if _CLUSTERS.search(k) and obs[k].nunique() >= 2:
+            for c in words:
+                if not other.search(c) and nested(obs, k, c):
+                    return c
+    return None
 
 
 def nested(obs: pd.DataFrame, inner: str, outer: str) -> bool:
@@ -639,7 +668,7 @@ def restore(sd: SCData) -> None:
     p = Path(sd.path)
     if not p.exists():
         raise SingleCellError(f"The .h5ad file is no longer at {p}. Projects keep the results, but the cells are read from your "
-                              "file: put it back there, or open it again on the Open .h5ad page.")
+                              "file: put it back there, or open it again on the Open data page.")
     import h5py
 
     with h5py.File(p, "r") as f:
@@ -708,12 +737,33 @@ def sample_table(sd: SCData) -> pd.DataFrame:
         t = pd.DataFrame({"s": s, "v": text(sd.obs[c]).reindex(s.index)}).drop_duplicates()
         if not t["s"].duplicated().any():
             cols[c] = t.set_index("s")["v"].reindex(order)
-    out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
+    if ccol is not None and ccol == sd.roles.get("sample"):  # one sample per condition, told apart by the same column
+        out["group"] = order
+    else:
+        out["group"] = cols.pop(ccol).to_numpy() if ccol in cols else conditions_from_names(order) or "" if ccol is None else ""
     out["cells"] = s.value_counts().reindex(order).to_numpy()
     for c, v in cols.items():
         if c not in out:
             out[c] = v.to_numpy()
     return out
+
+
+def samples_as_groups(sd: SCData) -> None:
+    """Every sample becomes its own group, to compare samples with each other when the file has no condition."""
+    t = sd.samples.copy()
+    t["group"] = list(t.index.astype(str))
+    set_samples(sd, t)
+
+
+WHOLE = "sample_from_groups"
+
+
+def groups_as_samples(sd: SCData) -> None:
+    """A file without a replicate column: the cells of each condition (or all cells) count as one sample."""
+    c = sd.column("condition")
+    sd.obs[WHOLE] = c.replace("", pd.NA).to_numpy() if c is not None else "all cells"
+    sd.roles["sample"] = WHOLE
+    set_samples(sd)
 
 
 def is_code(c: str) -> bool:
@@ -763,6 +813,10 @@ def set_samples(sd: SCData, table: pd.DataFrame | None = None) -> None:
     """Store the sample table (from the file, or as edited) and pick the control and the test condition."""
     sd.version += 1
     sd.samples = sample_table(sd) if table is None else table
+    if table is None and len(sd.samples) == 2 and not (sd.samples["group"].astype(str) != "").any():
+        sd.samples["group"] = list(sd.samples.index.astype(str))  # two samples and no condition: the samples are what there is to compare
+    g = sd.samples["group"].astype(str) if "group" in sd.samples else pd.Series(dtype=str)
+    sd.own_groups = len(g) > 1 and (g == g.index.astype(str)).all()
     if "group" in sd.samples:
         lv = [x for x in dict.fromkeys(sd.samples["group"].astype(str)) if x]
     else:

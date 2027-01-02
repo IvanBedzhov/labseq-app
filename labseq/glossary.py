@@ -26,6 +26,7 @@ GLOSSARY: dict[str, str] = {
     'BETA': "Binding and expression target analysis: whether a factor's binding near genes goes with their "
             'up- or down-regulation (activator or repressor), from regulatory potential.',
     'bigWig': 'Indexed file of signal along the genome (coverage); what the genome browser and profiles read.',
+    'BMP': 'Bone morphogenetic protein: a family of signalling proteins (Bmp2, Bmp4 and others) that act through SMAD1/5/9.',
     'C57BL/6 × CAST': 'Two mouse strains; crosses give reads that can be told apart by SNPs (for allele-'
                       'specific methylation).',
     'CC BY 4.0': 'A licence of published data: anyone may use and share it when the source is named.',
@@ -67,8 +68,10 @@ GLOSSARY: dict[str, str] = {
     'family': 'Transposable element family (e.g. L1Md_T); families group into classes (LINE, SINE, LTR, DNA) '
               'and split into subfamilies.',
     'FDR': 'False discovery rate: the expected share of false positives among the results called significant.',
+    'FGF': 'Fibroblast growth factor: a family of signalling proteins that act through the receptors Fgfr1 to Fgfr4.',
     'FPKM': 'Fragments per kilobase per million reads: length- and depth-normalised expression; fine for '
             'looking, not for DE tests (use counts).',
+    'GDF': 'Growth differentiation factor: signalling proteins related to the BMPs, for example Gdf9 from the oocyte.',
     'GREAT': 'Genomic regions enrichment of annotations tool: GO enrichment for regions, via the genes whose '
              'regulatory domain they fall in (binomial test over regions).',
     'GS': 'Gene significance (WGCNA): correlation of a gene with a trait; with high kME it marks trait-'
@@ -107,6 +110,7 @@ GLOSSARY: dict[str, str] = {
     'MDS': 'Multidimensional scaling: like PCA, places samples so that distances on the plot match their '
            'differences.',
     'MERVL': 'Mouse endogenous retrovirus L: active in the 2-cell embryo, silent later.',
+    'Metacell': 'A small group of similar cells of one sample, joined because one cell has too few reads to correlate genes.',
     'Δ methylation': 'Difference in % methylation between two groups, in percentage points (pp): 60 % vs 40 %'
                      ' is Δ 20 pp.',
     'MEX': 'Market Exchange format: the folder of three files (matrix.mtx, barcodes, features) in which 10x Cell Ranger and others write counts per cell.',
@@ -155,6 +159,7 @@ GLOSSARY: dict[str, str] = {
     'subfamily': 'Finer transposable element group within a family (e.g. L1Md_T within L1); differ in age.',
     't-SNE': 'Older kind of cell map, like UMAP: neighbours are meaningful, distances between groups are not.',
     'TAB-seq': 'TET-assisted bisulfite sequencing: reads 5hmC only (like E5hmC-seq).',
+    'TCA cycle': 'Tricarboxylic acid (Krebs) cycle: burns acetyl-CoA in the mitochondria and feeds the respiratory chain.',
     'TE': 'Transposable element: DNA that can (or once could) copy itself to new places; about 40 % of the '
           'mouse genome.',
     'TET': 'Ten-eleven translocation enzymes (TET1-3): oxidise 5mC to 5hmC and beyond, the first step of '

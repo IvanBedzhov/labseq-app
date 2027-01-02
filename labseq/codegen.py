@@ -321,6 +321,32 @@ def deseq(res, counts: pd.DataFrame, what: str = "genes", size_factors: pd.Serie
     return Script(title, "\n".join(py), "\n".join(r), inputs, refs)
 
 
+def fold_changes(res, counts: pd.DataFrame, title: str = "", prior: float = 5.0) -> Script:
+    """Fold changes without a test (a group with one sample), as :func:`labseq.analysis.deseq.fold_changes`."""
+    s = res.settings
+    title = title or f"Fold changes without a test: {res.name}"
+    sheet = res.samples[[s.factor]].set_axis(["group"], axis=1).astype(str)
+    inputs = {"counts.tsv.gz": _csv(counts[list(sheet.index)]), "samples.tsv": _csv(sheet, gz=False)}
+    files = list(inputs)
+    py = [_header(title, "python", files), "", "import numpy as np", "import pandas as pd", "",
+          'counts = pd.read_csv("counts.tsv.gz", sep="\t", index_col=0)', 'group = pd.read_csv("samples.tsv", sep="\t", index_col=0, dtype=str)["group"]',
+          f"#> Genes with at least {s.min_count} reads in one of the samples.", f"counts = counts[(counts >= {s.min_count}).any(axis=1)]",
+          "#> Size factors: median of ratios (as DESeq2), from the genes seen in every sample.",
+          "log = np.log(counts[(counts > 0).all(axis=1)])", "factors = np.exp(log.sub(log.mean(axis=1), axis=0).median())", "norm = counts / factors",
+          f"ref = norm[group.index[group == {s.reference!r}]].mean(axis=1)", f"tgt = norm[group.index[group == {s.target!r}]].mean(axis=1)",
+          f"#> {prior:g} reads are added to both groups, so that genes with hardly any reads don't lead the list.",
+          f'res = pd.DataFrame({{"mean": (ref + tgt) / 2, "log2FoldChange": np.log2((tgt + {prior:g}) / (ref + {prior:g}))}})',
+          "#> No p-values: with one sample in a group the variation between animals is unknown.",
+          'res.sort_values("log2FoldChange", key=abs, ascending=False).to_csv("results.tsv", sep="\t")', _refs_block(["deseq2"], "python")]
+    r = [_header(title, "r", files).replace("python", "R"), "", 'counts <- as.matrix(read.delim(gzfile("counts.tsv.gz"), row.names = 1, check.names = FALSE))',
+         'group <- read.delim("samples.tsv", row.names = 1, colClasses = "character")[colnames(counts), "group"]',
+         f"counts <- counts[rowSums(counts >= {s.min_count}) > 0, ]", 'norm <- t(t(counts) / DESeq2::estimateSizeFactorsForMatrix(counts))',
+         f'ref <- rowMeans(norm[, group == "{s.reference}", drop = FALSE])', f'tgt <- rowMeans(norm[, group == "{s.target}", drop = FALSE])',
+         f"res <- data.frame(mean = (ref + tgt) / 2, log2FoldChange = log2((tgt + {prior:g}) / (ref + {prior:g})))",
+         'write.table(res[order(-abs(res$log2FoldChange)), ], "results_R.tsv", sep = "\t", quote = FALSE)', _refs_block(["deseq2"], "r")]
+    return Script(title, "\n".join(py), "\n".join(r), inputs, ["deseq2"])
+
+
 # --------------------------------------------------------------------------- methylation
 
 

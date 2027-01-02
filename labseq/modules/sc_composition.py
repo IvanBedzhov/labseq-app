@@ -38,7 +38,7 @@ class ScComposition(Module):
         rows = [s for c in (conds or [""]) for s in share.index if g.get(s, "") == c]
         col = SU.colors(ws, sd, "celltype")
         a = (share.loc[rows], col)
-        kw = dict(groups=g if conds else None, title="Cell types per replicate", legend="Cell type")
+        kw = dict(groups=g if conds and not sd.own_groups else None, title="Cell types per replicate", legend="Cell type")
         SU.figure(ws, "stacked", SP.stacked(*a, **kw), lambda: SP.s_stacked(*a, **kw), lambda: a[0], title="Cell types per replicate",
                   how="One bar per replicate, all its cells = 100 %. The height of a colour is the share of that cell type. Shares always add up to 100 %: if one type grows, the others shrink even when their own number stays the same. How the tissue "
                           "was dissected and dissociated also changes shares.")
@@ -59,7 +59,7 @@ class ScComposition(Module):
         kw2 = dict(title="Share of each cell type", ylab="% of all cells", notes=SU.test_notes(test, show, "no test"), log=log)
         SU.figure(ws, "shares", SP.replicate_dots(*b, **kw2), lambda: SP.s_replicate_dots(*b, **kw2), lambda: d, marks="dot = one replicate, line = mean, q = adjusted p-value", title="Share of each cell type",
                   how="One dot per animal or embryo, line = mean. Small q: the share differs between the conditions. q: adjusted p-value of a moderated t-test on the shares of the replicates "
-                          "(arcsine square root, as propeller).")
+                          "(arcsine square root, as propeller). 'not tested': one sample in a group; a share can then differ only because of how that tissue was dissected.")
         t = test.copy()
         t.insert(0, "cells", cells.loc[[s for s in cells.index if g[s] in two]].sum())
         st.dataframe(t, width="stretch", column_config=SU.TYPE_COL | {

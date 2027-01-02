@@ -33,7 +33,7 @@ DATA_KINDS = {
     "chrom_genes": "gene models from a GTF file (Import peaks & signal)",
     "cde": "a differential peak result (Differential peaks)",
     "meth": "methylation calls (Import methylation)",
-    "sc": "a single-cell file (Open .h5ad)",
+    "sc": "a single-cell file (Open data)",
     "scde": "two groups of cells compared (Compare groups)",
     "mde": "a differential methylation result (Differential methylation)",
 }

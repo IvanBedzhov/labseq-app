@@ -385,6 +385,7 @@ def trend_lines(t: pd.DataFrame, genes: list[str], names: dict[str, str], groups
             fig.add_trace(go.Scatter(x=d["pseudotime"], y=d["mean"], mode="lines", line=dict(color=color, dash=DASH[j % 4], width=2.2), name=grp,
                                      legendgroup=grp, showlegend=i == 0, customdata=d["cells"],
                                      hovertemplate=f"{grp}: %{{y:.2f}} at %{{x:.2f}} (%{{customdata}} cells)<extra></extra>"), row=r, col=c)
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(symbol="square", size=14, color="rgba(0,114,178,0.25)"), name="± 1 standard error", hoverinfo="skip"), row=1, col=1)
     fig = _layout(fig, title, height=260 * rows + 60)
     fig.update_xaxes(title="Pseudotime", row=rows)
     fig.update_yaxes(title=ylab, col=1)
@@ -426,104 +427,6 @@ def s_trend_lines(t, genes, names, groups, *, title="", ylab="Expression (log, n
 # ------------------------------------------------------------------------- signalling
 
 
-def _circle(levels: list[str]) -> dict[str, tuple[float, float]]:
-    k = len(levels)
-    a = np.pi / 2 - 2 * np.pi * np.arange(k) / max(k, 1)
-    return {g: (float(np.cos(t)), float(np.sin(t))) for g, t in zip(levels, a, strict=True)}
-
-
-@ST.styled("singlecell", after=_tag)
-def network(counts: pd.DataFrame, colors: dict[str, str], *, min_pairs: int = 2, title: str = "") -> go.Figure:
-    """Sender -> receiver; line width = number of specific pairs; a loop = within one cell type. Colour = the sender."""
-    levels = list(counts.index)
-    pos = _circle(levels)
-    v = counts.to_numpy(dtype=float)
-    top = max(float(v.max()), 1.0)
-    fig = go.Figure()
-    for i, s in enumerate(levels):
-        for j, r in enumerate(levels):
-            n = v[i, j]
-            if n < min_pairs:
-                continue
-            w = 0.6 + 6.4 * n / top
-            (x0, y0), (x1, y1) = pos[s], pos[r]
-            if s == r:
-                t = np.linspace(0, 2 * np.pi, 40)
-                cx, cy = x0 * 1.17, y0 * 1.17
-                xs, ys = cx + 0.13 * np.cos(t), cy + 0.13 * np.sin(t)
-            else:
-                mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-                nx, ny = -(y1 - y0), x1 - x0  # bend to one side so the two directions do not overlap
-                t = np.linspace(0, 1, 30)
-                bx, by = mx + 0.15 * nx, my + 0.15 * ny
-                xs = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * bx + t ** 2 * x1
-                ys = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * by + t ** 2 * y1
-                xs, ys = xs[2:-3], ys[2:-3]
-            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=colors.get(s, "#555"), width=w), opacity=0.7, showlegend=False,
-                                     hovertemplate=f"{s} → {r}: {int(n)} pairs<extra></extra>"))
-            if s != r:
-                fig.add_annotation(x=xs[-1], y=ys[-1], ax=xs[-3], ay=ys[-3], xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=2,
-                                   arrowsize=1, arrowwidth=max(1.0, w * 0.5), arrowcolor=colors.get(s, "#555"), opacity=0.8)
-    fig.add_trace(go.Scatter(x=[pos[g][0] for g in levels], y=[pos[g][1] for g in levels], mode="markers", text=levels,
-                             marker=dict(size=18, color=[colors.get(g, "#555") for g in levels], line=dict(color="white", width=1.5)),
-                             showlegend=False, hovertemplate="%{text}<extra></extra>"))
-    fig.add_trace(go.Scatter(x=[1.36 * pos[g][0] for g in levels], y=[1.36 * pos[g][1] for g in levels], mode="text", text=levels, showlegend=False,
-                             textposition=[_side(pos[g])[0] for g in levels], hoverinfo="skip"))
-    for n in sorted({min_pairs, int(round(top / 2)), int(top)}):
-        if n >= min_pairs:
-            fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", line=dict(color="#555", width=0.6 + 6.4 * n / top), name=f"{n} pairs"))
-    fig = _layout(fig, title, height=560)
-    fig.update_layout(legend_title_text="Line width")
-    fig.update_xaxes(visible=False, range=[-1.9, 1.9])
-    fig.update_yaxes(visible=False, range=[-1.7, 1.7], scaleanchor="x")
-    return fig
-
-
-def _side(p) -> tuple[str, str, str]:
-    """Where a cell type's name goes, outside its loop: to the right on the right side, to the left on the left, above at the top."""
-    x, y = p
-    if x > 0.3:
-        return "middle right", "left", "center"
-    if x < -0.3:
-        return "middle left", "right", "center"
-    return ("top center", "center", "bottom") if y > 0 else ("bottom center", "center", "top")
-
-
-@ST.styled("singlecell", after=S._finish)
-def s_network(counts, colors, *, min_pairs=2, title=""):
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Circle, FancyArrowPatch
-    levels = list(counts.index)
-    pos = _circle(levels)
-    v = counts.to_numpy(dtype=float)
-    top = max(float(v.max()), 1.0)
-    fig, ax = S._subplots((5.2, 4.2))
-    for i, s in enumerate(levels):
-        for j, r in enumerate(levels):
-            n = v[i, j]
-            if n < min_pairs:
-                continue
-            w = 0.4 + 4.0 * n / top
-            if s == r:
-                x0, y0 = pos[s]
-                ax.add_patch(Circle((x0 * 1.17, y0 * 1.17), 0.13, fill=False, color=colors.get(s, "#555"), lw=w, alpha=0.7))
-            else:
-                ax.add_patch(FancyArrowPatch(pos[s], pos[r], connectionstyle="arc3,rad=0.25", arrowstyle="-|>", mutation_scale=6 + 2 * w,
-                                             color=colors.get(s, "#555"), lw=w, alpha=0.7, shrinkA=9, shrinkB=9))
-    for g in levels:
-        x, y = pos[g]
-        ax.scatter([x], [y], s=110, color=colors.get(g, "#555"), edgecolor="white", zorder=3)
-        ha, va = _side(pos[g])[1:]
-        ax.text(x * 1.36, y * 1.36, g, ha=ha, va=va, fontsize=_fs() * 0.85)
-    ax.set(xlim=(-1.95, 1.95), ylim=(-1.75, 1.75), aspect="equal")
-    ax.axis("off")
-    ns = [n for n in sorted({min_pairs, int(round(top / 2)), int(top)}) if n >= min_pairs]
-    ax.legend([Line2D([], [], color="#555", lw=0.4 + 4.0 * n / top) for n in ns], [f"{n} pairs" for n in ns], title="Line width", frameon=False,
-              loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize=_fs() * 0.8)
-    S._title(ax, title)
-    return fig
-
-
 def _bubble_frame(t: pd.DataFrame, pairs_: list[str], links: list[str]) -> pd.DataFrame:
     d = t.assign(pair=t["ligand"] + " → " + t["receptor"], link=t["sender"] + " → " + t["receiver"])
     return d[d["pair"].isin(pairs_) & d["link"].isin(links)]
@@ -543,7 +446,7 @@ def bubbles(t: pd.DataFrame, pairs_: list[str], links: list[str], *, lim: tuple[
     d = _bubble_frame(t, pairs_, links)
     low = np.minimum(d["ligand_pct"], d["receptor_pct"]).to_numpy()
     fig = go.Figure(go.Scatter(x=d["link"], y=d["pair"], mode="markers", showlegend=False,
-                               marker=dict(size=_bubble_px(low), color=d["strength"], colorscale=STRENGTH, cmin=lim[0], cmax=lim[1],
+                               marker=dict(size=_bubble_px(low), opacity=1, color=d["strength"], colorscale=STRENGTH, cmin=lim[0], cmax=lim[1],
                                            colorbar=_cbar("Strength", x=1.02), line=dict(color=np.where(d["padj"] < 0.05, "#111", "rgba(0,0,0,0)"), width=1.2)),
                                customdata=np.column_stack([d["ligand_pct"], d["receptor_pct"], d["padj"]]),
                                hovertemplate="%{y}<br>%{x}<br>strength %{marker.color:.2f}; ligand in %{customdata[0]:.0f}%, receptor in %{customdata[1]:.0f}% of cells; adjusted p %{customdata[2]:.3g}<extra></extra>"))
@@ -552,10 +455,11 @@ def bubbles(t: pd.DataFrame, pairs_: list[str], links: list[str], *, lim: tuple[
                                  legendgroup="size", legendgrouptitle_text="Size (cells with the rarer gene):"))
     fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(size=12, color="white", line=dict(color="#111", width=1.2)),
                              name="specific (adjusted p < 0.05)", legendgroup="ring"))
-    fig = _layout(fig, title, height=max(420, 230 + 24 * len(pairs_)))
+    long = max((len(x) for x in links), default=10)
+    fig = _layout(fig, title, height=150 + 24 * len(pairs_) + int(5.2 * long) + 60)
     fig.update_layout(legend=dict(orientation="h", x=0, y=1.02, xanchor="left", yanchor="bottom", groupclick="toggleitem"))
-    fig.update_xaxes(type="category", categoryorder="array", categoryarray=links, tickangle=-45, title="Sender → receiver")
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=pairs_[::-1], title="Ligand → receptor")
+    fig.update_xaxes(type="category", categoryorder="array", categoryarray=links, tickangle=-45, title="Sender → receiver", dtick=1)
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=pairs_[::-1], title="Ligand → receptor", dtick=1)
     return fig
 
 
@@ -584,15 +488,16 @@ def s_bubbles(t, pairs_, links, *, lim, title=""):
 
 
 @ST.styled("singlecell", after=_tag)
-def change_bars(d: pd.DataFrame, a: str, b: str, *, title: str = "") -> go.Figure:
+def change_bars(d: pd.DataFrame, a: str, b: str, *, title: str = "", tested: bool = True) -> go.Figure:
     """One bar per signal: strength in ``a`` minus strength in ``b`` (averaged over animals); dark = adjusted p < 0.05."""
     lab = (d["ligand"] + " → " + d["receptor"] + "  (" + d["sender"] + " → " + d["receiver"] + ")").tolist()
-    sig = d["padj"] < 0.05
+    sig = d["padj"] < 0.05 if tested else np.ones(len(d), dtype=bool)
     col = np.where(d["difference"] > 0, np.where(sig, "#b2182b", "#f4a582"), np.where(sig, "#2166ac", "#92c5de"))
     fig = go.Figure(go.Bar(y=lab, x=d["difference"], orientation="h", marker_color=col, showlegend=False, customdata=d["padj"],
-                           hovertemplate="%{y}: %{x:+.2f} (adjusted p %{customdata:.3g})<extra></extra>"))
+                           hovertemplate="%{y}: %{x:+.2f}" + (" (adjusted p %{customdata:.3g})" if tested else "") + "<extra></extra>"))
     for k, c in ((f"stronger in {a}, adjusted p < 0.05", "#b2182b"), (f"stronger in {a}, not significant", "#f4a582"),
-                 (f"stronger in {b}, adjusted p < 0.05", "#2166ac"), (f"stronger in {b}, not significant", "#92c5de")):
+                 (f"stronger in {b}, adjusted p < 0.05", "#2166ac"), (f"stronger in {b}, not significant", "#92c5de")) if tested else (
+                 (f"stronger in {a}", "#b2182b"), (f"stronger in {b}", "#2166ac")):
         fig.add_trace(go.Bar(x=[None], y=[None], marker_color=c, name=k))
     fig.add_vline(x=0, line=dict(color="#111", width=1))
     fig = _layout(fig, title, height=max(300, 110 + 22 * len(d)))
@@ -602,10 +507,10 @@ def change_bars(d: pd.DataFrame, a: str, b: str, *, title: str = "") -> go.Figur
 
 
 @ST.styled("singlecell", after=S._finish)
-def s_change_bars(d, a, b, *, title=""):
+def s_change_bars(d, a, b, *, title="", tested=True):
     from matplotlib.patches import Patch
     lab = (d["ligand"] + " → " + d["receptor"] + "  (" + d["sender"] + " → " + d["receiver"] + ")").tolist()
-    sig = (d["padj"] < 0.05).to_numpy()
+    sig = (d["padj"] < 0.05).to_numpy() if tested else np.ones(len(d), dtype=bool)
     col = np.where(d["difference"] > 0, np.where(sig, "#b2182b", "#f4a582"), np.where(sig, "#2166ac", "#92c5de"))
     fig, ax = S._subplots((3.2, 0.9 + 0.22 * len(d)))
     ax.barh(range(len(d)), d["difference"], color=col)
@@ -613,8 +518,8 @@ def s_change_bars(d, a, b, *, title=""):
     ax.set_yticks(range(len(d)), lab)
     ax.invert_yaxis()
     ax.set_xlabel(f"Strength in {a} minus {b}\n← stronger in {b} · stronger in {a} →")
-    ax.legend([Patch(color=c) for c in ("#b2182b", "#f4a582", "#2166ac", "#92c5de")],
-              [f"stronger in {a}, adj. p < 0.05", f"stronger in {a}, n.s.", f"stronger in {b}, adj. p < 0.05", f"stronger in {b}, n.s."],
+    ax.legend([Patch(color=c) for c in (("#b2182b", "#f4a582", "#2166ac", "#92c5de") if tested else ("#b2182b", "#2166ac"))],
+              [f"stronger in {a}, adj. p < 0.05", f"stronger in {a}, n.s.", f"stronger in {b}, adj. p < 0.05", f"stronger in {b}, n.s."] if tested else [f"stronger in {a}", f"stronger in {b}"],
               frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=_fs())
     S._title(ax, title)
     return fig

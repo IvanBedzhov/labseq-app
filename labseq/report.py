@@ -380,9 +380,10 @@ def _singlecell_methods(ws: Workspace, refs: list[str]) -> list[str]:
                 s = next(x.settings for x in r.results.values() if (x.diagnostics or {}).get("paired"))
             t += (f"Genes ({name}): {s.target} was compared with {s.reference}" + (f", only in these cells: {r.cells_text}" if r.cells_text else "")
                   + f". Raw counts were summed per {'cell type, ' if cmp is None or cmp.per_type else ''}group and replicate (at least {r.min_cells} cells) "
-                  + ("and compared within replicates " if pairs else "") + "and tested with "
+                  + ("and compared as log2 fold changes of the normalised counts, without a test, because a group has a single sample. " if r.untested else
+                     ("and compared within replicates " if pairs else "") + "and tested with "
                   f"{'limma-voom' if s.engine == 'limma' else 'DESeq2 (PyDESeq2 ' + _ver('pydeseq2') + ')'} (design {s.design}; adjusted p < {s.alpha:g}, "
-                  f"|log2FC| at least {s.lfc_threshold:g}). ")
+                  f"|log2FC| at least {s.lfc_threshold:g}). "))
             if r.skipped:
                 t += "Not tested: " + "; ".join(f"{a} ({b})" for a, b in r.skipped.items()) + ". "
         used = [i for k, i in ws.report.items() if k.startswith(f"chrom_{dsid}_")]
@@ -733,7 +734,8 @@ def build_pdf(ws: Workspace, title: str | None = None) -> bytes:
                 lines.append(f"{ws.dataset_label(dsid)}: {cd.n_cells:,} cells, {len(cd.levels('celltype'))} cell types, {len(cd.samples)} replicates.")
                 for name, r in ws.results.get(f"scde@{dsid}", {}).items():
                     sm = r.summary()
-                    lines.append(f"  {name}, over all cell types: {sm['up']:,} up, {sm['down']:,} down.")
+                    lines.append(f"  {name}: fold changes only, one sample in a group." if r.untested else
+                                 f"  {name}, over all cell types: {sm['up']:,} up, {sm['down']:,} down.")
                 continue
             n = len(cd.consensus) if cd.consensus is not None else 0
             lines.append(f"{ws.dataset_label(dsid)}: {len(cd.samples)} samples, {n:,} consensus peaks.")

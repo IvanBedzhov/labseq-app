@@ -45,20 +45,24 @@ class ScPathways(Module):
         types = list(r.results)
         if ss.get("scp_type") not in types:
             ss["scp_type"] = max(types, key=lambda t: len(r.results[t].significant()))
-        t = c[1].selectbox("Cell type", types, key="scp_type", format_func=lambda x: f"{x} ({len(r.results[x].significant()):,} changed genes)")
+        t = c[1].selectbox("Cell type", types, key="scp_type", format_func=lambda x: f"{x} (not tested)" if r.untested else f"{x} ({len(r.results[x].significant()):,} changed genes)")
         if r.skipped:
             st.caption("Not tested: " + ", ".join(r.skipped) + ".")
-        ss.setdefault("scp_view", VIEWS[0])
+        if r.untested:
+            st.warning("This comparison has one sample in a group, so its genes were not tested. GSEA ranks all genes by fold change; its p-values say that the genes of a set move "
+                       "together in these samples, not that other animals would show the same. For GO & pathways, save the genes you want as a list on the Compare "
+                       "groups page (filters under the table) and choose 'Saved gene lists' here.", icon=":material/looks_one:")
+        ss.setdefault("scp_view", VIEWS[1] if r.untested else VIEWS[0])
         view = st.segmented_control("Method", VIEWS, key="scp_view", help="GO & pathways: are the significant genes crowded in a term? Needs enough "
                                     "significant genes. GSEA: does a whole set shift up or down? Uses all tested genes and needs no cut-off.") or VIEWS[0]
         res = r.results[t]
         label = (name if t == A.ALL else f"{name}, {t}").replace(" · ", ", ")
         res = dataclasses.replace(res, label=label)
         n = len(res.significant())
-        if view == VIEWS[0] and n < 10:
+        if view == VIEWS[0] and n < 10 and not r.untested:
             ui.note(f"Only {n} gene{'s' * (n != 1)} changed in this comparison, too few for most terms. GSEA uses all tested genes and fits better here.")
         col = "pvalue" if view == "GSEA" else "padj"  # GSEA also ranks the genes too weak for a multiple-testing correction
-        st.caption(f"{int(res.table[col].notna().sum()):,} {'ranked' if view == 'GSEA' else 'tested'} genes. Positive means higher in {r.settings.target} than in {r.settings.reference}.")
+        st.caption(f"{len(res.table) if r.untested else int(res.table[col].notna().sum()):,} {'ranked' if view == 'GSEA' else 'tested'} genes. Positive means higher in {r.settings.target} than in {r.settings.reference}.")
         d = SU.dsid(ws)
         organism = str(sd.organism or "").capitalize()
         one, key = (enrich_ora.MODULE, "ora") if view == VIEWS[0] else (enrich_gsea.MODULE, "gsea")

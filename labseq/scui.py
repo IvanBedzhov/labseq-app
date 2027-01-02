@@ -42,7 +42,7 @@ def needs(ws: Workspace) -> C.SCData | None:
         gone_note(ws)
         ui.note("Open a single-cell file first (or the example data).")
         if "sc_import" in ui.PAGES:
-            st.page_link(ui.PAGES["sc_import"], label="Open a .h5ad file", icon=":material/upload_file:")
+            st.page_link(ui.PAGES["sc_import"], label="Open a single-cell file", icon=":material/upload_file:")
         return None
     if not all(sd.slots[k].dir and C.ready(sd.slots[k]) for k in {sd.values, sd.counts_key} if k):
         try:
@@ -119,9 +119,10 @@ def can_compare(sd: C.SCData, what: str = "This comparison") -> bool:
     """Two conditions with replicates? Otherwise a note that says what is missing."""
     if not has_samples(sd):
         ui.note(f"{what} needs to know which animal or embryo each cell comes from. The file has no such column yet: pick or make one "
-                "on the Open .h5ad page.")
+                "on the Open data page.")
     elif not (sd.reference and sd.target):
-        ui.note(f"{what} needs two conditions (for example WT and KO, or young and old). Fill in the condition of each replicate on the Open .h5ad page.")
+        ui.note(f"{what} needs two conditions (for example WT and KO, or young and old). Fill in the condition of each sample on the Open data "
+                "page, or use each sample as its own group there.")
     else:
         return True
     if "sc_import" in ui.PAGES:
@@ -544,5 +545,9 @@ def q_text(q: float) -> str:
 
 
 def test_notes(t: pd.DataFrame, groups: list[str], few: str = "too few<br>cells") -> dict[str, str]:
-    """What to write above each group: the adjusted p-value, or that there were too few cells."""
-    return {g: (q_text(t.loc[g, "padj"]) or few) if g in t.index else few for g in groups}
+    """What to write above each group: the adjusted p-value, that there were too few cells, or "not tested" (one sample per group)."""
+    def text(g: str) -> str:
+        if g not in t.index:
+            return few
+        return q_text(t.loc[g, "padj"]) or ("not tested" if np.isfinite(t.loc[g].get("difference", np.nan)) else few)
+    return {g: text(g) for g in groups}

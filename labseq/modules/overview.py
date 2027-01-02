@@ -83,7 +83,7 @@ ASSAY_INTRO = {
     "cutrun": "CUT&RUN / CUT&Tag: the same peak pages, tuned for low-background data",
     "atac": "ATAC-seq: open chromatin, TSS enrichment, differential accessibility, TF footprints by motif",
     "meth": "DNA methylation (EM-seq, E5hmC-seq, WGBS): QC, DMRs, 5mC + 5hmC, UMR/LMR/PMD, clock, locus view",
-    "scrna": "scRNA-seq (under Single cell): your processed .h5ad: UMAPs, genes, cell type shares, any two groups compared, cell cycle, scores",
+    "scrna": "scRNA-seq (under Single cell): an analysed .h5ad or Seurat .rds, or 10x / BD Rhapsody counts: UMAPs, genes, cell type shares, any two groups compared, cell cycle, scores",
 }
 SHARED_INTRO = ("Transposable elements (RepeatMasker families, TE expression, peaks and methylation over TEs) and "
                 "Integrate (RNA + chromatin + methylation) are in the sidebar of every bulk assay.")

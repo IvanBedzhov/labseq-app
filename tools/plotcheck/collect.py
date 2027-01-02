@@ -288,7 +288,7 @@ def main() -> None:
         at = page(ws, "sc_de", "scrna").run()
         at.selectbox(key="scd_shrink").set_value("apeglm").run()
         at.button(key="scd_run").click().run()
-        for view in ("MA plot", "Heatmap", "Genes"):
+        for view in ("MA plot", "Heatmap", "Diagnostics", "Genes"):
             at.segmented_control(key="scd_view").set_value(view).run()
         at.toggle(key="scd_g_every").set_value(True).run()
 
@@ -318,6 +318,16 @@ def main() -> None:
         at.toggle(key="scs_all").set_value(True).run()
         at.toggle(key="scs_all_ns").set_value(True).run()
         return at
+
+    def sc_metabolism():
+        """The metabolic pathways per condition, per sample and together."""
+        at = page(ws, "sc_scores", "scrna").run()
+        for v in at.radio(key="scs_meta_by").options[1:]:
+            tagged(v, lambda v=v: at.radio(key="scs_meta_by").set_value(v).run())
+            if at.exception:
+                return at
+        tagged("raw", lambda: at.radio(key="scs_meta_col").set_value("The score itself").run())
+        return tagged("ns", lambda: at.toggle(key="scs_meta_ns").set_value(True).run())
 
     def sc_panels():
         """Every map with one panel per condition and per replicate, with one colour scale and with a scale for each panel (a gene and a
@@ -366,6 +376,131 @@ def main() -> None:
             ws.chrom.update(chrom)
             ws.results.update(results)
 
+    def borrowed(sd, fn):
+        """Run ``fn`` with another single-cell dataset open, then put the example back."""
+        chrom, results = dict(ws.chrom), {k: v for k, v in ws.results.items() if k.endswith("@scrna")}
+        for k in results:
+            ws.results.pop(k)
+        ws.set_chrom("scrna", sd)
+        try:
+            return fn()
+        finally:
+            ws.chrom.clear()
+            ws.chrom.update(chrom)
+            for k in [k for k in ws.results if k.endswith("@scrna")]:
+                ws.results.pop(k)
+            ws.results.update(results)
+
+    def sc_one():
+        """A file with two samples and no condition (one sample per group): every page, and the comparison without a test."""
+        import anndata as ad
+
+        from labseq.analysis import sc_ovary as O
+        from labseq.core import singlecell as C
+
+        a = ad.read_h5ad(O.example_file())
+        a = a[a.obs["donor_id"].isin(["mouse_1", "mouse_5"])].copy()
+        a.obs = pd.DataFrame({"cell_type": a.obs["cell_type"].astype(str), "orig.ident": a.obs["donor_id"].astype(str).map({"mouse_1": "E45", "mouse_5": "Imp"})}, index=a.obs_names)
+        a.write_h5ad(OUT / "one.h5ad")
+        sd = C.load(C.scan(OUT / "one.h5ad"))
+        sd.label = "Two samples"
+
+        def walk():
+            for m in mods:
+                if "scrna" in m.assays and m.id not in SKIP and m.id != "sc_import" and m.category != "Shared":
+                    mod = m.__module__.split(".")[-1]
+                    if mod.startswith("sc_"):
+                        log(f"run/sc_one/{m.id}", page(ws, mod, "scrna").run())
+            at = page(ws, "sc_de", "scrna").run()
+            at.button(key="scd_run").click().run()
+            for view in ("Percent of cells", "Ranked genes", "Genes"):
+                at.segmented_control(key="scd_view_one").set_value(view).run()
+            at.toggle(key="scd_g_every").set_value(True).run()
+            if at.exception:
+                return at
+            at = page(ws, "sc_scores", "scrna").run()
+            at.toggle(key="scs_all").set_value(True).run()
+            log("run/sc_one/scores", at)
+            log("run/sc_one/signals", signal_views())
+            log("run/sc_one/results", page(ws, "sc_results", "scrna").run())
+            return page(ws, "sc_pathways", "scrna").run()
+        return borrowed(sd, lambda: tagged("one", walk))
+
+    def signal_views():
+        """Every view of the signalling page, with each group on its own (the default)."""
+        at = page(ws, "sc_signalling", "scrna").run()
+        at.number_input(key="scsg_perm").set_value(100).run()
+        at.button(key="scsg_go").click().run()
+
+        def show(view):
+            return at.segmented_control(key="scsg_view").set_value(view).run()
+        for v in ("Sender × receiver", "Pathways", "Pairs", "Flow", "Table"):
+            tagged(v, lambda v=v: show(v))
+            if at.exception:
+                return at
+        tagged("network", lambda: show("Network"))
+        first = at.selectbox(key="scsg_focus").options[1]
+        tagged("focus", lambda: (at.selectbox(key="scsg_focus").set_value(first).run(), at.radio(key="scsg_dir").set_value("Only receives").run()))
+        at.selectbox(key="scsg_focus").set_value("").run()
+        tagged("notch", lambda: (at.multiselect(key="scsg_npath").set_value(["Notch"]).run(), at.radio(key="scsg_nval").set_value("strength").run(),
+                                 at.radio(key="scsg_dot").set_value("Signals sent and received").run(), at.toggle(key="scsg_loops").set_value(False).run()))
+        show("Find a gene")
+        next(b for b in at.text_input if str(b.key).startswith("scsg_gene")).set_value("Gdf9, Vegfa, Fgf4, Actb").run()
+        tagged("gene", lambda: at.run())
+        show("Compare")
+        for v in at.segmented_control(key="scsg_dmode").options:
+            tagged(f"compare_{v}", lambda v=v: at.segmented_control(key="scsg_dmode").set_value(v).run())
+            if at.exception:
+                return at
+        if "Test on replicates" in at.segmented_control(key="scsg_dmode").options:
+            tagged("test", lambda: at.button(key="scsg_cgo").click().run())
+        return at
+
+    def sc_wgcna():
+        """Every view of the co-expression page for one cell type, with both checks."""
+        at = page(ws, "sc_wgcna", "scrna").run()
+        at.selectbox(key="scwg_type_celltype").set_value("granulosa cell").run()
+        at.number_input(key="scwg_n").set_value(1500).run()
+        at.button(key="scwg_go").click().run()
+        for v in ("Hub genes", "Where", "Between groups"):
+            tagged(v, lambda v=v: at.segmented_control(key="scwg_view").set_value(v).run())
+            if at.exception:
+                return at
+        at.segmented_control(key="scwg_view").set_value("Can I trust them?").run()
+        at.button(key="scwg_chk").click().run()
+        return tagged("trust", lambda: at.button(key="scwg_ogo").click().run())
+
+    def sc_path():
+        """The pseudotime page with a path made by hand (Scanpy is not installed here): connected types, and separate islands."""
+        from scipy.sparse import csr_matrix
+        from scipy.spatial import cKDTree
+
+        from labseq import scprep_ui as PU
+        from labseq.analysis import sc_prepare as P
+
+        sd = ws.chrom[ws.active.get("scrna") or next(d for d in ws.chrom if getattr(ws.chrom[d], "assay", "") == "scrna")]
+        lab, R = sd.column("celltype").to_numpy(), np.asarray(sd.embeddings["X_pca"])
+        at = None
+        for name, gr in (("Path", ["stromal cell", "theca cell", "granulosa cell"]), ("Islands", ["stromal cell", "T cell", "phagocyte"])):
+            ix = np.flatnonzero(np.isin(lab, gr))
+            _, nn = cKDTree(R[ix, :20]).query(R[ix, :20], 15, workers=-1)
+            g = csr_matrix((np.ones(14 * len(ix)), nn[:, 1:].ravel(), np.arange(0, 14 * len(ix) + 1, 14)), shape=(len(ix), len(ix)))
+            d = np.linalg.norm(R[ix, :5] - np.median(R[ix[lab[ix] == gr[0]], :5], axis=0), axis=1)
+            v = np.full(sd.n_cells, np.nan)
+            v[ix] = d / d.max()
+            col = P.free_name(sd, f"{name} pseudotime")
+            sd.obs[col] = v
+            PU.kept(sd).setdefault("pseudotime", {})[col] = P.Pseudotime(v, col, gr[0], gr, "", P.group_links(g, lab[ix], gr), "celltype", name)
+            at = tagged(name, lambda: page(ws, "sc_pseudotime", "scrna").run())
+            if at.exception:
+                return at
+            next(x for x in at.text_input if str(x.key).startswith("scpt_genes")).set_value("Inha, Cyp17a1, Dcn").run()
+            tagged(f"{name}_genes", lambda: at.run())
+            tagged(f"{name}_genes_one", lambda: at.toggle(key="scpt_gsplit").set_value(False).run())
+            if at.exception:
+                return at
+        return at
+
     def sc_heat():
         """Split violins, and the heatmaps of cells, means and percent."""
         at = page(ws, "sc_genes", "scrna").run()
@@ -381,7 +516,7 @@ def main() -> None:
         k = next(b.key for b in at.segmented_control if str(b.key).endswith("_kind"))
         return tagged("heat", lambda: at.segmented_control(key=k).set_value("Heatmap").run())
 
-    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_metabolism", sc_metabolism), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/sc_signals", signal_views), ("run/sc_path", sc_path), ("run/sc_wgcna", sc_wgcna), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

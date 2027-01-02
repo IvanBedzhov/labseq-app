@@ -123,6 +123,10 @@ class Check:
     text: str
 
 
+ONE_SAMPLE = ("With a single sample in a group you get fold changes, percent of cells and plots, but no p-values: one sample can't show how much two "
+              "animals or batches differ anyway. Use the lists to pick candidates, and confirm them in more samples.")
+
+
 def check_design(sd: SCData) -> list[Check]:
     """What the comparison can and cannot show, before anything is tested."""
     out: list[Check] = []
@@ -133,12 +137,17 @@ def check_design(sd: SCData) -> list[Check]:
                               "'Samples & conditions'.")]
     g = s["group"].astype(str)
     if not sd.reference or not sd.target:
-        return [Check("care", "Only one condition: there is nothing to compare. Plots, cell types and scores work.")]
+        if len(s) < 2:
+            return [Check("care", "Only one sample: there are no two samples to compare. Plots, cell types, scores and the comparison of cell types or "
+                                  "clusters work.")]
+        what = f"Every sample has the same condition ({next(x for x in g if x)})" if (g != "").any() else "The file does not say which condition each sample has"
+        return [Check("care", f"{what}, so there are no groups yet. Fill in the conditions under 'Samples & conditions', or use each "
+                              "sample as its own group there. Plots, cell types and scores work without it.")]
     n = {k: int((g == k).sum()) for k in (sd.reference, sd.target)}
     each = " and ".join(f"{v} {k}" for k, v in n.items())
     low = min(n.values())
     if low < 2:
-        out.append(Check("poor", f"{each} replicate(s). With one replicate in a group nothing can be tested."))
+        out.append(Check("care", f"{each} sample{'s' * (sum(n.values()) != 1)}. {ONE_SAMPLE}"))
     elif low == 2:
         out.append(Check("care", f"{each} replicates. Only strong effects can be found, and one odd animal can make a result. "
                                  "Three or more per group are recommended."))
@@ -397,7 +406,7 @@ def compare_groups(sd: SCData, cmp: Comparison, settings, progress=None) -> Pseu
     occur in the same replicate (two clusters) are compared within it, as pairs."""
     import dataclasses
 
-    from labseq.analysis.deseq import run_de
+    from labseq.analysis.deseq import fold_changes, run_de
 
     def tell(f: float, text: str) -> None:
         if progress is not None:
@@ -407,6 +416,9 @@ def compare_groups(sd: SCData, cmp: Comparison, settings, progress=None) -> Pseu
     names = sd.slots[sd.counts_key].genes
     base = dataclasses.replace(settings, factor=cmp.factor, reference=cmp.reference, target=cmp.target)
     res, skipped = {}, {}
+    who = un.units.groupby("side")["sample"].agg(set).reindex([0, 1])
+    who = [x if isinstance(x, set) else set() for x in who]
+    alone = min(len(x) for x in who) < 2  # a group with one sample: fold changes, no test
     for i, t in enumerate(un.counts):
         tell(0.3 + 0.7 * (i + 0.1) / max(len(un.counts), 1), t if t != ALL else "testing the genes")
         u = un.units[(un.units["celltype"] == t) & (un.units["cells"] >= cmp.min_cells)]
@@ -415,6 +427,18 @@ def compare_groups(sd: SCData, cmp: Comparison, settings, progress=None) -> Pseu
         k = u.groupby("sample")["side"].nunique()
         both = set(k.index[k > 1])
         pairs = len(both) >= 2
+        if alone:
+            n = {cmp.target: int((u["side"] == 1).sum()), cmp.reference: int((u["side"] == 0).sum())}
+            if not min(n.values()):
+                skipped[t] = f"no sample of {min(n, key=n.get)} has at least {cmp.min_cells} cells"
+                continue
+            meta = pd.DataFrame({cmp.factor: np.where(u["side"] == 1, cmp.target, cmp.reference)}, index=u.index)
+            r = fold_changes(un.counts[t][list(u.index)], meta, dataclasses.replace(base, covariates=[], shrink=False), names)
+            r.label = f"{base.name} · {t}" if t != ALL else base.name
+            r.diagnostics = {"untested": True, "celltype": t, "cells": u["cells"].astype(int).to_dict(), "paired": False}
+            r.table["pct_target"], r.table["pct_reference"] = (un.pct[t][v].reindex(r.table.index) for v in (1, 0))
+            res[t] = r
+            continue
         if both:  # one animal on both sides only counts when it can be compared with itself
             u = u[u["sample"].isin(both)] if pairs else u[~u["sample"].isin(both)]
         n = {cmp.target: int((u["side"] == 1).sum()), cmp.reference: int((u["side"] == 0).sum())}
@@ -443,7 +467,10 @@ def compare_groups(sd: SCData, cmp: Comparison, settings, progress=None) -> Pseu
 
 
 def agree(res) -> pd.Series:
-    """For each gene: do all replicates of one group lie above all of the other? Pairs: does every pair change the same way?"""
+    """For each gene: do all replicates of one group lie above all of the other? Pairs: does every pair change the same way? Never with a
+    single sample in a group."""
+    if (res.diagnostics or {}).get("untested"):
+        return pd.Series(False, index=res.normalized.index)
     g = res.samples[res.settings.factor].astype(str)
     x = res.normalized
     if (res.diagnostics or {}).get("paired"):
@@ -674,25 +701,51 @@ def score_test(sd: SCData, means: TypeMeans, sset: ScoreSet, avg: pd.Series, min
     for t, x in d.groupby("celltype", sort=False):
         x = x[x["cells"] >= min_cells]
         a, b = x[x["condition"] == sd.reference], x[x["condition"] == sd.target]
-        if min(len(a), len(b)) < 2:
+        if min(len(a), len(b)) < 1:
             rows.append((t, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, False, len(a), len(b)))
             continue
         va, vb = a["value"].to_numpy(), b["value"].to_numpy()
         diff = vb.mean() - va.mean()
         r = rnd[[(t, s) for s in b["sample"]]].mean(axis=1) - rnd[[(t, s) for s in a["sample"]]].mean(axis=1)
         chance = (1 + int((r.abs() >= abs(diff)).sum())) / (len(r) + 1)
-        p = float(stats.ttest_ind(vb, va).pvalue)
-        rows.append((t, va.mean(), vb.mean(), diff, p, chance, diff / max(float(r.std()), 1e-9), bool(vb.min() > va.max() or vb.max() < va.min()), len(a), len(b)))
+        tested = min(len(a), len(b)) >= 2  # one sample in a group: the difference, without a p-value
+        p = float(stats.ttest_ind(vb, va).pvalue) if tested else np.nan
+        rows.append((t, va.mean(), vb.mean(), diff, p, chance, diff / max(float(r.std()), 1e-9), tested and bool(vb.min() > va.max() or vb.max() < va.min()),
+                     len(a), len(b)))
     out = pd.DataFrame(rows, columns=["celltype", sd.reference, sd.target, "difference", "pvalue", "random", "times_random", "agree", "n_ref",
                                       "n_target"]).set_index("celltype")
     out.insert(4, "padj", bh(out["pvalue"]))
     return d, out
 
 
-def all_scores(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, progress=None) -> dict[str, ScoreResult]:
-    """Every ready-made score, tested in every cell type; the adjusted p-values cover all of these tests together."""
+def metabolic_sets() -> list[dict]:
+    """The metabolic pathways of the Metabolism tab: glycolysis and respiration first, then the Reactome pathways."""
+    s = {x["id"]: x for x in ready_sets()}
+    return [s["h_glycolysis"], s["h_oxidative_phosphorylation"], *(x for k, x in s.items() if k.startswith("m_"))]
+
+
+def metabolic_activity(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, progress=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Mean score of every metabolic pathway in every cell type and replicate (pathways x (type, replicate)), and how many genes each used."""
+    rows, used = {}, []
+    sets = metabolic_sets()
+    for i, s in enumerate(sets):
+        sset = ready_score(sd, s["id"])
+        used.append((s["name"], sset.found, sset.asked, s["what"]))
+        if sset.found >= SMALL_SET:
+            rows[s["name"]] = score_means(means, sset, avg)
+        if progress is not None:
+            progress((i + 1) / len(sets), s["name"])
+    t = pd.DataFrame(rows).T
+    if len(t):
+        t = t.loc[:, (means.n >= min_cells).reindex(t.columns).fillna(False).to_numpy(dtype=bool)]
+    return t, pd.DataFrame(used, columns=["pathway", "genes in this file", "genes in the pathway", "what it does"])
+
+
+def all_scores(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, metabolic: bool = False, progress=None) -> dict[str, ScoreResult]:
+    """Every ready-made score, tested in every cell type; the adjusted p-values cover all of these tests together. The Reactome pathways of the
+    Metabolism tab are a family of their own (``metabolic``), so that they don't make the other scores harder to pass."""
     out = {}
-    sets = [s for s in ready_sets() if s["id"] not in ("tirosh_s", "tirosh_g2m")]
+    sets = metabolic_sets() if metabolic else [s for s in ready_sets() if s["id"] not in ("tirosh_s", "tirosh_g2m") and not s["id"].startswith("m_")]
     for i, s in enumerate(sets):
         sset = ready_score(sd, s["id"])
         if sset.found >= SMALL_SET:
@@ -797,6 +850,11 @@ class PseudobulkResult:
     def name(self) -> str:
         return self.label or self.settings.name
 
+    @property
+    def untested(self) -> bool:
+        """A group with one sample: fold changes only."""
+        return any((r.diagnostics or {}).get("untested") for r in self.results.values())
+
     def summary(self) -> dict[str, int]:
         s = [r.summary() for r in self.results.values()]
         return {k: sum(x[k] for x in s) for k in ("tested", "up", "down")}
@@ -811,6 +869,18 @@ class PseudobulkResult:
 
     def matrix(self, genes: list[str], column: str = "log2FoldChange") -> pd.DataFrame:
         return pd.DataFrame({t: r.table[column].reindex(genes) for t, r in self.results.items()})
+
+
+MIN_PCT = 10.0  # percent of cells with a gene, in the group with more, for the lists of an untested comparison
+
+
+def largest(res, lfc: float | None = None, pct: float = MIN_PCT) -> pd.DataFrame:
+    """The genes of an untested comparison to look at first: |log2 fold change| of at least ``lfc`` (default: the comparison's cut-off) and seen
+    in at least ``pct`` % of the cells of one group; the largest change first."""
+    t = res.table
+    cut = res.settings.lfc_threshold if lfc is None else lfc
+    d = t[(t["log2FoldChange"].abs() >= cut) & (t[["pct_target", "pct_reference"]].max(axis=1) >= pct)]
+    return d.reindex(d["log2FoldChange"].abs().sort_values(ascending=False).index)
 
 
 MIN_REPS = 3  # replicates per group for :func:`typical_change`: with two, leaving one animal out leaves no spread to subtract

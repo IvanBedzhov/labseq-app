@@ -39,7 +39,7 @@ def gene_lists(res: DEResult, key: str) -> tuple[dict[str, list[str]], list[str]
     sig = res.significant()
     up = col[sig[sig["log2FoldChange"] > 0].index].tolist()
     down = col[sig[sig["log2FoldChange"] < 0].index].tolist()
-    background = col[t["padj"].notna()].tolist()
+    background = col[t["padj"].notna()].tolist() or col.tolist()  # without a test (one sample in a group): every gene with reads
     return {f"Up in {res.settings.target}": up, f"Down in {res.settings.target}": down}, background
 
 

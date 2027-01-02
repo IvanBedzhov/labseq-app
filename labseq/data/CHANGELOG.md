@@ -1,5 +1,21 @@
 # What's new
 
+## 0.15.0 (January 2027)
+**Single cell: comparing with one sample, better signalling, metabolism and co-expression**
+- **Compare groups with one sample per group**: fold changes, percent of cells with each gene, ranked genes and plots. There are no p-values, and the page says so: one sample can't show whether a difference is more than chance.
+- **Files without conditions**: the samples themselves are offered as the groups (for example E45 against Imp).
+- **Compare groups**, more from the bulk page: filters for the table, Excel, the filtered genes saved as a gene list, and **Diagnostics** (p-values, influence of each replicate).
+- **Cell–cell signalling**, rebuilt: each sample or group on its own, side by side; a warning when cells of different samples are mixed; signals sorted by **pathway** (Wnt, BMP, FGF, Notch and more); **search by gene**, with the reason when a gene gives nothing; sender × receiver and pathway heatmaps; a **flow plot**; both genes of a pair on the UMAP; **differences** between two groups, and a test on replicates.
+- **Signalling network**: put one cell type in focus, only what it sends or receives, one pathway only, lines as number or strength of signals, dots as number of cells, related cell types side by side, and cell types can be moved.
+- **Metabolism** (new tab of *Cell cycle & scores*): 26 metabolic pathways per cell type, condition or sample, and what changes between the groups.
+- **Co-expression modules** (new page): WGCNA within one cell type, on small groups of similar cells. Hub genes, where each module is active, groups compared on replicates, pathways. *Can I trust them?* looks for the modules again in each half of the samples and in other data.
+- **Pseudotime**: arrows along the main path and a star at the start, a warning when the chosen cells form separate islands, and a colour scale that a few extreme cells can't stretch. The path now starts at the outer end of the start group, no longer at a stray cell.
+
+**Fixed**
+- Seurat .rds: **cell type names** are kept. Names given with RenameIdents were not read before, and numbers were shown instead. Files opened earlier are converted again once.
+- Pseudotime, *Genes along the path*: the plot was empty for a file without conditions. It now shows one line for all cells.
+- *Open .h5ad* is now called **Open data**, since it opens 10x, BD Rhapsody, Seurat, .h5mu and .loom files too.
+
 ## 0.14.0 (January 2027)
 **Single cell: raw files, clusters, cell type names, paths and signals**
 - **Open** reads more files: 10x (.h5 and the matrix folder), BD Rhapsody, Seurat .rds (without R), .h5mu and .loom, next to .h5ad. The original file is never changed.

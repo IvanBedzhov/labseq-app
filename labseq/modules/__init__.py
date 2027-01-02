@@ -45,6 +45,7 @@ BUILTIN = [
     "sc_scores",
     "sc_pseudotime",
     "sc_signalling",
+    "sc_wgcna",
     "sc_results",
     "transposons",
     "integrate",
