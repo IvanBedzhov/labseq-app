@@ -206,15 +206,16 @@ def test_names_before_numbers():
 
 
 @pytest.mark.parametrize("name,column,warns", [("renamed_idents", S.IDENTS, False), ("numbers_only", "seurat_clusters", True)])
-def test_open_page_picks_the_names(name, column, warns):
+def test_open_page_picks_the_names(name, column, warns, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
-    page = f"""
+    from labseq import ui
+
+    monkeypatch.setattr(ui, "path_input", lambda *a, **k: str(DATA / f"{name}.rds"))  # undone after the test
+    page = """
 import streamlit as st
-from labseq import ui
 from labseq.core.workspace import Workspace
 from labseq.modules import sc_import as M
-ui.path_input = lambda *a, **k: {str(DATA / (name + '.rds'))!r}
 ws = st.session_state.setdefault("ws", Workspace())
 M.MODULE.render(ws)
 """
