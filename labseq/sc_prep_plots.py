@@ -385,6 +385,7 @@ def trend_lines(t: pd.DataFrame, genes: list[str], names: dict[str, str], groups
             fig.add_trace(go.Scatter(x=d["pseudotime"], y=d["mean"], mode="lines", line=dict(color=color, dash=DASH[j % 4], width=2.2), name=grp,
                                      legendgroup=grp, showlegend=i == 0, customdata=d["cells"],
                                      hovertemplate=f"{grp}: %{{y:.2f}} at %{{x:.2f}} (%{{customdata}} cells)<extra></extra>"), row=r, col=c)
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(symbol="square", size=14, color="rgba(0,114,178,0.25)"), name="± 1 standard error", hoverinfo="skip"), row=1, col=1)
     fig = _layout(fig, title, height=260 * rows + 60)
     fig.update_xaxes(title="Pseudotime", row=rows)
     fig.update_yaxes(title=ylab, col=1)

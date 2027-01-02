@@ -494,6 +494,11 @@ def main() -> None:
             at = tagged(name, lambda: page(ws, "sc_pseudotime", "scrna").run())
             if at.exception:
                 return at
+            next(x for x in at.text_input if str(x.key).startswith("scpt_genes")).set_value("Inha, Cyp17a1, Dcn").run()
+            tagged(f"{name}_genes", lambda: at.run())
+            tagged(f"{name}_genes_one", lambda: at.toggle(key="scpt_gsplit").set_value(False).run())
+            if at.exception:
+                return at
         return at
 
     def sc_heat():

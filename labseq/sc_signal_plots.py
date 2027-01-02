@@ -210,10 +210,10 @@ def network_scene(panels: dict[str, pd.DataFrame], colors: dict[str, str], *, lo
             sc.dot(ox + x, oy + y, 0.06 if off else size[g], "#ffffff" if off else FADED if fade else colors.get(g, "#555555"), edge="#9aa0a6" if off else "#ffffff", hover=tip)
             u = np.array([x, y]) / (np.hypot(x, y) or 1)
             loop = loops and not off and float(m.loc[g, g]) != 0 and abs(float(m.loc[g, g])) >= lowest
-            d = size[g] + (0.10 + 1.55 * (0.09 + 0.45 * size[g]) if loop else 0.07)
+            d = size[g] + (0.17 + 1.55 * (0.09 + 0.45 * size[g]) if loop else 0.07)
             ha = "left" if u[0] > 0.25 else "right" if u[0] < -0.25 else "center"
             va = "middle" if ha != "center" else "bottom" if u[1] > 0 else "top"
-            sc.text(ox + x + u[0] * d, oy + y + u[1] * d, _wrap(g), ha, va, bold=g == focus, alpha=0.45 if fade else 1.0)
+            sc.text(ox + x + u[0] * d, oy + y + u[1] * d, _wrap(g, 16 if ha == "center" else 12), ha, va, bold=g == focus, alpha=0.45 if fade else 1.0)
         for a_ in sc.areas:
             a_["done"] = True
     _network_legend(sc, PANEL * per_row + 0.1, top, dtop, lowest, unit, dot_name if dots is not None else "", change, bool(missing and any(missing.values())), bool(focus))

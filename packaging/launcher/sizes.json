@@ -10,7 +10,7 @@
  },
  "examples_mb": 34.0,
  "texts": {
-  "version": "0.14.0",
+  "version": "0.15.0",
   "modules": [
    {
     "id": "rna",
@@ -48,7 +48,7 @@
    {
     "id": "singlecell",
     "name": "Single-cell RNA-seq",
-    "desc": "Analysed .h5ad or raw counts (10x, BD Rhapsody, Seurat .rds, .h5mu, .loom): QC, doublets, ambient RNA, clusters and UMAP, cell type names, markers, groups compared, pseudotime, cell–cell signalling",
+    "desc": "Analysed .h5ad or raw counts (10x, BD Rhapsody, Seurat .rds, .h5mu, .loom): QC, doublets, ambient RNA, clusters and UMAP, cell type names, markers, groups compared (also with one sample each), pathway and metabolism scores, pseudotime, cell–cell signalling, co-expression modules",
     "groups": [
      "Prepare raw files",
      "Explore",

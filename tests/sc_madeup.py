@@ -36,7 +36,7 @@ CENTRE = {"Epiblast": (-1.0, 0.0), "Primitive streak": (2.6, 1.2), "Nascent meso
 def simulate(n_cells: int = 9000, reps: int = 3, effect: bool = True, seed: int = 11, extra_genes: int = 0):
     """Returns (counts cells x genes, obs, gene names, UMAP, truth). ``effect=False``: KO and WT are the same."""
     r = np.random.default_rng(seed)
-    sets = {s["id"]: s for s in ready_sets()}
+    sets = {s["id"]: s for s in ready_sets() if not s["id"].startswith("m_")}  # without the metabolic sets of 0.15.0: the made-up genes stay the same
     marks = {t: v[2].split() for t, v in TYPES.items()}
     genes = sorted({g for s in sets.values() for k in ("up", "down") for g in s[k]["mouse"]} | {g for m in marks.values() for g in m}
                    | {"Actb", "Gapdh", "mt-Co1", "mt-Nd1", "S100a8", "S100a9", "Hbb-bs", "Hba-a1"})

@@ -187,7 +187,7 @@ from labseq.modules.{m} import MODULE
 ws = workspace(); ws.assay = "scrna"; style.use(ws.style)
 ui.safe_render(MODULE, ws)
 '''
-PAGES = ["sc_qc", "sc_clusters", "sc_naming", "sc_pseudotime", "sc_signalling"]
+PAGES = ["sc_qc", "sc_clusters", "sc_naming", "sc_pseudotime", "sc_signalling", "sc_wgcna"]
 
 
 @pytest.fixture
@@ -252,10 +252,15 @@ def test_naming_and_signalling_pages_with_results(ws, sd):
     at.number_input(key="scsg_perm").set_value(20)
     at.button(key="scsg_go").click()
     at = run("sc_signalling", at)
-    assert "candidate signals" in _text(at)
+    assert "candidate signals" in _text(at) and "WT, KO" in _text(at)  # each condition on its own
+    for v in ("Sender × receiver", "Pathways", "Pairs", "Flow", "Table", "Find a gene", "Compare"):
+        at.segmented_control(key="scsg_view").set_value(v)
+        at = run("sc_signalling", at)
+    at.segmented_control(key="scsg_dmode").set_value("Test on replicates")
+    at = run("sc_signalling", at)
     at.button(key="scsg_cgo").click()
     at = run("sc_signalling", at)
-    assert "Animals:" in _text(at)
+    assert "Replicates:" in _text(at)
 
 
 def test_pages_with_a_view_and_a_path(ws, sd):

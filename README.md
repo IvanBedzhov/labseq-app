@@ -89,12 +89,16 @@ Switch **Bulk / Single cell** at the top. The app opens the analysed file of a f
 
 | Page | What it does |
 |---|---|
-| **Open a file** | Shows what the file holds, confirms the columns for cell type, condition and replicate (or assigns replicates by hand), checks the design. Files of any size. *Load example data* opens a published ageing mouse ovary (Isola et al. 2024, doi 10.1038/s43587-023-00552-5, 35 MB download). |
+| **Open data** | Shows what the file holds, confirms the columns for cell type, condition and replicate (or assigns replicates by hand), checks the design. Files of any size. *Load example data* opens a published ageing mouse ovary (Isola et al. 2024, doi 10.1038/s43587-023-00552-5, 35 MB download). |
 | **UMAP, Cell types, Genes** | Maps from the file side by side per condition, markers, dot plots, violins with replicate dots, two genes together, a page for one gene (type a few letters and pick it from the list), heatmaps per cell or per group. Every plot has a line on how to read it. The cell filter (any column, number or gene) holds for plots, markers and comparisons. |
 | **Cell type shares** | Share of each type per replicate; moderated t-test on transformed shares (as propeller). |
-| **Compare groups** | Any two groups of cells (conditions, cell types, clusters), pseudobulk DESeq2 on replicates, per cell type or together, combined with the cell filter. Comparisons are saved with a title. All cell types at once: which types change most (a measure that does not grow with cell numbers), a heatmap and one table. For knockouts also: is the gene lost? Needs raw counts and at least 2 replicates per group. |
+| **Compare groups** | Any two groups of cells (conditions, cell types, clusters), pseudobulk DESeq2 on replicates, per cell type or together, combined with the cell filter. Comparisons are saved with a title. All cell types at once: which types change most (a measure that does not grow with cell numbers), a heatmap and one table. For knockouts also: is the gene lost? With only one sample in a group it shows fold changes, the percent of cells with each gene and ranked genes, without p-values. Table filters, Excel, diagnostics. Needs raw counts. |
 | **Pathways** | GO and GSEA of a saved comparison, per cell type, with the genes tested there as background. |
 | **Scores** | Cell-cycle phase, ready-made scores with references, own gene lists, genes of a bulk result; tested on replicate means against random gene sets. |
+| **Metabolism** | How strongly each cell type uses 26 metabolic pathways (glycolysis, respiration, lipids, amino acids and others), per condition or sample. A tab of the scores page. |
+| **Pseudotime** | Cells ordered from a start you choose, arrows along the main path, a warning when the cells form separate islands, genes along the path. |
+| **Cell–cell signalling** | Ligand-receptor pairs, found in each sample or group on its own and shown side by side; by pathway (Wnt, BMP, FGF, Notch and others) or by gene; network, heatmaps, flow plot, differences between groups. |
+| **Co-expression modules** | WGCNA within one cell type, on small groups of similar cells (the idea of hdWGCNA): hub genes, where the modules are active, groups compared on replicates, and checks whether the modules can be trusted. |
 | **Results** | Main findings, marked strong or weak. |
 
 ### ChIP-seq, CUT&RUN and ATAC-seq (bulk)
