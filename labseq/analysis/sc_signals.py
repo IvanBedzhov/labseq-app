@@ -193,13 +193,29 @@ def difference(a: P.Signals, b: P.Signals, ta: pd.DataFrame, tb: pd.DataFrame, v
     return matrices(ta, both)[i] - matrices(tb, both)[i], both
 
 
+def strengths(sig: P.Signals, t: pd.DataFrame) -> np.ndarray:
+    """The strength of the signals ``t`` in a run, also of those below its limit for the % of cells."""
+    if getattr(sig, "means", None) is None:
+        key = ["sender", "receiver", "ligand", "receptor"]
+        return t[key].merge(sig.table[[*key, "strength"]], "left", key)["strength"].fillna(0).to_numpy()
+    m = sig.means[~sig.means.index.str.upper().duplicated()]
+    pos = {g.upper(): i for i, g in enumerate(m.index)}
+    M = m.to_numpy()
+
+    def side(names: pd.Series, groups: pd.Series) -> np.ndarray:
+        rows = {n: M[[pos[x.upper()] for x in n.split("_")]].min(axis=0) for n in names.unique()}
+        at = {g: i for i, g in enumerate(m.columns)}
+        return np.array([rows[n][at[g]] for n, g in zip(names, groups, strict=True)], dtype=float)
+    return (side(t["ligand"], t["sender"]) + side(t["receptor"], t["receiver"])) / 2 if len(t) else np.zeros(0)
+
+
 def pair_difference(ta: pd.DataFrame, tb: pd.DataFrame, a: P.Signals, b: P.Signals) -> pd.DataFrame:
-    """Every signal counted in one run or the other, with its strength in both (0: below the limit for % of cells there)."""
+    """Every signal counted in one run or the other, with its strength in both. ``only_in``: the run in which it is counted."""
     both = set(a.groups) & set(b.groups)
     key = ["sender", "receiver", "ligand", "receptor"]
-    use = pd.concat([ta[key], tb[key]]).drop_duplicates()
-    use = use[use["sender"].isin(both) & use["receiver"].isin(both)]
-    out = use.merge(a.table[[*key, "strength"]], "left", key).merge(b.table[[*key, "strength"]], "left", key, suffixes=("_a", "_b"))
-    out["only_in"] = np.where(out["strength_b"].isna(), "a", np.where(out["strength_a"].isna(), "b", "both"))
-    out["difference"] = out["strength_a"].fillna(0) - out["strength_b"].fillna(0)
-    return out.reindex(out["difference"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    out = ta[key].merge(tb[key], "outer", key, indicator=True)
+    out = out[out["sender"].isin(both) & out["receiver"].isin(both)].reset_index(drop=True)
+    out["only_in"] = out.pop("_merge").map({"left_only": "a", "right_only": "b", "both": "both"}).astype(str)
+    out["strength_a"], out["strength_b"] = strengths(a, out), strengths(b, out)
+    out["difference"] = out["strength_a"] - out["strength_b"]
+    return out.reindex(out["difference"].abs().sort_values(ascending=False, kind="stable").index).reset_index(drop=True)

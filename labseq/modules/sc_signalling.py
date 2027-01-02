@@ -105,6 +105,8 @@ class ScSignalling(Module):
                 c[1].warning(f"Cells of {self.listed(self.present(sd, by_cols[0], mask))} are mixed: a ligand made in one can be paired with a receptor made in another, although these "
                              "cells never met.", icon=":material/warning:")
             st.caption(AUTOCRINE)
+            if 0 < perms < 100:
+                st.caption(f":material/info: With only {perms} shuffles no p-value can be below {1 / (perms + 1):.2g}, so specific signals are easily missed. Use 100 or more.")
             if st.button("Find signals", type="primary", icon=":material/cell_tower:", key="scsg_go", disabled=by != TOGETHER and not levels):
                 out = PU.run("Finding ligand-receptor signals", G.run, sd, col, "" if by == TOGETHER else by, levels or None, mask, float(pct), int(perms), which,
                              estimate=5 + perms * sd.n_cells / 1.5e6)
@@ -300,6 +302,16 @@ class ScSignalling(Module):
         d["pair"] = d["ligand"] + " → " + d["receptor"]
         return d
 
+    @staticmethod
+    def columns(d: pd.DataFrame, rows: list[str], n: int) -> tuple[list[str], list[str]]:
+        """The sender → receiver columns to show: the best one of every pair first, so that no row stays empty, then the strongest overall."""
+        best = d.sort_values("strength", ascending=False).drop_duplicates("pair").set_index("pair")["who"]
+        total = d.groupby("who")["strength"].sum().sort_values(ascending=False)
+        need = list(dict.fromkeys(best.reindex(rows).dropna()))[:n]
+        pick = set([*need, *[w for w in total.index if w not in need]][:n])
+        seen = set(d.loc[d["who"].isin(pick), "pair"])
+        return [w for w in total.index if w in pick], [r for r in rows if r in seen]
+
     def bubbles(self, ws, k: str, d: pd.DataFrame, use: list[str], rows: list[str], who: list[str], lim, title: str, how: str):
         shown = d.assign(receiver=d["receiver_shown"])
         links = [f"{w} ({r})" if len(use) > 1 else w for w in who for r in use]
@@ -327,9 +339,9 @@ class ScSignalling(Module):
             return
         d = d.sort_values(["padj", "strength"], ascending=[True, False]) if order != "Strength" else d.sort_values("strength", ascending=False)
         rows = list(dict.fromkeys(d["pair"]))[:n_pairs]
-        who = list(d[d["pair"].isin(rows)].groupby("who")["strength"].sum().sort_values(ascending=False).index[:n_links])
+        who, rows = self.columns(d[d["pair"].isin(rows)], rows, n_links)
         every = self.joined(full, use)
-        lim = (float(every["strength"].quantile(0.05)), float(every["strength"].quantile(0.995)))
+        lim = (0.0, float(every.loc[every["pair"].isin(rows) & every["who"].isin(who), "strength"].max()))
         with plot:
             ev = self.bubbles(ws, "sg_pairs", every, use, rows, who, lim, "Ligand → receptor pairs",
                               f"Each row is a ligand → receptor pair, each column a sender → receiver. Colour = strength, darker = stronger. {STRENGTH_IS}. Dot size = % of cells that have "
@@ -356,15 +368,16 @@ class ScSignalling(Module):
         if d.empty:
             return
         n = c[2].slider("Pairs shown", 5, 60, 20, key="scsg_gn")
+        cols = 30 // min(len(use), 3)
         rows = list(d.groupby("pair")["strength"].max().sort_values(ascending=False).index[:n])
-        who = list(d[d["pair"].isin(rows)].groupby("who")["strength"].sum().sort_values(ascending=False).index[:30])
+        who, rows = self.columns(d[d["pair"].isin(rows)], rows, cols)
         total = d["who"].nunique()
-        lim = (float(every["strength"].quantile(0.05)), float(every["strength"].quantile(0.995)))
+        lim = (0.0, float(d.loc[d["pair"].isin(rows) & d["who"].isin(who), "strength"].max()))
         ev = self.bubbles(ws, "sg_gene", d, use, rows, who, lim, f"Signals with {', '.join(genes)}",
                           f"Each row is a ligand → receptor pair, each column a sender → receiver. Colour = strength, darker = stronger. {STRENGTH_IS}. Dot size = % of cells that have the rarer "
                           "of the two genes. A black ring = specific to these cell types (adjusted p < 0.05); pairs without a ring are shown too, since you asked for this gene. No dot = below the "
                           "% limit. Click a dot to see both genes on the map."
-                          + (f" {len(rows)} of {d['pair'].nunique()} pairs are shown." if d["pair"].nunique() > len(rows) else "") + (f" The strongest 30 of {total} columns are shown." if total > 30 else ""))
+                          + (f" {len(rows)} of {d['pair'].nunique()} pairs are shown." if d["pair"].nunique() > len(rows) else "") + (f" The strongest {cols} of {total} sender → receiver columns are shown." if total > cols else ""))
         self.on_map(ws, sd, runs, rows, mask, ev, "g")
         with st.expander("Table"):
             out = d[["run", "pathway", "sender", "receiver", "ligand", "receptor", "strength", "ligand_pct", "receptor_pct", "padj"]].sort_values("strength", ascending=False)
@@ -442,7 +455,7 @@ class ScSignalling(Module):
             pos = v[ok][v[ok] > 0]
             v = np.clip(v / (np.percentile(pos, 99) if len(pos) else 1.0), 0, 1)
             for x, m in parts:
-                name = f"{g} ({w})" + (f", {x}" if x else "")
+                name = f"{g}, {x}" if x else f"{g} ({w})"
                 order.append(name)
                 XY.append(xy[m])
                 V.append(v[m])
@@ -452,7 +465,7 @@ class ScSignalling(Module):
         kw = dict(panel=L, panel_order=order, bar="Expression (1 = highest)", limits=(0.0, 1.0), on_top=True, axes=(f"{nm} 1", f"{nm} 2"))
         SU.figure(ws, f"sg_map_{k}", SP.umap_values(XY, V, **kw), lambda: SP.s_umap_values(XY, V, **kw), lambda: pd.DataFrame({"gene": L, kw["axes"][0]: XY[:, 0], kw["axes"][1]: XY[:, 1],
                   "expression": V}), title=f"{pair} on the map",
-                  how="Each dot is one cell. Darker = more RNA of the gene, scaled for each gene so that 1 is its highest (99th percentile of the cells that have it); cells with more are drawn on "
+                  how=f"{ligand.replace('_', ' + ')} is the ligand, {receptor.replace('_', ' + ')} the receptor. Each dot is one cell. Darker = more RNA of the gene, scaled for each gene so that 1 is its highest (99th percentile of the cells that have it); cells with more are drawn on "
                       "top. Cells that make the ligand can signal to cells that have the receptor. Neighbours on this map have similar RNA; it does not show where the cells lay in the tissue."
                       + (" A receptor or ligand made of several parts has one panel per part; all are needed." if len(genes) > 2 else ""))
 
@@ -581,9 +594,9 @@ class ScSignalling(Module):
             s = d.head(n)
             SU.figure(ws, "sg_single", PP.change_bars(s.assign(padj=np.nan), a, b, tested=False), lambda: PP.s_change_bars(s.assign(padj=np.nan), a, b, tested=False), lambda: d,
                       title=f"Single signals: {a} vs {b}", how=f"Each bar is one pair between two cell types, the {len(s)} largest differences. Bar length = strength in {a} minus {b}; right = stronger in {a}, "
-                      f"left = stronger in {b}. A signal below the % limit on one side counts as 0 there, which gives long bars. {STRENGTH_IS}. Not tested.")
+                      f"left = stronger in {b}. {STRENGTH_IS}. Not tested.")
             out = d.rename(columns={"strength_a": f"strength {a}", "strength_b": f"strength {b}"}).assign(only_in=d["only_in"].map({"a": f"only {a}", "b": f"only {b}", "both": "both"}))
-            out = out.rename(columns={"only_in": "above the limit in"})
+            out = out.rename(columns={"only_in": "counted in"})
             st.dataframe(out.head(3000), width="stretch", hide_index=True)
             ui.table_download(out, f"signals {a} minus {b}", "scsg_sdl", index=False)
 

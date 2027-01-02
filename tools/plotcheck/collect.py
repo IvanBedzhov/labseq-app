@@ -319,6 +319,16 @@ def main() -> None:
         at.toggle(key="scs_all_ns").set_value(True).run()
         return at
 
+    def sc_metabolism():
+        """The metabolic pathways per condition, per sample and together."""
+        at = page(ws, "sc_scores", "scrna").run()
+        for v in at.radio(key="scs_meta_by").options[1:]:
+            tagged(v, lambda v=v: at.radio(key="scs_meta_by").set_value(v).run())
+            if at.exception:
+                return at
+        tagged("raw", lambda: at.radio(key="scs_meta_col").set_value("The score itself").run())
+        return tagged("ns", lambda: at.toggle(key="scs_meta_ns").set_value(True).run())
+
     def sc_panels():
         """Every map with one panel per condition and per replicate, with one colour scale and with a scale for each panel (a gene and a
         score on the map had overlapping colour bars with that choice)."""
@@ -419,7 +429,7 @@ def main() -> None:
     def signal_views():
         """Every view of the signalling page, with each group on its own (the default)."""
         at = page(ws, "sc_signalling", "scrna").run()
-        at.number_input(key="scsg_perm").set_value(20).run()
+        at.number_input(key="scsg_perm").set_value(100).run()
         at.button(key="scsg_go").click().run()
 
         def show(view):
@@ -448,8 +458,8 @@ def main() -> None:
 
     def sc_path():
         """The pseudotime page with a path made by hand (Scanpy is not installed here): connected types, and separate islands."""
-        from scipy.spatial import cKDTree
         from scipy.sparse import csr_matrix
+        from scipy.spatial import cKDTree
 
         from labseq import scprep_ui as PU
         from labseq.analysis import sc_prepare as P
@@ -487,7 +497,7 @@ def main() -> None:
         k = next(b.key for b in at.segmented_control if str(b.key).endswith("_kind"))
         return tagged("heat", lambda: at.segmented_control(key=k).set_value("Heatmap").run())
 
-    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/sc_signals", signal_views), ("run/sc_path", sc_path), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_metabolism", sc_metabolism), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/sc_signals", signal_views), ("run/sc_path", sc_path), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

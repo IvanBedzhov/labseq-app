@@ -718,10 +718,34 @@ def score_test(sd: SCData, means: TypeMeans, sset: ScoreSet, avg: pd.Series, min
     return d, out
 
 
-def all_scores(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, progress=None) -> dict[str, ScoreResult]:
-    """Every ready-made score, tested in every cell type; the adjusted p-values cover all of these tests together."""
+def metabolic_sets() -> list[dict]:
+    """The metabolic pathways of the Metabolism tab: glycolysis and respiration first, then the Reactome pathways."""
+    s = {x["id"]: x for x in ready_sets()}
+    return [s["h_glycolysis"], s["h_oxidative_phosphorylation"], *(x for k, x in s.items() if k.startswith("m_"))]
+
+
+def metabolic_activity(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, progress=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Mean score of every metabolic pathway in every cell type and replicate (pathways x (type, replicate)), and how many genes each used."""
+    rows, used = {}, []
+    sets = metabolic_sets()
+    for i, s in enumerate(sets):
+        sset = ready_score(sd, s["id"])
+        used.append((s["name"], sset.found, sset.asked, s["what"]))
+        if sset.found >= SMALL_SET:
+            rows[s["name"]] = score_means(means, sset, avg)
+        if progress is not None:
+            progress((i + 1) / len(sets), s["name"])
+    t = pd.DataFrame(rows).T
+    if len(t):
+        t = t.loc[:, (means.n >= min_cells).reindex(t.columns).fillna(False).to_numpy(dtype=bool)]
+    return t, pd.DataFrame(used, columns=["pathway", "genes in this file", "genes in the pathway", "what it does"])
+
+
+def all_scores(sd: SCData, means: TypeMeans, avg: pd.Series, min_cells: int = MIN_CELLS, metabolic: bool = False, progress=None) -> dict[str, ScoreResult]:
+    """Every ready-made score, tested in every cell type; the adjusted p-values cover all of these tests together. The Reactome pathways of the
+    Metabolism tab are a family of their own (``metabolic``), so that they don't make the other scores harder to pass."""
     out = {}
-    sets = [s for s in ready_sets() if s["id"] not in ("tirosh_s", "tirosh_g2m")]
+    sets = metabolic_sets() if metabolic else [s for s in ready_sets() if s["id"] not in ("tirosh_s", "tirosh_g2m") and not s["id"].startswith("m_")]
     for i, s in enumerate(sets):
         sset = ready_score(sd, s["id"])
         if sset.found >= SMALL_SET:

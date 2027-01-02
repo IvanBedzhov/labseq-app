@@ -252,11 +252,12 @@ def _network_legend(sc: Scene, x: float, top: float, dtop: float, lowest: float,
         y -= 0.5 if focus else 0.22
     if dot_name and dtop > 0:
         y -= 0.14
-        sc.text(x, y, "Dot size", bold=True, size=0.95)
-        y -= 0.28
+        sc.text(x, y, "Dot size:", bold=True, size=0.95)
+        sc.text(x, y - 0.17, {"cells": "number of cells", "pairs": "pairs sent and received", "strength": "strength sent and\nreceived"}.get(dot_name, dot_name), size=0.9, va="top" if dot_name == "strength" else "middle")
+        y -= 0.62 if dot_name == "strength" else 0.45
         for v in dict.fromkeys([_nice(dtop / 10), _nice(dtop / 2)] if dtop > 1 else [dtop]):
             sc.dot(x + 0.2, y, _radius(v, dtop), GREY)
-            sc.text(x + 0.48, y, f"{_num(v)} {dot_name}", size=0.9)
+            sc.text(x + 0.48, y, _num(v), size=0.9)
             y -= 0.36
     if missing:
         sc.dot(x + 0.2, y, 0.06, "#ffffff", edge="#9aa0a6")
@@ -364,7 +365,8 @@ def _ink_on(z: float, lo: float, hi: float, center: bool) -> str:
 def _cells(v: pd.DataFrame, sign: bool) -> np.ndarray:
     z = v.to_numpy(dtype=float)
     whole = np.allclose(z[np.isfinite(z)], np.round(z[np.isfinite(z)]))
-    f = ("{:+,.0f}" if sign else "{:,.0f}") if whole or np.nanmax(np.abs(z), initial=0) >= 100 else ("{:+.1f}" if sign else "{:.1f}")
+    big = np.nanmax(np.abs(z), initial=0)
+    f = ("{:+,.0f}" if sign else "{:,.0f}") if whole or big >= 100 else f"{{:{'+' if sign else ''}.{1 if big >= 2 else 2}f}}"
     return np.array([["" if not np.isfinite(x) or x == 0 else f.format(x) for x in row] for row in z], dtype=object)
 
 
@@ -394,11 +396,8 @@ def heatmaps(panels, *, bar: str, xlab: str = "", ylab: str = "", center: bool =
         fig.add_trace(go.Heatmap(z=z, x=[str(v) for v in p.columns], y=[str(v) for v in p.index], zmin=h["lo"], zmax=h["hi"], colorscale=h["scale"], showscale=k == 0, xgap=1, ygap=1,
                                  colorbar=_cbar(bar) | dict(len=min(260, nr * body + 30), lenmode="pixels"), customdata=p.to_numpy(dtype=float), hovertemplate=(f"{name}<br>" if name else "") + (
                                      "%{y} → %{x}" if ylab == "Sender" else "%{y}, %{x}") + ": %{customdata:.3g}<extra></extra>"), row=r, col=c)
-        if tx is not None:
-            for i in range(z.shape[0]):
-                for j in range(z.shape[1]):
-                    if tx[i, j]:
-                        fig.add_annotation(x=j, y=i, text=tx[i, j], showarrow=False, font=dict(size=ST.get().font_size * 0.8, color=_ink_on(z[i, j], h["lo"], h["hi"], center)), row=r, col=c)
+        if tx is not None:  # plotly picks black or white by the colour of the cell
+            fig.data[-1].update(text=tx, texttemplate="%{text}", textfont=dict(size=ST.get().font_size * 0.8))
     fig = _layout(fig, title, height=nr * body + 45 * (nr - 1) + 60 + foot + (35 if title else 0))
     fig.update_xaxes(type="category", tickangle=-45, showticklabels=False, showline=False, ticks="")
     fig.update_yaxes(type="category", autorange="reversed", showline=False, ticks="", automargin=True)

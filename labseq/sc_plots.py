@@ -100,8 +100,8 @@ def _ranges(xy: np.ndarray):
 
 
 def _panel_name(t: str, n: int, nc: int, br: str) -> str:
-    """The name over one map; over three narrow maps in a row the number of cells goes on its own line."""
-    if nc < 3:
+    """The name over one map; over narrow maps in a row the number of cells goes on its own line."""
+    if nc == 1:
         return f"{t} ({n:,} cells)"
     return f"{t if len(t) < 23 else t[:21] + '…'}{br}({n:,} cells)"
 
@@ -124,7 +124,7 @@ def _umap_frame(panels, xy, title, axes, numbers, right: int, gap: float = 0.05,
     if len(panels) > 1:  # zooming one map zooms the others to the same cells
         fig.update_xaxes(matches="x")
         fig.update_yaxes(matches="y")
-    fig.update_layout(margin=dict(t=((76 if len(panels) > 1 else 50) if title else (40 if len(panels) > 1 else 20)) + 18 * (nc > 2), r=right))
+    fig.update_layout(margin=dict(t=((76 if len(panels) > 1 else 50) if title else (40 if len(panels) > 1 else 20)) + 18 * (nc > 1), r=right))
     return fig, nc
 
 

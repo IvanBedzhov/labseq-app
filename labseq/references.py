@@ -63,6 +63,8 @@ REFS: dict[str, Ref] = {
                    "analysis web server 2016 update. Nucleic Acids Res 44, W90-W97 (2016).", "10.1093/nar/gkw377"),
     "msigdb": Ref("MSigDB Hallmark", "Liberzon A et al. The Molecular Signatures Database (MSigDB) hallmark gene set "
                   "collection. Cell Syst 1, 417-425 (2015).", "10.1016/j.cels.2015.12.004"),
+    "reactome": Ref("Reactome", "Milacic M et al. The Reactome Pathway Knowledgebase 2024. Nucleic Acids Res 52, D672-D678 (2024).",
+                    "10.1093/nar/gkad1025"),
     "gsva": Ref("GSVA", "Hänzelmann S, Castelo R, Guinney J. GSVA: gene set variation analysis for microarray and "
                 "RNA-seq data. BMC Bioinformatics 14, 7 (2013).", "10.1186/1471-2105-14-7"),
     "ssgsea": Ref("ssGSEA", "Barbie DA et al. Systematic RNA interference reveals that oncogenic KRAS-driven cancers "
@@ -200,7 +202,7 @@ PAGE_REFS: dict[str, list[str]] = {
     "sc_composition": ["propeller", "limma", "bh"],
     "sc_de": ["squair", "deseq2", "pydeseq2", "bh"],
     "sc_pathways": ["enrichr", "gseapy", "gsea", "msigdb", "hcop", "bh"],
-    "sc_scores": ["tirosh", "scanpy", "msigdb", "progeny", "progeny_mouse", "senmayo", "fridman", "hsiao", "hcop"],
+    "sc_scores": ["tirosh", "scanpy", "msigdb", "reactome", "progeny", "progeny_mouse", "senmayo", "fridman", "hsiao", "hcop"],
     "sc_results": ["squair", "propeller", "tirosh"],
     "chrom_import": ["nfcore_chip", "macs"],
     "chrom_qc": ["encode_atac", "pybigtools"],

@@ -445,7 +445,7 @@ def bubbles(t: pd.DataFrame, pairs_: list[str], links: list[str], *, lim: tuple[
     d = _bubble_frame(t, pairs_, links)
     low = np.minimum(d["ligand_pct"], d["receptor_pct"]).to_numpy()
     fig = go.Figure(go.Scatter(x=d["link"], y=d["pair"], mode="markers", showlegend=False,
-                               marker=dict(size=_bubble_px(low), color=d["strength"], colorscale=STRENGTH, cmin=lim[0], cmax=lim[1],
+                               marker=dict(size=_bubble_px(low), opacity=1, color=d["strength"], colorscale=STRENGTH, cmin=lim[0], cmax=lim[1],
                                            colorbar=_cbar("Strength", x=1.02), line=dict(color=np.where(d["padj"] < 0.05, "#111", "rgba(0,0,0,0)"), width=1.2)),
                                customdata=np.column_stack([d["ligand_pct"], d["receptor_pct"], d["padj"]]),
                                hovertemplate="%{y}<br>%{x}<br>strength %{marker.color:.2f}; ligand in %{customdata[0]:.0f}%, receptor in %{customdata[1]:.0f}% of cells; adjusted p %{customdata[2]:.3g}<extra></extra>"))
@@ -454,10 +454,11 @@ def bubbles(t: pd.DataFrame, pairs_: list[str], links: list[str], *, lim: tuple[
                                  legendgroup="size", legendgrouptitle_text="Size (cells with the rarer gene):"))
     fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(size=12, color="white", line=dict(color="#111", width=1.2)),
                              name="specific (adjusted p < 0.05)", legendgroup="ring"))
-    fig = _layout(fig, title, height=max(420, 230 + 24 * len(pairs_)))
+    long = max((len(x) for x in links), default=10)
+    fig = _layout(fig, title, height=150 + 24 * len(pairs_) + int(5.2 * long) + 60)
     fig.update_layout(legend=dict(orientation="h", x=0, y=1.02, xanchor="left", yanchor="bottom", groupclick="toggleitem"))
-    fig.update_xaxes(type="category", categoryorder="array", categoryarray=links, tickangle=-45, title="Sender → receiver")
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=pairs_[::-1], title="Ligand → receptor")
+    fig.update_xaxes(type="category", categoryorder="array", categoryarray=links, tickangle=-45, title="Sender → receiver", dtick=1)
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=pairs_[::-1], title="Ligand → receptor", dtick=1)
     return fig
 
 

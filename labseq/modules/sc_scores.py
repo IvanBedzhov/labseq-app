@@ -9,6 +9,7 @@ import streamlit as st
 from labseq import plots as P
 from labseq import references as RF
 from labseq import sc_plots as SP
+from labseq import sc_signal_plots as Q
 from labseq import scui as SU
 from labseq import static_plots as S
 from labseq import ui
@@ -49,6 +50,10 @@ def every_score(ws: Workspace, sd) -> dict[str, A.ScoreResult]:
     return SU.calc(ws, "allscores", "Testing the ready-made scores", A.all_scores, sd, SU.means(ws, sd), SU.average(ws, sd))
 
 
+def metabolic_scores(ws: Workspace, sd) -> dict[str, A.ScoreResult]:
+    return SU.calc(ws, "metascores", "Testing the metabolic pathways", A.all_scores, sd, SU.means(ws, sd), SU.average(ws, sd), metabolic=True)
+
+
 def _shown(types: list[str]) -> list[str]:
     """The cell types picked for the plots of this page (all when none are picked), in the page's order."""
     pick = st.session_state.get("scs_show") or []
@@ -64,8 +69,8 @@ class ScScores(Module):
         mask = SU.filter_bar(ws, sd)
         st.multiselect("Cell types in the plots", sd.levels("celltype"), key="scs_show", placeholder="All",
                        help="Only the plots change: tests and their q-values still cover every cell type.")
-        names = ["Cell cycle", "Ready-made scores", "My genes", "My bulk result"]
-        for t, n, fn in zip(ui.tabs(names, key="scs_tabs"), names, (self._cycle, self._ready, self._own, self._bulk), strict=True):
+        names = ["Cell cycle", "Ready-made scores", "Metabolism", "My genes", "My bulk result"]
+        for t, n, fn in zip(ui.tabs(names, key="scs_tabs"), names, (self._cycle, self._ready, self._metabolism, self._own, self._bulk), strict=True):
             with t, ui.guarded(n):
                 fn(ws, sd, mask)
 
@@ -144,8 +149,65 @@ class ScScores(Module):
         sset = A.ready_score(sd, sid)
         self._score(ws, sd, mask, sset, "ready")
 
-    def _overview(self, ws, sd) -> None:
-        res = every_score(ws, sd)
+    # ------------------------------------------------------------------ metabolism
+    def _metabolism(self, ws, sd, mask) -> None:
+        st.write("How strongly each cell type uses the genes of glycolysis, respiration and other metabolic pathways.")
+        st.caption("These are scores of RNA: they show which cells are equipped for a pathway, not how fast it runs. Flux, nutrients and enzyme activity need "
+                   "other measurements (for example isotope tracing or Seahorse).")
+        t, used = SU.calc(ws, "metabolism", "Scoring the metabolic pathways", A.metabolic_activity, sd, SU.means(ws, sd), SU.average(ws, sd))
+        if t.empty:
+            ui.note("No cell type has enough cells, or too few genes of the pathways are in this file.")
+            return
+        plot, box, _side = ui.plot_with_settings("scs_meta")
+        types = [x for x in _shown(sd.levels("celltype")) if x in set(t.columns.get_level_values(0))]
+        smp = t.columns.get_level_values(1)
+        group = pd.Series(sd.groups()).reindex(smp).fillna("").astype(str).to_numpy()
+        have = [c for c in ([sd.reference, sd.target] if sd.target else []) if c in group] + [c for c in sd.levels("condition") if c in group and c not in (sd.reference, sd.target)]
+        with box:
+            opts = (["Conditions side by side"] if len(have) > 1 else []) + (["Samples side by side"] if 1 < len(set(smp)) <= 12 else []) + ["All cells of a type together"]
+            how = st.radio("Show", opts, key="scs_meta_by")
+            color = st.radio("Colour", ["Compared within each pathway", "The score itself"], key="scs_meta_col", help="Within each pathway: every row gets its own scale, so that you "
+                             "see which cells use the pathway most, whatever its level.")
+            names = st.multiselect("Pathways", list(t.index), key="scs_meta_paths", placeholder="All")
+        t = t.loc[names] if names else t
+        if how.startswith("Cond"):
+            parts = [(c, t.loc[:, group == c].T.groupby(level=0).mean().T) for c in have]
+        elif how.startswith("Samp"):
+            parts = [(s, t.loc[:, smp == s].droplevel(1, axis=1)) for s in dict.fromkeys(smp)]
+            parts.sort(key=lambda p: have.index(sd.groups().get(p[0])) if sd.groups().get(p[0]) in have else 99)
+            parts = [(f"{s} ({sd.groups().get(s)})" if sd.groups().get(s) and sd.groups().get(s) != s else s, m) for s, m in parts]
+        else:
+            parts = [("", t.T.groupby(level=0).mean().T)]
+        panels = [(n, m.reindex(columns=types)) for n, m in parts]
+        every = pd.concat([m for _, m in panels], axis=1)
+        within = color.startswith("Comp") and every.notna().sum(axis=1).max() >= 3
+        if within:
+            mid, sd_ = every.mean(axis=1), every.std(axis=1).replace(0, np.nan)
+            z = [m.sub(mid, axis=0).div(sd_, axis=0).clip(-2, 2) for _, m in panels]
+            kw = dict(color=z, top=2.0, bar="Compared with the pathway's mean (SD)")
+        else:
+            kw = dict(bar="Score")
+        per = 3 if len(panels) > 4 else min(2, len(panels))
+        kw |= dict(center=True, per_row=per, numbers=per * len(types) <= 24)
+        with plot:
+            SU.figure(ws, "meta_heat", Q.heatmaps(panels, **kw), lambda: Q.s_heatmaps(panels, **kw), lambda: pd.concat({n or "all cells": m for n, m in panels}, axis=1), section=SECTION,
+                      title="Metabolic pathways per cell type", how="Row = pathway, column = cell type" + (", one panel per " + ("condition (mean of its replicates)" if how.startswith("Cond") else "sample") if len(panels) > 1 else "")
+                      + (". Number = score" if kw["numbers"] else ". Score (point at a cell to see it)") + ": the mean of the pathway's genes minus random genes with similar expression; above 0 = more than random genes. "
+                      + ("Colour compares within a row: red = more than this pathway's average over all cells shown, blue = less, in standard deviations (2 and more: darkest). Colours can't be compared "
+                         "between rows. " if within else "Red = more than random genes, blue = less. ") + "Empty = too few cells. Genes: MSigDB Hallmark (glycolysis, oxidative phosphorylation) and Reactome.")
+        few = list(used.loc[used["genes in this file"] < A.SMALL_SET, "pathway"])
+        if few:
+            st.caption(f":material/info: Left out because fewer than {A.SMALL_SET} of their genes are in this file: {', '.join(few)}. They are still under Ready-made scores.")
+        if sd.reference and sd.target and SU.has_samples(sd):
+            st.markdown(f"##### What changes in {sd.target} against {sd.reference}")
+            self._overview(ws, sd, metabolic=True)
+        with st.expander("The pathways and their genes", icon=":material/list:"):
+            st.dataframe(used, width="stretch", hide_index=True)
+            st.caption("To see one pathway on the map, with its genes and its test, choose the theme 'Metabolism' under Ready-made scores. Some pathways share genes: oxidative "
+                       "phosphorylation contains most of the TCA cycle, and glycolysis a part of the pentose phosphate pathway.")
+
+    def _overview(self, ws, sd, metabolic: bool = False) -> None:
+        res = metabolic_scores(ws, sd) if metabolic else every_score(ws, sd)
         if not res:
             ui.note("None of the sets has enough genes in this file.")
             return
@@ -160,7 +222,7 @@ class ScScores(Module):
         if one:
             st.warning("One sample in a group, so nothing is tested. The colours only say how unusual a difference is compared with random gene sets in these same "
                        "samples; it can still come from the animal or the batch.", icon=":material/looks_one:")
-        every = one or st.toggle("Colour the changes that are not significant too", False, key="scs_all_ns", help="They can look strong and still come from "
+        every = one or st.toggle("Colour the changes that are not significant too", False, key="scs_meta_ns" if metabolic else "scs_all_ns", help="They can look strong and still come from "
                           "one unusual replicate.")
         sig = star.eq("*")
         if not every and not sig.to_numpy().any():
@@ -172,11 +234,11 @@ class ScScores(Module):
             keep = sig.loc[t.index].any(axis=1)
             t, star = t.where(sig.loc[t.index])[keep], star[keep]
         kw = dict(title=f"Scores, {sd.target} against {sd.reference}", cbar="times chance", text=star, cluster_rows=False)
-        SU.figure(ws, "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, marks=f"red: higher in {sd.target}, blue: lower; 1 = the usual difference of random gene sets; " + ("not tested" if one else "* significant"), title="All ready-made scores",
+        SU.figure(ws, "meta_all" if metabolic else "scores_all", P.matrix_heatmap(t, **kw), lambda: S.matrix_heatmap(t, **kw), lambda: t, section=SECTION, marks=f"red: higher in {sd.target}, blue: lower; 1 = the usual difference of random gene sets; " + ("not tested" if one else "* significant"), title="Metabolic pathways: changes" if metabolic else "All ready-made scores",
                   how="One row per score, one column per cell type. Colour: difference between the conditions, in units of what random gene sets of the same size and expression show (about -2 to 2 is "
                           "chance). " + ("" if every else f"White: not significant; {n_all - len(t)} of the {n_all} scores tested are significant in no cell type and "
-                          "are left out. ") + ("Not tested: one sample in a group. " if one else "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. ") + "The liver genes are a "
-                          "control and should show nothing.")
+                          "are left out. ") + ("Not tested: one sample in a group. " if one else "* adjusted p < 0.05 on the replicates, over all tests here, and larger than 95 % of random sets. ") + ("" if metabolic else "The liver genes are a "
+                          "control and should show nothing."))
 
     # ------------------------------------------------------------------ own genes
     def _own(self, ws, sd, mask) -> None:
