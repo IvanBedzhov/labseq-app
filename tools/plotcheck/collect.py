@@ -456,6 +456,20 @@ def main() -> None:
             tagged("test", lambda: at.button(key="scsg_cgo").click().run())
         return at
 
+    def sc_wgcna():
+        """Every view of the co-expression page for one cell type, with both checks."""
+        at = page(ws, "sc_wgcna", "scrna").run()
+        at.selectbox(key="scwg_type_celltype").set_value("granulosa cell").run()
+        at.number_input(key="scwg_n").set_value(1500).run()
+        at.button(key="scwg_go").click().run()
+        for v in ("Hub genes", "Where", "Between groups"):
+            tagged(v, lambda v=v: at.segmented_control(key="scwg_view").set_value(v).run())
+            if at.exception:
+                return at
+        at.segmented_control(key="scwg_view").set_value("Can I trust them?").run()
+        at.button(key="scwg_chk").click().run()
+        return tagged("trust", lambda: at.button(key="scwg_ogo").click().run())
+
     def sc_path():
         """The pseudotime page with a path made by hand (Scanpy is not installed here): connected types, and separate islands."""
         from scipy.sparse import csr_matrix
@@ -497,7 +511,7 @@ def main() -> None:
         k = next(b.key for b in at.segmented_control if str(b.key).endswith("_kind"))
         return tagged("heat", lambda: at.segmented_control(key=k).set_value("Heatmap").run())
 
-    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_metabolism", sc_metabolism), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/sc_signals", signal_views), ("run/sc_path", sc_path), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
+    for n, f in [("run/sc_de", sc_de), ("run/sc_pathways", sc_pathways), ("run/sc_scores", sc_scores), ("run/sc_metabolism", sc_metabolism), ("run/sc_panels", sc_panels), ("run/sc_heat", sc_heat), ("run/sc_ko", sc_ko), ("run/sc_one", sc_one), ("run/sc_signals", signal_views), ("run/sc_path", sc_path), ("run/sc_wgcna", sc_wgcna), ("run/untested", untested), ("run/relative", relative), ("run/ora", ora), ("run/gsea", gsea), ("run/activity", act), ("run/scores", scores),
                  ("run/compare", compare), ("run/integrate", integ), ("run/motifs", lambda: motifs("atac")),
                  ("run/int_network", integ_net),
                  ("run/great", lambda: great("atac")), ("run/coexpression", coexpression)]:

@@ -85,6 +85,10 @@ REFS: dict[str, Ref] = {
     "pywgcna": Ref("PyWGCNA", "Rezaie N, Reese F, Mortazavi A. PyWGCNA: a Python package for weighted gene "
                    "co-expression network analysis. Bioinformatics 39, btad415 (2023).",
                    "10.1093/bioinformatics/btad415"),
+    "hdwgcna": Ref("hdWGCNA (WGCNA on groups of similar cells)", "Morabito S, Reese F, Rahimzadeh N, Miyoshi E, Swarup V. hdWGCNA identifies co-expression networks in "
+                   "high-dimensional transcriptomics data. Cell Rep Methods 3, 100498 (2023).", "10.1016/j.crmeth.2023.100498"),
+    "preservation": Ref("Modules checked in other data", "Langfelder P, Luo R, Oldham MC, Horvath S. Is my network module preserved and reproducible? PLoS Comput Biol 7, "
+                        "e1001057 (2011).", "10.1371/journal.pcbi.1001057"),
     "dynamictreecut": Ref("Dynamic Tree Cut", "Langfelder P, Zhang B, Horvath S. Defining clusters from a "
                           "hierarchical cluster tree: the Dynamic Tree Cut package for R. Bioinformatics 24, 719-720 "
                           "(2008).", "10.1093/bioinformatics/btm563"),
@@ -203,6 +207,7 @@ PAGE_REFS: dict[str, list[str]] = {
     "sc_de": ["squair", "deseq2", "pydeseq2", "bh"],
     "sc_pathways": ["enrichr", "gseapy", "gsea", "msigdb", "hcop", "bh"],
     "sc_scores": ["tirosh", "scanpy", "msigdb", "reactome", "progeny", "progeny_mouse", "senmayo", "fridman", "hsiao", "hcop"],
+    "sc_wgcna": ["hdwgcna", "wgcna", "pywgcna", "dynamictreecut", "preservation", "squair"],
     "sc_results": ["squair", "propeller", "tirosh"],
     "chrom_import": ["nfcore_chip", "macs"],
     "chrom_qc": ["encode_atac", "pybigtools"],

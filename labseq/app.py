@@ -67,7 +67,8 @@ GROUP_OF = {"overview": "Home", "import": "Data", "gene_lists": "Data", "rnaseq_
             "sc_import": "Data", "sc_umap": "Explore", "sc_celltypes": "Explore", "sc_genes": "Explore",
             "sc_composition": "Compare", "sc_de": "Compare", "sc_pathways": "Compare", "sc_scores": "Compare",
             "sc_results": "Results", "sc_qc": "Prepare raw files", "sc_clusters": "Prepare raw files", "sc_naming": "Explore",
-            "sc_pseudotime": "Paths & signals", "sc_signalling": "Paths & signals"}
+            "sc_pseudotime": "Paths & signals", "sc_signalling": "Paths & signals",
+            "sc_wgcna": "Paths & signals"}
 SC_GROUPS = ["Home", "Data", "Prepare raw files", "Explore", "Compare", "Paths & signals", "Results", "Figures & report"]
 CHROM_GROUPS = ["Home", "Data", "Quality control", "Peaks", "Annotation & signal", "Motifs & GO", "Integration",
                 "Figures & report"]
