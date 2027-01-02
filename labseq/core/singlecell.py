@@ -44,6 +44,9 @@ _NAME = {
     "sample": (r"^sample", r"^replicate", r"^embryo", r"^mouse", r"^animal", r"^donor", r"^orig\.?ident", r"^rep$",
                r"^library", r"sample", r"^batch"),
 }
+IDENTS = "active_ident"  # the active identities of a Seurat object, when its table does not have them (sc_readers)
+_NUMBERED = re.compile(r"(?:clusters?|c)?[\s_.-]*\d+(?:[._]\d+)*", re.I)
+_CLUSTERS = re.compile(r"leiden|louvain|cluster|_res\.\d", re.I)
 SYMBOL_COLS = ("gene_symbols", "gene_symbol", "symbol", "gene_name", "gene_names", "feature_name", "gene_short_name",
                "Symbol", "SYMBOL", "features")
 
@@ -489,6 +492,8 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
     # scores such as 'cell_type_whole_Keratinocyte' are numbers; only clusters may be numbered
     named = {c for c in cat if not pd.api.types.is_float_dtype(obs[c]) and not pd.api.types.is_bool_dtype(obs[c])}
 
+    words = {c for c in named if size[c] >= 2 and has_names(obs[c])}
+
     def pick(role: str, ok) -> str | None:
         for pat in _NAME[role]:
             for c in obs:
@@ -497,7 +502,11 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
         return None
 
     out: dict[str, str | None] = {}
-    out["celltype"] = pick("celltype", lambda c: size[c] >= 2 and (c in named or bool(re.search(r"leiden|louvain|cluster", c, re.I))))
+    # a column with names goes before one with cluster numbers, whatever the columns are called
+    out["celltype"] = pick("celltype", lambda c: c in words) or (IDENTS if IDENTS in words else None)
+    if not out["celltype"]:
+        out["celltype"] = names_of_clusters(obs, [c for c in obs if c in words], [c for c in obs if c in cat and c not in words]) or pick(
+            "celltype", lambda c: size[c] >= 2 and (c in named or bool(_CLUSTERS.search(c))))
     out["condition"] = pick("condition", lambda c: 2 <= size[c] <= 12 and c != out["celltype"])
     cond = out["condition"]
 
@@ -508,6 +517,23 @@ def guess_roles(obs: pd.DataFrame) -> dict[str, str | None]:
 
     out["sample"] = pick("sample", rep)
     return out
+
+
+def has_names(v: pd.Series) -> bool:
+    """Some of the values are names, not only cluster numbers (0, 1, 2 or c1, cluster 2)."""
+    t = pd.Series(text(v).unique())
+    return not t[t != ""].map(lambda x: bool(_NUMBERED.fullmatch(x.strip()))).all()
+
+
+def names_of_clusters(obs: pd.DataFrame, words: list[str], numbered: list[str]) -> str | None:
+    """The column that gives every cluster number one name, when its own name does not say that it holds cell types."""
+    other = re.compile("|".join(_NAME["condition"] + _NAME["sample"]), re.I)
+    for k in numbered:
+        if _CLUSTERS.search(k) and obs[k].nunique() >= 2:
+            for c in words:
+                if not other.search(c) and nested(obs, k, c):
+                    return c
+    return None
 
 
 def nested(obs: pd.DataFrame, inner: str, outer: str) -> bool:

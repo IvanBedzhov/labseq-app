@@ -147,6 +147,9 @@ class ScImport(Module):
                 x = names if v == FROM_NAMES else C.text(sc.obs[v])
                 vc = x[x != ""].value_counts()
                 box.caption(f"{len(vc)} values: " + ", ".join(f"{a} ({b:,})" for a, b in vc.head(6).items()) + ("…" if len(vc) > 6 else ""))
+        if roles["celltype"] and not C.has_names(sc.obs[roles["celltype"]]):
+            st.info(f"**{roles['celltype']}** holds cluster numbers, not names. If another column has the names, choose it above (all columns are listed "
+                    "under 'All columns of the cell table'). If the file has no names, give them on the *Name cell types* page.", icon=":material/info:")
         if roles["sample"] and roles["condition"] and roles["sample"] != FROM_NAMES and not C.nested(sc.obs, roles["sample"], roles["condition"]):
             st.warning(f"One value of **{roles['sample']}** occurs in several values of **{roles['condition']}**. A replicate is one animal or "
                        "embryo and has one condition, so this is probably not the replicate column.", icon=":material/warning:")
@@ -199,7 +202,7 @@ class ScImport(Module):
                            "does not. Ask for a file with raw counts, in a layer called 'counts' or in 'raw'.", icon=":material/warning:")
             if C.decimals(sc.slots, sc.counts_key):
                 st.warning(C.decimals(sc.slots, sc.counts_key), icon=":material/warning:")
-            with st.expander(f"All {sc.obs.shape[1]} columns of the cell table"):
+            with st.expander(f"All columns of the cell table ({sc.obs.shape[1]})"):
                 st.dataframe(pd.DataFrame([{"Column": c_, "Holds": C.looks_like(sc.obs, c_), "Values": sc.obs[c_].nunique(),
                                             "For example": ", ".join(C.text(sc.obs[c_]).drop_duplicates().head(4))} for c_ in sc.obs]),
                              hide_index=True, width="stretch")

@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-from labseq.core.singlecell import SingleCellError, cache_root
+from labseq.core.singlecell import IDENTS, SingleCellError, cache_root, text
 
 KIND_LABEL = {
     "h5ad": "AnnData (.h5ad)",
@@ -578,6 +578,7 @@ def read_seurat(path: Path, notes: list[str] | None = None, assay: str | None = 
         notes.append(f"Other parts of the object ({', '.join(others)}) are not used.")
     if obs.index is not None and len(obs) == len(cells):
         obs = obs.loc[cells]
+    _add_idents(obs, _a(o, "active.ident"), notes)
     obsm = {}
     for k, r in _rlist(_a(o, "reductions")).items():
         try:
@@ -592,6 +593,28 @@ def read_seurat(path: Path, notes: list[str] | None = None, assay: str | None = 
     return x.astype(np.float32), obs, var, obsm, notes
 
 
+def _add_idents(obs: pd.DataFrame, x: dict | None, notes: list[str]) -> None:
+    """The active identities (Idents in R) as a column. RenameIdents() writes the names of the cell types only there, not in the table."""
+    v = _vec(x)
+    if v is None:
+        return
+    if _names(x) and obs.index.is_unique:
+        s = pd.Series(v, index=_names(x))
+        s = s[~s.index.duplicated()].reindex(obs.index)
+    elif len(v) == len(obs):
+        s = pd.Series(v, index=obs.index)
+    else:
+        return
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        s = s.cat.remove_unused_categories()
+    t = text(s)
+    if t[t != ""].nunique() < 2 or any((text(obs[c]) == t).all() for c in obs):
+        return  # one value, or already in the table
+    name = IDENTS if IDENTS not in obs else IDENTS + "_r"
+    obs[name] = s
+    notes.append(f"The active identities of the object (Idents in R) are not in its table of cells; they are in the column '{name}'.")
+
+
 def _logmap(x: dict) -> pd.DataFrame:
     m, r, c = _mat(x)
     return pd.DataFrame(np.asarray(m).astype(bool), index=r, columns=c)
@@ -601,7 +624,7 @@ def _logmap(x: dict) -> pd.DataFrame:
 
 
 def _key(det: Detected) -> str:
-    h = hashlib.sha1(b"2")  # 2: converted files also keep the empty droplets
+    h = hashlib.sha1(b"3")  # 2: converted files also keep the empty droplets; 3: and the active identities of Seurat
     for p in [det.path] + [s.path for s in det.samples] + [s.tags for s in det.samples if s.tags]:
         st = p.stat()
         h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}".encode())

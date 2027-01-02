@@ -168,3 +168,58 @@ def test_plain_reasons(tmp_path):
     (tmp_path / "empty").mkdir()
     with pytest.raises(S.SingleCellError, match="no single-cell counts"):
         R.detect(tmp_path / "empty")
+
+
+def test_seurat_names_set_with_renameidents():
+    """RenameIdents() keeps the names only in the active identities: they come across cell by cell and are the cell types."""
+    ref = pd.read_csv(DATA / "renamed_idents.R_idents.csv", index_col=0, dtype=str)
+    _, sc, notes, _ = opened(DATA / "renamed_idents.rds")
+    assert S.guess_roles(sc.obs)["celltype"] == S.IDENTS
+    got = pd.Series(S.text(sc.obs[S.IDENTS]).to_numpy(), index=sc.barcodes.to_numpy())
+    assert (got.loc[ref.index] == ref["ident"]).all()
+    assert (S.text(sc.obs["seurat_clusters"]).to_numpy() == ref["cluster"].loc[got.index].to_numpy()).all()
+    assert any(S.IDENTS in n for n in notes)
+
+
+def test_seurat_names_in_a_column_with_an_unusual_name():
+    _, sc, _, _ = opened(DATA / "names_in_odd_column.rds")
+    assert S.guess_roles(sc.obs)["celltype"] == "my_groups"
+    assert S.IDENTS not in sc.obs  # the active identities are the clusters, which the table has
+
+
+def test_seurat_with_cluster_numbers_only():
+    _, sc, _, _ = opened(DATA / "numbers_only.rds")
+    assert S.guess_roles(sc.obs)["celltype"] == "seurat_clusters" and S.IDENTS not in sc.obs
+    assert not S.has_names(sc.obs["seurat_clusters"])
+
+
+def test_names_before_numbers():
+    n = 60
+    cl = np.tile(["0", "1", "2"], n // 3)
+    names = np.tile(["T cell", "B cell", "T cell"], n // 3)
+    obs = pd.DataFrame({"cell_type": cl, "seurat_clusters": cl, "sample": np.repeat(["E45", "Imp"], n // 2)})
+    assert S.guess_roles(obs)["celltype"] == "cell_type"
+    assert S.guess_roles(obs.assign(cluster_name=names))["celltype"] == "cluster_name"
+    assert S.guess_roles(obs.assign(mine=names))["celltype"] == "mine"
+    assert S.guess_roles(obs.assign(mine=np.repeat(["a", "b"], n // 2)))["celltype"] == "cell_type"  # does not follow the clusters
+    assert S.has_names(pd.Series(["0", "1", "Stroma"])) and not S.has_names(pd.Series(["c1", "Cluster 2", "0.1"]))
+
+
+@pytest.mark.parametrize("name,column,warns", [("renamed_idents", S.IDENTS, False), ("numbers_only", "seurat_clusters", True)])
+def test_open_page_picks_the_names(name, column, warns):
+    from streamlit.testing.v1 import AppTest
+
+    page = f"""
+import streamlit as st
+from labseq import ui
+from labseq.core.workspace import Workspace
+from labseq.modules import sc_import as M
+ui.path_input = lambda *a, **k: {str(DATA / (name + '.rds'))!r}
+ws = st.session_state.setdefault("ws", Workspace())
+M.MODULE.render(ws)
+"""
+    at = AppTest.from_string(page, default_timeout=120).run()
+    assert not at.exception
+    box = next(s for s in at.selectbox if s.label == "Cell type")
+    assert box.value == column
+    assert any("cluster numbers, not names" in i.value for i in at.info) == warns
